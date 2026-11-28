@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { obtenerCodigoPlanta } from '@/lib/nomenclaturaPlantas';
+import type { PrevistaSemana } from './TurnosSemanales';
 
 export type ModalityType = 'PR' | 'NP' | 'PRNP' | 'INACTIVO';
 
@@ -32,6 +33,11 @@ export interface TechnicianObj {
 
 interface Props {
   technicians?: any[];
+  /** Distribución prevista de la próxima semana (de los turnos y el horario de plantas) */
+  prevista?: PrevistaSemana | null;
+  /** Semana que se ve, compartida con Turnos y Horario de las Plantas */
+  semana?: 'actual' | 'proxima';
+  onSemana?: (s: 'actual' | 'proxima') => void;
   onTechsUpdated?: () => void;
   /** % del turno de hoy en producción por técnico (Distribución de hoy); sin dato el NPPR se reparte 50/50 */
   pctProduccion?: Record<number, number | null>;
@@ -44,10 +50,31 @@ const normalizeStr = (text: string = '') =>
     .replace(/[\u0300-\u036f]/g, '')
     .trim();
 
-export default function MatrizHorariosTurnos({ technicians: propTechnicians, onTechsUpdated, pctProduccion }: Props) {
-  // Fracción del turno en producción de un técnico NPPR (la real de hoy; si no hay, mitad y mitad)
-  const fraccionPr = (id: number | string) => { const v = pctProduccion?.[Number(id)]; return v == null ? 0.5 : v; };
+export default function MatrizHorariosTurnos({ technicians: propTechnicians, onTechsUpdated, pctProduccion, prevista, semana, onSemana }: Props) {
+  // Semana actual (la cuadrilla real, editable) o próxima semana (vista previa del día elegido, solo consulta)
+  const [vistaLocal, setVistaLocal] = useState<'actual' | 'proxima'>('actual');
+  const vista = semana ?? vistaLocal;
+  const setVista = (s: 'actual' | 'proxima') => { setVistaLocal(s); onSemana?.(s); };
+  const [diaPrevisto, setDiaPrevisto] = useState(1);
+  const enProxima = vista === 'proxima';
+  const diaP = prevista?.dias[diaPrevisto];
+  // Fracción del turno en producción de un técnico NPPR (la real de hoy, o la prevista; si no hay, mitad y mitad)
+  const fraccionPr = (id: number | string) => {
+    const v = enProxima ? diaP?.res[Number(id)]?.pct : pctProduccion?.[Number(id)];
+    return v == null ? 0.5 : v;
+  };
   const [dbTechnicians, setDbTechnicians] = useState<TechnicianObj[]>([]);
+  // Técnicos como quedarían en la próxima semana (el día elegido): sin turno ese día → Inactivo; los quitados de la
+  // tabla de turnos se quedan como están
+  const techsVista = useMemo(() => {
+    if (!enProxima || !diaP || !prevista?.hayTurnos) return dbTechnicians;
+    return dbTechnicians.map(t => {
+      if (prevista.ocultos.includes(Number(t.id))) return t;
+      const r = diaP.res[Number(t.id)];
+      const mod = r ? r.modalidad : 'INACTIVO';
+      return { ...t, modalidad_operativa: mod as ModalityType, activo: mod !== 'INACTIVO' };
+    });
+  }, [dbTechnicians, enProxima, diaP, prevista]);
   const [loading, setLoading] = useState<boolean>(true);
   const [saving, setSaving] = useState<boolean>(false);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
@@ -159,7 +186,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
   // Filter technicians
   const filteredTechs = useMemo(() => {
     const q = normalizeStr(techSearch);
-    return dbTechnicians.filter(t => {
+    return techsVista.filter(t => {
       const matchSearch =
         !q ||
         normalizeStr(t.name).includes(q) ||
@@ -171,7 +198,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
 
       return matchSearch && matchPlant;
     });
-  }, [dbTechnicians, techSearch, plantaFilter]);
+  }, [techsVista, techSearch, plantaFilter]);
 
   // Group technicians into the 4 parallel columns
   const columnsData = useMemo(() => {
@@ -209,7 +236,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
     let splitPrFromNppr = 0;
     let splitNpFromNppr = 0;
 
-    dbTechnicians.forEach(t => {
+    techsVista.forEach(t => {
       const hours = t.capacidad_horas || 7.2;
       if (t.modalidad_operativa !== 'INACTIVO' && t.activo !== false) {
         if (t.modalidad_operativa === 'PR') {
@@ -231,7 +258,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
       npprTotalHours: Math.round(npprTotalHours * 10) / 10,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dbTechnicians, pctProduccion]);
+  }, [techsVista, pctProduccion, enProxima, diaP]);
 
   // Open Create Modal
   const handleOpenNewTech = () => {
@@ -399,6 +426,15 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
         </div>
 
         {/* ONLY THE ACTIVE MODALITY BADGE & FAST CHANGE DROPDOWN */}
+        {enProxima ? (
+          <div className={`mt-0.5 text-[10px] font-black py-1 px-2 rounded-lg border ${
+            currentMod === 'PR' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+              : currentMod === 'NP' ? 'bg-sky-50 text-sky-800 border-sky-300'
+                : currentMod === 'PRNP' ? 'bg-amber-50 text-amber-900 border-amber-300'
+                  : 'bg-slate-100 text-slate-700 border-slate-300'}`} title="Previsto para la próxima semana (según turnos y horario de plantas)">
+            {currentMod === 'PR' ? '🟢 PR · Producción (100%)' : currentMod === 'NP' ? '🔵 NP · No Producción (100%)' : currentMod === 'PRNP' ? '🟡 NPPR · Producción - No Producción' : '⚪ Inactivo'}
+          </div>
+        ) : (
         <div className="relative mt-0.5">
           <select
             value={currentMod}
@@ -423,6 +459,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
             <ChevronDown className="w-3 h-3" />
           </div>
         </div>
+        )}
 
         {/* Sub-label for NPPR 50/50 breakdown */}
         {currentMod === 'PRNP' && (
@@ -450,8 +487,36 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
             <span>Gestión y Distribución de Cuadrilla de Mantenimiento</span>
           </h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            4 Columnas en paralelo. Cambia la modalidad de cualquier técnico directamente desde su recuadro.
+            {enProxima
+              ? 'Próxima semana: así quedaría la cuadrilla el día elegido, según los turnos y el horario de las plantas (solo consulta).'
+              : '4 Columnas en paralelo. Cambia la modalidad de cualquier técnico directamente desde su recuadro.'}
           </p>
+          <div className="flex flex-wrap items-center gap-2 mt-2">
+            <div className="flex bg-slate-100 rounded-lg p-0.5">
+              {(['actual', 'proxima'] as const).map(v => (
+                <button key={v} type="button" onClick={() => setVista(v)}
+                  className={`h-7 px-3 rounded-md text-[11px] sm:text-xs font-bold whitespace-nowrap ${vista === v ? 'bg-[#324354] text-white shadow' : 'text-slate-600 hover:bg-slate-200'}`}>
+                  {v === 'actual' ? 'Semana actual' : 'Próxima semana'}
+                </button>
+              ))}
+            </div>
+            {enProxima && prevista && (
+              <div className="flex bg-slate-100 rounded-lg p-0.5">
+                {prevista.dias.map((d, k) => (
+                  <button key={k} type="button" onClick={() => setDiaPrevisto(k)}
+                    className={`h-6 px-2 rounded-md text-[10px] font-bold ${diaPrevisto === k ? 'bg-[#324354] text-white shadow' : 'text-slate-600 hover:bg-slate-200'}`}>
+                    {d.etiqueta}
+                  </button>
+                ))}
+              </div>
+            )}
+            {enProxima && prevista && !prevista.hayTurnos && (
+              <span className="text-[11px] font-semibold text-amber-700">La próxima semana no tiene turnos: póngalos en Turnos de Mantenimiento (o "Copiar semana actual").</span>
+            )}
+            {enProxima && prevista?.hayTurnos && diaP && !diaP.listo && (
+              <span className="text-[11px] font-semibold text-amber-700">Ninguna planta trabaja ese día.</span>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
