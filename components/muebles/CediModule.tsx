@@ -232,7 +232,7 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
                         <Warehouse size={13} /> Órdenes: <b className="text-indigo-900">{baseLista.length}</b>
                     </span>
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-700 font-black uppercase tracking-wide" title="Muebles en tránsito más los ya recibidos en CEDI de las órdenes que se ven">
-                        Muebles a entregar: <b className="text-[#254153]">{totalAEntregar.toLocaleString('es-CO')}</b>
+                        {plantaMuebles === 'Cefi' ? 'Piezas' : 'Muebles'} a entregar: <b className="text-[#254153]">{totalAEntregar.toLocaleString('es-CO')}</b>
                     </span>
                     <button type="button" onClick={() => setFiltroVerif(v => v === 'si' ? 'todos' : 'si')}
                         title={filtroVerif === 'si' ? 'Ver todas las órdenes' : 'Mostrar solo las órdenes con muebles verificados'}

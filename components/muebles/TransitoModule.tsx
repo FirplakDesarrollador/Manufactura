@@ -37,7 +37,7 @@ export default function TransitoModule({ userEmail, turno, usuarioNombre, planta
         try {
             const [ordenesData, metricasData, cediData] = await Promise.all([
                 getOrdenesMuebles(plantaMuebles, true),
-                getMetricasMueblesHoy(turno),
+                getMetricasMueblesHoy(turno, plantaMuebles === 'Cefi' ? 'Cefi' : 'Muebles'),
                 getCediActual(plantaMuebles)
             ])
             setOrdenes(ordenesData)

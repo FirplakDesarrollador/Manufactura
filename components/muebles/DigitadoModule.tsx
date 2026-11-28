@@ -49,7 +49,7 @@ export default function DigitadoModule({ userEmail, turno, usuarioNombre, planta
         try {
             const [ordenesData, metricasData] = await Promise.all([
                 getOrdenesMuebles(plantaMuebles, true),
-                getMetricasMueblesHoy(turno)
+                getMetricasMueblesHoy(turno, plantaMuebles === 'Cefi' ? 'Cefi' : 'Muebles')
             ])
             setOrdenes(ordenesData)
             if (metricasData && metricasData.length > 0) {

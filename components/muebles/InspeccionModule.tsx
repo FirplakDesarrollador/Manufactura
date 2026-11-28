@@ -40,7 +40,7 @@ export default function InspeccionModule({ userEmail, turno, usuarioNombre, plan
 
     const taladroOptions = plantaMuebles === 'Muebles' 
         ? ['CX200', 'HUAHUA', 'HUA HUA 2']
-        : ['Taladro Cefi', 'CX100']
+        : ['CX100', 'CYFLEX S', 'HOLZHER']
 
     const loadData = useCallback(async (soft = false) => {
         if (soft) {
@@ -51,7 +51,7 @@ export default function InspeccionModule({ userEmail, turno, usuarioNombre, plan
         try {
             const [ordenesData, metricasData] = await Promise.all([
                 getOrdenesMuebles(plantaMuebles, true),
-                getMetricasMueblesHoy(turno)
+                getMetricasMueblesHoy(turno, plantaMuebles === 'Cefi' ? 'Cefi' : 'Muebles')
             ])
             setOrdenes(ordenesData)
             if (metricasData && metricasData.length > 0) {

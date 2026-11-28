@@ -28,13 +28,13 @@ export async function getOrdenesMuebles(planta?: string, soloPendientes: boolean
 // Indicadores del día. La vista metricas_turno_dia_muebles es pesada y a veces la base la corta por tiempo: NUNCA
 // debe bloquear la carga de las órdenes (antes un error aquí dejaba la pantalla en 0 órdenes). Máximo 4 s; si no
 // responde o falla, se devuelve vacío y las órdenes se muestran igual.
-export async function getMetricasMueblesHoy(turno?: string): Promise<MetricasMuebles[]> {
+export async function getMetricasMueblesHoy(turno?: string, planta: string = 'Muebles'): Promise<MetricasMuebles[]> {
     const today = new Date().toISOString().split('T')[0]
     let query = supabase
         .from('metricas_turno_dia_muebles')
         .select('*')
         .eq('fecha', today)
-        .eq('planta', 'Muebles')
+        .eq('planta', planta)
 
     if (turno) {
         query = query.eq('turno', turno)
