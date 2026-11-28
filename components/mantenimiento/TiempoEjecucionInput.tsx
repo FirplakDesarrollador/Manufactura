@@ -19,18 +19,21 @@ export const textoHoras = (min: number | null): string => {
   return h > 0 ? `${dec} h (${h} h ${m} min)` : `${dec} h (${m} min)`;
 };
 
-export default function TiempoEjecucionInput({ value, onChange, falta }: {
+export default function TiempoEjecucionInput({ value, onChange, falta, etiqueta, mensajeFalta }: {
   value: string;
   onChange: (v: string) => void;
   /** se intentó cerrar sin tiempo: se resalta en rojo */
   falta?: boolean;
+  /** texto del campo (por defecto "Tiempo de Ejecución (minutos)") */
+  etiqueta?: string;
+  mensajeFalta?: string;
 }) {
   const min = minutosValidos(value);
   return (
     <div>
       <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
         <Timer className="w-3.5 h-3.5 text-[#324354]" />
-        <span>Tiempo de Ejecución (minutos) <span className="text-[#d14747]">*</span></span>
+        <span>{etiqueta || 'Tiempo de Ejecución (minutos)'} <span className="text-[#d14747]">*</span></span>
       </label>
       <div className="flex items-center gap-2">
         <input
@@ -42,7 +45,7 @@ export default function TiempoEjecucionInput({ value, onChange, falta }: {
         />
         <span className="text-xs font-semibold text-slate-500" title="Equivalente en horas">= {textoHoras(min)}</span>
       </div>
-      {falta && !min && <p className="text-[11px] font-semibold text-[#d14747] mt-1">Escriba cuántos minutos tomó el trabajo para poder cerrarlo.</p>}
+      {falta && !min && <p className="text-[11px] font-semibold text-[#d14747] mt-1">{mensajeFalta || 'Escriba cuántos minutos tomó el trabajo para poder cerrarlo.'}</p>}
     </div>
   );
 }

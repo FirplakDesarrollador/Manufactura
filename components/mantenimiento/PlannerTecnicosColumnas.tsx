@@ -23,6 +23,19 @@ import {
   Eye,
 } from 'lucide-react';
 
+// Arrastrar tarjetas (27/11/2026): con clic sostenido una tarjeta se lleva a otro técnico, a otro día o a Pendientes
+const isoLocal = (v: Date | number | string) => { const d = new Date(v); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+type ArrastreCtxT = {
+  arrastre: EnrichedTaskCardData | null;
+  iniciar: (c: EnrichedTaskCardData) => void;
+  terminar: () => void;
+  /** destino: técnico ('9999' = Pendientes) y, si aplica, nuevo día (aaaa-mm-dd) */
+  soltar: (tech: string, fecha?: string) => void;
+  diaSobre: string | null;
+  setDiaSobre: (k: string | null) => void;
+}
+const ArrastreCtx = React.createContext<ArrastreCtxT | null>(null)
+
 export interface Technician {
   id: number;
   name: string;
@@ -65,6 +78,8 @@ export interface MaintenanceTask {
   observations?: string;
   fechaApertura?: string | null;
   fechaCierre?: string | null;
+  /** Fecha de cierre (real o prevista) que muestra la tarjeta */
+  fechaCompromiso?: string | null;
   activo?: boolean;
   /** Orden de trabajo (PREV-xxxx) vigente del plan */
   codigoOT?: string | null;
@@ -81,6 +96,9 @@ export interface CorrectiveRecord {
   prioridad: 'Alta' | 'Media' | 'Baja';
   tecnico_asignado?: string;
   estado: 'Abierta' | 'En Proceso' | 'Resuelta' | string;
+  /** minutos asignados (duracion_estimada_min) y ejecutados al cerrar (tiempo_ejecucion_min) */
+  duracion_estimada_min?: number | null;
+  tiempo_ejecucion_min?: number | null;
   fecha_reporte: string;
   fecha_limite?: string | null;
   fecha_cierre?: string | null;
@@ -105,6 +123,8 @@ interface PlannerTecnicosColumnasProps {
   onSaveCorrectivo?: (corrId: number | string, updates: Partial<CorrectiveRecord>) => Promise<boolean>;
   // Si se pasa, los correctivos/TPM abren el detalle completo de la página (el mismo de Órdenes de Trabajo)
   onOpenCorrectivoDetail?: (corr: CorrectiveRecord) => void;
+  /** Clic en la fecha de la tarjeta: mover la fecha de cierre (preventivo: prevista; correctivo: plazo) */
+  onCambiarFechaCierre?: (tipo: 'preventivo' | 'correctivo', item: MaintenanceTask | CorrectiveRecord, fecha: string) => Promise<void> | void;
   // Si se pasa, los preventivos abren la ventana de ejecución de la página (la misma de Órdenes de Trabajo y Mis Tareas)
   onOpenPreventivoDetail?: (task: MaintenanceTask) => void;
   /** Visor (pestaña Total Tareas): sin reasignar, sin crear, sin abrir ni cerrar órdenes */
@@ -162,6 +182,7 @@ export default function PlannerTecnicosColumnas({
   onSaveCorrectivo,
   onOpenCorrectivoDetail,
   onOpenPreventivoDetail,
+  onCambiarFechaCierre,
   soloLectura = false,
 }: PlannerTecnicosColumnasProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -179,6 +200,8 @@ export default function PlannerTecnicosColumnas({
   // Edit form states
   const [prevEditForm, setPrevEditForm] = useState<Partial<MaintenanceTask>>({});
   const [corrEditForm, setCorrEditForm] = useState<Partial<CorrectiveRecord>>({});
+  // Falta el tiempo asignado o, al resolver, el ejecutado (resalta los campos)
+  const [faltaTiempoCorr, setFaltaTiempoCorr] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editFeedback, setEditFeedback] = useState<'success' | 'error' | null>(null);
   const [editModalTab, setEditModalTab] = useState<'general' | 'ejecucion'>('general');
@@ -262,8 +285,10 @@ export default function PlannerTecnicosColumnas({
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    if (task.fechaApertura) {
-      const taskDate = parseLocalDate(task.fechaApertura);
+    // La tarjeta y su columna van por la fecha de cierre (real o prevista); sin ella, la de apertura
+    const fechaTarjeta = task.fechaCompromiso || task.fechaApertura;
+    if (fechaTarjeta) {
+      const taskDate = parseLocalDate(fechaTarjeta);
       taskDate.setHours(0, 0, 0, 0);
       const diffDays = Math.round((taskDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
       
@@ -404,7 +429,7 @@ export default function PlannerTecnicosColumnas({
         title: c.sintoma,
         maquina: c.maquina,
         planta: c.planta,
-        durationHours: 1.0,
+        durationHours: c.duracion_estimada_min ? c.duracion_estimada_min / 60 : 0.5,
         prioridad: c.prioridad,
         currentTechId: 9999,
       });
@@ -504,7 +529,7 @@ export default function PlannerTecnicosColumnas({
           title: c.sintoma,
           maquina: c.maquina,
           planta: c.planta,
-          durationHours: 1.0,
+          durationHours: c.duracion_estimada_min ? c.duracion_estimada_min / 60 : 0.5,
           prioridad: c.prioridad,
           currentTechId: tech.id,
         });
@@ -628,6 +653,12 @@ export default function PlannerTecnicosColumnas({
         success = (await onSaveTask?.(task.id, prevEditForm)) ?? true;
       } else {
         const corr = detailModalItem.item as CorrectiveRecord;
+        // Al resolver es obligatorio el tiempo ejecutado; todo correctivo lleva tiempo asignado
+        if (corrEditForm.estado === 'Resuelta' && !(Number(corrEditForm.tiempo_ejecucion_min) > 0)) {
+          setFaltaTiempoCorr(true); setSavingEdit(false); return;
+        }
+        if (!(Number(corrEditForm.duracion_estimada_min) > 0)) { setFaltaTiempoCorr(true); setSavingEdit(false); return; }
+        setFaltaTiempoCorr(false);
         success = (await onSaveCorrectivo?.(corr.id, corrEditForm)) ?? true;
       }
       setEditFeedback(success !== false ? 'success' : 'error');
@@ -640,6 +671,35 @@ export default function PlannerTecnicosColumnas({
       setSavingEdit(false);
     }
   };
+
+  const [arrastre, setArrastre] = useState<EnrichedTaskCardData | null>(null);
+  const [colSobre, setColSobre] = useState<string | null>(null);
+  const [diaSobre, setDiaSobre] = useState<string | null>(null);
+  const terminarArrastre = () => { setArrastre(null); setColSobre(null); setDiaSobre(null) };
+  const soltarEn = async (destTech: string, fecha?: string) => {
+    const c = arrastre; terminarArrastre();
+    if (!c || soloLectura) return;
+    const actual = c.currentTechId !== undefined && c.currentTechId !== null ? String(c.currentTechId) : '9999';
+    if (destTech !== actual) {
+      if (c.tipo === 'preventivo') handleTaskReassign(c.item as MaintenanceTask, destTech);
+      else handleCorrectivoReassign((c.item as CorrectiveRecord).id, destTech);
+    }
+    if (fecha && fecha !== isoLocal(c.rawTimestamp) && onCambiarFechaCierre) await onCambiarFechaCierre(c.tipo, c.item, fecha);
+  };
+  const ctxArrastre: ArrastreCtxT = {
+    arrastre,
+    iniciar: (c) => { setTimeout(() => setArrastre(c), 0) },
+    terminar: terminarArrastre,
+    soltar: (t, fch) => { void soltarEn(t, fch) },
+    diaSobre, setDiaSobre,
+  };
+  // Zona para soltar: la columna completa (solo cambia el técnico)
+  const zonaColumna = (techKey: string) => soloLectura ? {} : {
+    onDragOver: (e: React.DragEvent) => { if (!arrastre) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (colSobre !== techKey) setColSobre(techKey) },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); void soltarEn(techKey) },
+  };
+  // Días a los que se puede llevar la tarjeta (aparecen arriba de la columna mientras se arrastra sobre ella)
+  const diasDestino = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + i); return d });
 
   const handleCorrectivoReassign = (corrId: number | string, newTechVal: string) => {
     setAnimatingCardId(corrId);
@@ -666,18 +726,18 @@ export default function PlannerTecnicosColumnas({
       {/* --------------------------------------------------------------------- */}
       {isSubHeaderOpen && montado && createPortal(
       <div className="fixed top-[88px] left-0 right-0 z-40 h-10 bg-white border-b border-[#e2ded5] shadow-2xs px-2 sm:px-4 font-sans flex items-center">
-        <div className="max-w-[1700px] mx-auto flex flex-row items-center gap-2 w-full overflow-x-auto scrollbar-none">
+        <div className="max-w-[1700px] mx-auto flex flex-row items-center gap-1.5 sm:gap-2 w-full overflow-x-auto scrollbar-none">
           
           {/* Left Group: Search Bar (grows to fill space) + Toggle All Accordions Button */}
           <div className="flex flex-row items-center gap-1.5 flex-1 min-w-0 flex-nowrap">
             {/* Multipurpose Search Bar - fills all available space */}
-            <div className="relative flex-1 min-w-0">
+            <div className="relative flex-1 min-w-[120px]">
               <Search className="w-3.5 h-3.5 text-gray-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar por técnico, orden, maquina, título o planta..."
+                placeholder="Buscar técnico, orden, máquina, título o planta…"
                 className="w-full pl-7 pr-6 py-1 bg-[#F6F3EE] rounded-lg border border-[#e2ded5] text-xs text-[#324354] placeholder-gray-400 focus:outline-none focus:border-[#324354] transition-all font-medium"
               />
               {searchQuery && (
@@ -701,12 +761,12 @@ export default function PlannerTecnicosColumnas({
               {areAllOpen ? (
                 <>
                   <ChevronUp className="w-3 h-3 text-[#324354]" />
-                  <span>Ocultar Todo</span>
+                  <span className="hidden sm:inline">Ocultar Todo</span>
                 </>
               ) : (
                 <>
                   <ChevronDown className="w-3 h-3 text-[#324354]" />
-                  <span>Desplegar Todo</span>
+                  <span className="hidden sm:inline">Desplegar Todo</span>
                 </>
               )}
             </button>
@@ -727,7 +787,7 @@ export default function PlannerTecnicosColumnas({
               title="Reportar y generar nueva orden de mantenimiento correctivo"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Correctivo</span>
+              <span className="hidden sm:inline">Correctivo</span>
             </button>
 
             {/* + TPM Button */}
@@ -738,13 +798,13 @@ export default function PlannerTecnicosColumnas({
               title="Crear nueva tarjeta TPM / Mantenimiento Autónomo"
             >
               <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>TPM</span>
+              <span className="hidden sm:inline">TPM</span>
             </button>
           </div>
           )}
 
           {/* Right Group: Status Indicators Row (Compact & Cleaned) */}
-          <div className="flex flex-row items-center gap-1.5 text-[11px] text-gray-600 shrink-0 flex-nowrap whitespace-nowrap">
+          <div className="hidden lg:flex flex-row items-center gap-1.5 text-[11px] text-gray-600 shrink-0 flex-nowrap whitespace-nowrap">
             <span className="flex items-center gap-1 font-medium bg-[#F6F3EE] px-2 py-0.5 rounded-lg border border-[#e2ded5] whitespace-nowrap">
               <Users className="w-3 h-3 text-[#324354]" />
               <strong className="text-[#324354]">{techColumnsData.filter(t => !t.isInactive).length}</strong> Técnicos Activos
@@ -769,13 +829,15 @@ export default function PlannerTecnicosColumnas({
       {/* --------------------------------------------------------------------- */}
       {/* HORIZONTAL PLANNER BOARD COLUMNS (WITH COLLAPSIBLE SUBTITLE ACCORDIONS) */}
       {/* --------------------------------------------------------------------- */}
-      <div className="flex gap-2.5 overflow-x-auto pb-4 pt-1 items-start select-none scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent">
+      <ArrastreCtx.Provider value={ctxArrastre}>
+      <div className="flex gap-2.5 overflow-x-auto pb-4 pt-1 items-start select-none scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x snap-mandatory sm:snap-none">
         
         {/* =================================================================== */}
         {/* COLUMN 1: PENDIENTES POR ASIGNAR (UNASSIGNED POOL) */}
         {/* =================================================================== */}
         <div
-          className="w-[85vw] max-w-[340px] sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] md:max-w-none flex-shrink-0 flex flex-col rounded-2xl border-2 border-dashed border-amber-300 overflow-hidden shadow-2xs"
+          {...zonaColumna('9999')}
+          className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col rounded-2xl border-2 border-dashed border-amber-300 overflow-hidden shadow-2xs transition-shadow ${arrastre && colSobre === '9999' ? 'ring-4 ring-amber-300/70' : ''}`}
           style={{ height: isSubHeaderOpen ? 'calc(100vh - 150px)' : 'calc(100vh - 110px)' }}
         >
           
@@ -842,6 +904,7 @@ export default function PlannerTecnicosColumnas({
                     onReassignTask={handleTaskReassign}
                     onReassignCorrectivo={handleCorrectivoReassign}
                     onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                    onCambiarFecha={soloLectura ? undefined : onCambiarFechaCierre}
                   />
                 )}
 
@@ -860,6 +923,7 @@ export default function PlannerTecnicosColumnas({
                     onReassignTask={handleTaskReassign}
                     onReassignCorrectivo={handleCorrectivoReassign}
                     onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                    onCambiarFecha={soloLectura ? undefined : onCambiarFechaCierre}
                   />
                 )}
 
@@ -878,6 +942,7 @@ export default function PlannerTecnicosColumnas({
                     onReassignTask={handleTaskReassign}
                     onReassignCorrectivo={handleCorrectivoReassign}
                     onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                    onCambiarFecha={soloLectura ? undefined : onCambiarFechaCierre}
                   />
                 )}
               </>
@@ -908,9 +973,10 @@ export default function PlannerTecnicosColumnas({
           return (
             <div
               key={tech.id}
-              className={`w-[85vw] max-w-[340px] sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] md:max-w-none flex-shrink-0 flex flex-col ${palette.border} border rounded-2xl overflow-hidden shadow-2xs ${
+              {...zonaColumna(String(tech.id))}
+              className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col ${palette.border} border rounded-2xl overflow-hidden shadow-2xs ${
                 isInactive ? 'opacity-85 hover:opacity-100 transition-opacity' : ''
-              }`}
+              } ${arrastre && colSobre === String(tech.id) ? 'ring-4 ring-[#324354]/30' : ''}`}
               style={{ height: isSubHeaderOpen ? 'calc(100vh - 150px)' : 'calc(100vh - 110px)' }}
             >
               
@@ -980,6 +1046,34 @@ export default function PlannerTecnicosColumnas({
 
               </div>
 
+              {/* Mientras se arrastra sobre la columna: días a los que se puede soltar (técnico + fecha) */}
+              {arrastre && colSobre === String(tech.id) && (
+                <div className="px-2 pt-2 pb-1 bg-white/80 border-b border-[#e2ded5] flex-shrink-0">
+                  <p className="text-[9px] font-black uppercase tracking-wide text-[#324354] mb-1">Soltar en un día · o en la columna solo cambia el técnico</p>
+                  <div className="grid grid-cols-7 gap-1">
+                    {diasDestino.map((d, i) => {
+                      const iso = isoLocal(d)
+                      const clave = `${tech.id}|${iso}`
+                      const horas = [...atrasadas, ...hoy, ...proximas].filter(x => isoLocal(x.rawTimestamp) === iso).reduce((t, x) => t + (x.durationHours || 0), 0)
+                      const pct = Math.round((horas / capacityBase) * 100)
+                      const sobre = diaSobre === clave
+                      return (
+                        <div key={iso}
+                          onDragOver={e => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (diaSobre !== clave) setDiaSobre(clave) }}
+                          onDragLeave={() => { if (diaSobre === clave) setDiaSobre(null) }}
+                          onDrop={e => { e.preventDefault(); e.stopPropagation(); void soltarEn(String(tech.id), iso) }}
+                          title={`${d.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}: ${horas.toFixed(1)} h (${pct}%)`}
+                          className={`rounded-lg border text-center py-1 leading-tight transition-all ${sobre ? 'bg-[#324354] text-white border-[#324354] scale-105' : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'}`}>
+                          <div className="text-[8.5px] font-black uppercase">{i === 0 ? 'Hoy' : d.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')}</div>
+                          <div className="text-[10px] font-black">{d.getDate()}</div>
+                          <div className={`text-[8px] font-bold ${sobre ? 'text-white/80' : pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-emerald-700'}`}>{pct}%</div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Cards body — internal scroll */}
               <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-2 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
                 {totalCount === 0 ? (
@@ -1000,10 +1094,13 @@ export default function PlannerTecnicosColumnas({
                         technicians={technicians}
                         isOpen={isSectionOpen(`tech-${tech.id}-atrasadas`)}
                         onToggle={() => toggleSection(`tech-${tech.id}-atrasadas`)}
+                        capacidadDia={capacityBase}
                         animatingCardId={animatingCardId}
                         onReassignTask={handleTaskReassign}
                         onReassignCorrectivo={handleCorrectivoReassign}
                         onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                    onCambiarFecha={soloLectura ? undefined : onCambiarFechaCierre}
+                        techDestino={String(tech.id)}
                       />
                     )}
 
@@ -1018,10 +1115,13 @@ export default function PlannerTecnicosColumnas({
                         technicians={technicians}
                         isOpen={isSectionOpen(`tech-${tech.id}-hoy`)}
                         onToggle={() => toggleSection(`tech-${tech.id}-hoy`)}
+                        capacidadDia={capacityBase}
                         animatingCardId={animatingCardId}
                         onReassignTask={handleTaskReassign}
                         onReassignCorrectivo={handleCorrectivoReassign}
                         onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                    onCambiarFecha={soloLectura ? undefined : onCambiarFechaCierre}
+                        techDestino={String(tech.id)}
                       />
                     )}
 
@@ -1036,10 +1136,13 @@ export default function PlannerTecnicosColumnas({
                         technicians={technicians}
                         isOpen={isSectionOpen(`tech-${tech.id}-proximas`)}
                         onToggle={() => toggleSection(`tech-${tech.id}-proximas`)}
+                        capacidadDia={capacityBase}
                         animatingCardId={animatingCardId}
                         onReassignTask={handleTaskReassign}
                         onReassignCorrectivo={handleCorrectivoReassign}
                         onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                    onCambiarFecha={soloLectura ? undefined : onCambiarFechaCierre}
+                        techDestino={String(tech.id)}
                       />
                     )}
                   </>
@@ -1051,6 +1154,7 @@ export default function PlannerTecnicosColumnas({
         })}
 
       </div>
+      </ArrastreCtx.Provider>
 
       {/* ------------------------------------------------------------------ */}
       {/* FULL EDIT MODAL */}
@@ -1281,6 +1385,25 @@ export default function PlannerTecnicosColumnas({
                   {editModalTab === 'ejecucion' && (
                     <div className="flex flex-col gap-4 animate-in fade-in duration-200">
                       <div>
+                        {/* Tiempos: asignado (siempre) y ejecutado (obligatorio al resolver) */}
+                        <div className="grid grid-cols-2 gap-3 mb-3">
+                          <label className="block">
+                            <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Tiempo asignado (min) <span className="text-red-500">*</span></span>
+                            <input type="number" min={1} value={corrEditForm.duracion_estimada_min ?? ''}
+                              onChange={e => setCorrEditForm(f => ({ ...f, duracion_estimada_min: e.target.value ? Number(e.target.value) : null }))}
+                              className={`w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border text-xs font-semibold text-[#324354] ${faltaTiempoCorr && !(Number(corrEditForm.duracion_estimada_min) > 0) ? 'border-red-400 ring-2 ring-red-200' : 'border-gray-200'}`} placeholder="Ej. 60" />
+                          </label>
+                          {/* El tiempo real solo se pide al cerrar (Resuelta) */}
+                          {corrEditForm.estado === 'Resuelta' && (
+                          <label className="block">
+                            <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Tiempo ejecutado (min){corrEditForm.estado === 'Resuelta' && <span className="text-red-500"> *</span>}</span>
+                            <input type="number" min={1} value={corrEditForm.tiempo_ejecucion_min ?? ''}
+                              onChange={e => setCorrEditForm(f => ({ ...f, tiempo_ejecucion_min: e.target.value ? Number(e.target.value) : null }))}
+                              className={`w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border text-xs font-semibold text-[#324354] ${faltaTiempoCorr && corrEditForm.estado === 'Resuelta' && !(Number(corrEditForm.tiempo_ejecucion_min) > 0) ? 'border-red-400 ring-2 ring-red-200' : 'border-gray-200'}`} placeholder="Ej. 90" />
+                          </label>
+                          )}
+                          {faltaTiempoCorr && <p className="col-span-2 text-[11px] font-semibold text-red-600">Falta el tiempo {!(Number(corrEditForm.duracion_estimada_min) > 0) ? 'asignado' : 'ejecutado (obligatorio para resolver)'} en minutos.</p>}
+                        </div>
                         <label className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-2">Estado del Correctivo</label>
                         <div className="flex gap-2">
                           {(['Abierta', 'En Proceso', 'Resuelta'] as const).map(s => (
@@ -1390,6 +1513,11 @@ interface TaskGroupSectionProps {
   onReassignCorrectivo: (corrId: number | string, newTechVal: string) => void;
   onOpenDetail: (tipo: 'preventivo' | 'correctivo', item: MaintenanceTask | CorrectiveRecord) => void;
   soloLectura?: boolean;
+  /** Horas por día del técnico (Próximas se agrupa por día con su carga) */
+  capacidadDia?: number;
+  onCambiarFecha?: (tipo: 'preventivo' | 'correctivo', item: MaintenanceTask | CorrectiveRecord, fecha: string) => Promise<void> | void;
+  /** Técnico de la columna: soltar una tarjeta en un día de esta sección la pasa a ese técnico y ese día */
+  techDestino?: string;
 }
 
 function TaskGroupSection({
@@ -1405,7 +1533,33 @@ function TaskGroupSection({
   onReassignCorrectivo,
   onOpenDetail,
   soloLectura = false,
+  capacidadDia = 7.2,
+  onCambiarFecha,
+  techDestino,
 }: TaskGroupSectionProps) {
+  const ctx = React.useContext(ArrastreCtx)
+  // Zona para soltar en un día concreto (Hoy o un día de Próximas) de la columna del técnico
+  const zonaDia = (iso: string) => (!ctx || !techDestino || soloLectura) ? {} : {
+    onDragOver: (e: React.DragEvent) => { if (!ctx.arrastre) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; const k = `${techDestino}|${iso}`; if (ctx.diaSobre !== k) ctx.setDiaSobre(k) },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); ctx.soltar(techDestino, iso) },
+  }
+  const resaltaDia = (iso: string) => !!ctx?.arrastre && ctx.diaSobre === `${techDestino}|${iso}`
+  // Próximas (27/11/2026): las tarjetas se separan por día con una línea que muestra la carga de ese día
+  const porDia = variant === 'proximas'
+    ? items.reduce<{ clave: string; fecha: Date; items: EnrichedTaskCardData[]; horas: number }[]>((grupos, it) => {
+        const d = new Date(it.rawTimestamp); d.setHours(0, 0, 0, 0)
+        const clave = String(d.getTime())
+        let g = grupos.find(x => x.clave === clave)
+        if (!g) { g = { clave, fecha: d, items: [], horas: 0 }; grupos.push(g) }
+        g.items.push(it); g.horas += it.durationHours || 0
+        return grupos
+      }, []).sort((a, b) => a.fecha.getTime() - b.fecha.getTime())
+    : null
+  // Horas de mantenimiento de la sección y su % de carga: Atrasadas y Hoy contra un día del técnico; Próximas contra
+  // los días que abarca
+  const horasSeccion = items.reduce((t, it) => t + (it.durationHours || 0), 0)
+  const diasSeccion = variant === 'proximas' ? Math.max(1, porDia?.length || 1) : 1
+  const pctSeccion = Math.round((horasSeccion / (capacidadDia * diasSeccion)) * 100)
 
   const headerStyles = {
     atrasadas: {
@@ -1425,8 +1579,10 @@ function TaskGroupSection({
     },
   }[variant];
 
+  const hoyIsoSec = isoLocal(new Date())
   return (
-    <div className="flex flex-col gap-1.5">
+    <div {...(variant === 'hoy' ? zonaDia(hoyIsoSec) : {})}
+      className={`flex flex-col gap-1.5 rounded-lg transition-all ${variant === 'hoy' && resaltaDia(hoyIsoSec) ? 'ring-2 ring-emerald-500 bg-emerald-50/40' : ''}`}>
       
       {/* Category Subtitle Header with Clickable Accordion Toggle */}
       <button
@@ -1439,6 +1595,12 @@ function TaskGroupSection({
           <span className="text-[10px] shrink-0">{headerStyles.icon}</span>
           <span className="text-[10.5px] font-bold tracking-tight truncate">
             {title} ({count})
+          </span>
+          <span className={`text-[9.5px] font-black whitespace-nowrap px-1.5 rounded-md bg-white/70 ${pctSeccion > 100 ? 'text-rose-700' : pctSeccion >= 85 ? 'text-amber-700' : 'text-[#324354]'}`}
+            title={variant === 'proximas'
+              ? `${horasSeccion.toFixed(1)} h de mantenimiento en ${diasSeccion} día(s): ${pctSeccion}% de ${(capacidadDia * diasSeccion).toFixed(1)} h`
+              : `${horasSeccion.toFixed(1)} h de mantenimiento: ${pctSeccion}% de un día (${capacidadDia} h)`}>
+            {horasSeccion.toFixed(1)}h · {pctSeccion}%
           </span>
         </div>
 
@@ -1457,7 +1619,24 @@ function TaskGroupSection({
       {/* Cards List (Collapsible Content) */}
       {isOpen && (
         <div className="flex flex-col gap-1.5 animate-in fade-in duration-200">
-          {items.map(cardData => (
+          {porDia ? porDia.map(g => {
+            const pct = Math.round((g.horas / capacidadDia) * 100)
+            const color = pct > 100 ? 'bg-rose-500' : pct >= 85 ? 'bg-amber-500' : 'bg-emerald-500'
+            const texto = pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-emerald-700'
+            return (
+              <div key={g.clave} {...zonaDia(isoLocal(g.fecha))}
+                className={`flex flex-col gap-1.5 rounded-lg transition-all ${resaltaDia(isoLocal(g.fecha)) ? 'ring-2 ring-[#324354] bg-[#324354]/5' : ''}`}>
+                {/* Separador del día con su carga */}
+                <div className="flex items-center gap-1.5 pt-1" title={`Carga del ${g.fecha.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}: ${g.horas.toFixed(1)} h de ${capacidadDia} h`}>
+                  <span className="text-[9.5px] font-black uppercase tracking-wide text-[#324354] whitespace-nowrap">
+                    {g.fecha.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')} {g.fecha.getDate()} {g.fecha.toLocaleDateString('es-CO', { month: 'short' }).replace('.', '')}
+                  </span>
+                  <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden min-w-[30px]">
+                    <div className={`h-full ${color}`} style={{ width: `${Math.min(100, pct)}%` }} />
+                  </div>
+                  <span className={`text-[9.5px] font-black whitespace-nowrap ${texto}`}>{pct}% ({g.horas.toFixed(1)}h)</span>
+                </div>
+                {g.items.map(cardData => (
             <MaintenanceCard
               key={cardData.uniqueKey}
               cardData={cardData}
@@ -1475,6 +1654,31 @@ function TaskGroupSection({
                 }
               }}
               onOpenDetail={() => onOpenDetail(cardData.tipo, cardData.item)}
+              onCambiarFecha={onCambiarFecha ? (fecha: string) => onCambiarFecha(cardData.tipo, cardData.item, fecha) : undefined}
+              soloLectura={soloLectura}
+            />
+                ))}
+              </div>
+            )
+          }) : items.map(cardData => (
+            <MaintenanceCard
+              key={cardData.uniqueKey}
+              cardData={cardData}
+              technicians={technicians}
+              isAnimating={
+                cardData.tipo === 'preventivo'
+                  ? animatingCardId === claveTarea(cardData.item as MaintenanceTask)
+                  : animatingCardId === (cardData.item as CorrectiveRecord).id
+              }
+              onReassign={(newTechVal) => {
+                if (cardData.tipo === 'preventivo') {
+                  onReassignTask(cardData.item as MaintenanceTask, newTechVal);
+                } else {
+                  onReassignCorrectivo((cardData.item as CorrectiveRecord).id, newTechVal);
+                }
+              }}
+              onOpenDetail={() => onOpenDetail(cardData.tipo, cardData.item)}
+              onCambiarFecha={onCambiarFecha ? (fecha: string) => onCambiarFecha(cardData.tipo, cardData.item, fecha) : undefined}
               soloLectura={soloLectura}
             />
           ))}
@@ -1495,6 +1699,8 @@ interface MaintenanceCardProps {
   onReassign: (newTechIdStr: string) => void;
   onOpenDetail: () => void;
   soloLectura?: boolean;
+  /** Clic en la fecha: calendario para mover la fecha de cierre (solo Planificador) */
+  onCambiarFecha?: (fecha: string) => void;
 }
 
 function MaintenanceCard({
@@ -1504,8 +1710,14 @@ function MaintenanceCard({
   onReassign,
   onOpenDetail,
   soloLectura = false,
+  onCambiarFecha,
 }: MaintenanceCardProps) {
+  const fechaInputRef = React.useRef<HTMLInputElement>(null)
+  const isoDia = (() => { const d = new Date(cardData.rawTimestamp); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+  const hoyIso = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
   
+  const ctxArr = React.useContext(ArrastreCtx)
+  const arrastrando = ctxArr?.arrastre?.uniqueKey === cardData.uniqueKey
   const { tipo, cleanCode, codigoOT, title, maquina, planta, durationHours, prioridad, currentTechId, dateLabel, dateStatus } = cardData;
   const isCorrectivo = tipo === 'correctivo';
 
@@ -1521,9 +1733,12 @@ function MaintenanceCard({
 
   return (
     <div
-      className={`bg-white rounded-xl p-2 border border-[#e2ded5] shadow-2xs hover:shadow-xs transition-all flex flex-col gap-1 group relative ${
+      draggable={!soloLectura && !!ctxArr}
+      onDragStart={e => { if (soloLectura || !ctxArr) return; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(cardData.uniqueKey)); ctxArr.iniciar(cardData) }}
+      onDragEnd={() => ctxArr?.terminar()}
+      className={`bg-white rounded-xl p-2 border border-[#e2ded5] shadow-2xs hover:shadow-xs transition-all flex flex-col gap-1 group relative ${!soloLectura && ctxArr ? 'cursor-grab active:cursor-grabbing' : ''} ${
         isAnimating ? 'ring-2 ring-emerald-500 scale-[1.01] bg-emerald-50/40' : ''
-      }`}
+      } ${arrastrando ? 'opacity-40' : ''}`}
     >
       
       {/* Top Line: Tag Badge, Execution Date/Deadline & Duration */}
@@ -1552,6 +1767,21 @@ function MaintenanceCard({
 
         {/* Right Badges: Execution Date & Duration */}
         <div className="flex items-center gap-1 shrink-0">
+          {onCambiarFecha && !soloLectura ? (
+            <button type="button"
+              onClick={(e) => { e.stopPropagation(); const el = fechaInputRef.current; if (!el) return; try { el.showPicker() } catch { el.focus(); el.click() } }}
+              className={`relative px-1.5 py-0.2 rounded text-[8.5px] border flex items-center gap-0.5 leading-tight cursor-pointer hover:ring-2 hover:ring-[#324354]/20 ${dateBadgeStyle}`}
+              title={`Fecha de cierre: ${dateLabel} · clic para cambiarla`}
+            >
+              <CalendarDays className="w-2.5 h-2.5 opacity-80" />
+              <span>{dateLabel}</span>
+              {/* Calendario nativo (invisible) pegado a la fecha */}
+              <input ref={fechaInputRef} type="date" defaultValue={isoDia} min={hoyIso} tabIndex={-1} aria-hidden="true"
+                onClick={e => e.stopPropagation()}
+                onChange={e => { const v = e.target.value; if (v && v !== isoDia) onCambiarFecha(v) }}
+                className="absolute inset-0 w-full h-full opacity-0 pointer-events-none" />
+            </button>
+          ) : (
           <span
             className={`px-1.5 py-0.2 rounded text-[8.5px] border flex items-center gap-0.5 leading-tight ${dateBadgeStyle}`}
             title={`Plazo / Fecha: ${dateLabel}`}
@@ -1559,6 +1789,7 @@ function MaintenanceCard({
             <CalendarDays className="w-2.5 h-2.5 opacity-80" />
             <span>{dateLabel}</span>
           </span>
+          )}
 
           <span className="text-[8.5px] font-bold text-gray-500 shrink-0 inline-flex items-center gap-0.5">
             <Clock className="w-2.5 h-2.5 opacity-70 shrink-0 inline" />

@@ -529,7 +529,7 @@ export default function TarjetasTpmTab({
           prioridad: formData.prioridad,
           estado: 'Abierta',
           fecha_programada: new Date().toISOString().slice(0, 10),
-          duracion_estimada_min: 60,
+          duracion_estimada_min: 30, // estimado por defecto de TPM (28/11/2026)
           sintoma_falla: formData.descripcion_que.trim(),
           accion_realizada: formData.accion_inmediata.trim() || undefined,
           comentarios_ejecucion: `Reportado por empleado: ${formData.detectada_por || 'Operario de Planta'}`,
