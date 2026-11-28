@@ -82,8 +82,8 @@ export default function OrderCard({ orden, isActive, onClick, proceso = 'Corte',
             default: pending = orden.por_cortar || 0
         }
         pendingPiezas = pending
-        const ppm = (totalPiezas > 0 && programmedMuebles > 0) ? (totalPiezas / programmedMuebles) : 1
-        pendingMuebles = ppm > 0 ? Math.round(pending / ppm) : pending
+        // CEFI: cada unidad es una pieza (paneles, fillers, zócalos)
+        pendingMuebles = pending
     } else {
         switch (proceso) {
             case 'Corte': pendingMuebles = orden.por_cortar || 0; pendingPiezas = Number(orden.piezas_pendientes) || 0; break
@@ -169,9 +169,9 @@ export default function OrderCard({ orden, isActive, onClick, proceso = 'Corte',
                         {/* Un solo grupo "Por mueble": piezas · m² · metros lineales de canto */}
                         {(ppuTexto || m2Unidad || mlUnidad) && (
                             <span className="inline-flex items-center rounded-full bg-[#324354]/10 text-[#324354] overflow-hidden">
-                                <span className="px-2 py-0.5 bg-[#324354] text-white text-[9px] font-black uppercase tracking-wide">Por mueble</span>
+                                <span className="px-2 py-0.5 bg-[#324354] text-white text-[9px] font-black uppercase tracking-wide">{isCefi ? 'Por pieza' : 'Por mueble'}</span>
                                 {[
-                                    ppuTexto && { v: ppuTexto, u: 'pc', t: 'Piezas por mueble' },
+                                    !isCefi && ppuTexto && { v: ppuTexto, u: 'pc', t: 'Piezas por mueble' },
                                     m2Unidad && { v: m2Unidad, u: 'm²', t: 'Metros cuadrados por mueble' },
                                     mlUnidad && { v: mlUnidad, u: 'm', t: 'Metros lineales de canto por mueble' },
                                 ].filter(Boolean).map((x: any, i) => (
@@ -231,7 +231,7 @@ export default function OrderCard({ orden, isActive, onClick, proceso = 'Corte',
                                 {c.k === 'reponer' && (
                                     <p className={`text-[9px] font-bold leading-none mt-0.5 opacity-60 ${Number(c.v) > 0 ? 'text-red-700' : 'text-slate-500'}`}>piezas</p>
                                 )}
-                                {c.k !== 'reponer' && totalPiezas > 0 && (
+                                {c.k !== 'reponer' && !isCefi && totalPiezas > 0 && (
                                     <p className={`text-[9px] font-bold leading-none mt-0.5 opacity-60 ${c.k === 'cantidad' ? 'text-white' : c.k === resaltado ? 'text-[#7a5f0e]' : 'text-slate-500'}`}>
                                         {isCefi ? `${Math.round(Number(c.v) / (piezasPerMueble || 1))} und` : `${Math.round(Number(c.v) * piezasPerMueble)} pzs`}
                                     </p>

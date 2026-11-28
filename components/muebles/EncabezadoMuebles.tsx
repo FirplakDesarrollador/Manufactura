@@ -44,7 +44,8 @@ function leerHoy(planta: string, forzar: boolean): Promise<Record<string, Medida
             const t = (total[String(r.proceso || '').toLowerCase()] ||= { m2: 0, ml: 0, und: 0, pzs: 0 })
             const n = Number(r.cantidad) || 0
             t.m2 += n * u.m2; t.ml += n * u.ml
-            if (u.cefi) { t.pzs += n; t.und += u.ppm ? n / u.ppm : 0 } else { t.und += n; t.pzs += n * u.ppm }
+            // CEFI: cada unidad es una pieza (no se convierte a muebles)
+            if (u.cefi) { t.pzs += n } else { t.und += n; t.pzs += n * u.ppm }
         }
         return total
     })()
@@ -79,12 +80,12 @@ export default function EncabezadoMuebles({ ordenes, plantaMuebles, searchText, 
     // % Calidad: si el módulo no lo trae (CEDI), se lee del indicador del día
     const [calidadPropia, setCalidadPropia] = useState<number | string | null>(null)
     useEffect(() => {
-        if (calidad !== undefined) return
+        if (calidad !== undefined || plantaMuebles === 'Cefi') return
         let vivo = true
         getMetricasMueblesHoy('1').then(m => { if (vivo) setCalidadPropia((m?.[0] as any)?.p_calidad ?? null) }).catch(() => {})
         return () => { vivo = false }
-    }, [calidad])
-    const calidadVer = calidad !== undefined ? calidad : calidadPropia
+    }, [calidad, plantaMuebles])
+    const calidadVer = plantaMuebles === 'Cefi' ? 0 : calidad !== undefined ? calidad : calidadPropia
     useEffect(() => {
         let vivo = true
         leerHoy(plantaMuebles, version !== undefined).then(r => { if (vivo) setHoy(r) }).catch(() => {})
@@ -118,11 +119,12 @@ export default function EncabezadoMuebles({ ordenes, plantaMuebles, searchText, 
             let v = 0, otra = 0
             for (const o of visibles) {
                 const n = c.leer(o); v += n
-                if (c.k === 'reponer') continue
+                if (c.k === 'reponer' || cefi) continue
                 const ppm = (Number(o.piezas) || 0) / (Number(o.cantidad) || 1)
-                otra += esCefiOf(o) ? (ppm ? n / ppm : 0) : n * ppm
+                otra += esCefiOf(o) ? 0 : n * ppm
             }
-            return { ...c, v, sub: c.k === 'reponer' ? 'piezas' : `${Math.round(otra).toLocaleString('es-CO')} ${cefi ? 'und' : 'pzs'}` }
+            // CEFI: el valor ya son piezas
+            return { ...c, v, sub: c.k === 'reponer' || cefi ? 'piezas' : `${Math.round(otra).toLocaleString('es-CO')} pzs` }
         })
     }, [ordenes, plantaMuebles, searchText, fecha, dateType])
 
@@ -176,9 +178,9 @@ export default function EncabezadoMuebles({ ordenes, plantaMuebles, searchText, 
                     ))}
                     <div title="Recibido hoy en CEDI (acumulado del día)" className="rounded-md border border-emerald-300 bg-emerald-600 px-1.5 py-1.5 h-[68px] flex flex-col justify-center min-w-0">
                         <p className="text-[8px] sm:text-[9px] font-black uppercase leading-none text-white/85 text-center whitespace-nowrap">Entregas hoy</p>
-                        <div className="grid grid-cols-4 gap-0.5 mt-1 text-center">
+                        <div className={`grid ${plantaMuebles === 'Cefi' ? 'grid-cols-3' : 'grid-cols-4'} gap-0.5 mt-1 text-center`}>
                             {[
-                                { l: 'Muebles', v: Math.round(entregas?.und || 0) },
+                                ...(plantaMuebles === 'Cefi' ? [] : [{ l: 'Muebles', v: Math.round(entregas?.und || 0) }]),
                                 { l: 'Piezas', v: Math.round(entregas?.pzs || 0) },
                                 { l: 'm²', v: Math.round(entregas?.m2 || 0) },
                                 { l: 'm', v: Math.round(entregas?.ml || 0) },

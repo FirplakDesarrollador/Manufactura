@@ -19,6 +19,8 @@ import DigitadoModule from '@/components/digitado/DigitadoModule'
 import MoldesFibraModule from '@/components/fibra/moldes/MoldesFibraModule'
 import TrasladosFibraModule from '@/components/fibra/traslados/TrasladosFibraModule'
 import IconoMolde from '@/components/fibra/IconoMolde'
+import { HistoricosMs } from '@/components/historicos/HistoricosPlantas'
+import { History } from 'lucide-react'
 
 // Bolita roja del menú: órdenes de Digitado con componentes faltantes para la entrega (última revisión de SAP)
 // Número rojo tipo notificación (igual que en Fibra): OF con componentes faltantes para la entrega que tienen piezas
@@ -274,6 +276,20 @@ export default function MarmorPage() {
                             <span>Moldes</span>
                         </button>
 
+
+                        {/* Históricos: todas las órdenes (abiertas y cerradas) con su trazabilidad; solo consulta, para todos */}
+                        <button
+                            onClick={() => setActiveModule('historicos')}
+                            title={sidebarOpen ? undefined : 'Históricos'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'historicos'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <History className="w-4 h-4 shrink-0" />
+                            <span>Históricos</span>
+                        </button>
+
                         {/* Traslados: OF abiertas vs. sus traslados en SAP (solo consulta, sin permiso propio, como en Fibra) */}
                         <button
                             onClick={() => setActiveModule('traslados')}
@@ -300,7 +316,9 @@ export default function MarmorPage() {
                 {/* Main Content */}
                 <main className="flex-1 min-w-0 h-[calc(100vh-3rem)] bg-white overflow-hidden relative">
                     <div className="h-full overflow-y-auto">
-                        {activeModule === 'traslados' ? (
+                        {activeModule === 'historicos' ? (
+                            <HistoricosMs />
+                        ) : activeModule === 'traslados' ? (
                             <TrasladosFibraModule planta="ms" />
                         ) : activeModule === 'pintura' && hasPermission('pintura') ? (
                             <PinturaModule userEmail={user?.email || ''} />

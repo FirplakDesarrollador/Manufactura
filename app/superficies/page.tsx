@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Sparkles, Wrench, Keyboard, Warehouse, LineChart, SlidersHorizontal, UserCog, ArrowLeftRight, MapPin, ChevronsLeft, ChevronsRight } from 'lucide-react'
+import { Sparkles, Wrench, Keyboard, Warehouse, LineChart, SlidersHorizontal, UserCog, ArrowLeftRight, MapPin, ChevronsLeft, ChevronsRight, History } from 'lucide-react'
+import { HistoricosRtm } from '@/components/historicos/HistoricosPlantas'
 import { supabase } from '@/lib/supabase'
 import Header from '@/components/opt-sistemica/Header'
 import ModuloProcesoRtm from '@/components/superficies/ModuloProcesoRtm'
@@ -18,7 +19,7 @@ import TrasladosFibraModule from '@/components/fibra/traslados/TrasladosFibraMod
 //   Reparación: → Digitado, Saldo o Destrucción
 //   Digitado:   → Tránsito          CEDI: Tránsito → CEDI
 // Permiso propio usuarios.permisos.superficies.{modulo}; los administradores y quien tiene Configuración General entran a todo.
-type Modulo = 'pulido' | 'reparacion' | 'digitado' | 'cedi' | 'dashboard' | 'parametros' | 'administracion' | 'traslados' | 'mapa'
+type Modulo = 'pulido' | 'reparacion' | 'digitado' | 'cedi' | 'dashboard' | 'parametros' | 'administracion' | 'historicos' | 'traslados' | 'mapa'
 const MODULOS: { id: Modulo; label: string; icon: React.ElementType; libre?: boolean }[] = [
     { id: 'pulido', label: 'Pulido', icon: Sparkles },
     { id: 'reparacion', label: 'Reparación', icon: Wrench },
@@ -27,7 +28,8 @@ const MODULOS: { id: Modulo; label: string; icon: React.ElementType; libre?: boo
     { id: 'dashboard', label: 'Dashboard', icon: LineChart },
     { id: 'parametros', label: 'Parámetros', icon: SlidersHorizontal },
     { id: 'administracion', label: 'Administración', icon: UserCog },
-    // Traslados y Mapa de procesos son de consulta: los ve cualquier usuario de la planta
+    // Históricos, Traslados y Mapa de procesos son de consulta: los ve cualquier usuario de la planta
+    { id: 'historicos', label: 'Históricos', icon: History, libre: true },
     { id: 'traslados', label: 'Traslados', icon: ArrowLeftRight, libre: true },
     { id: 'mapa', label: 'Mapa de procesos', icon: MapPin, libre: true }
 ]
@@ -90,6 +92,7 @@ export default function SuperficiesPage() {
             case 'dashboard': return <DashboardRtm />
             case 'parametros': return <ParametrosRtm usuarioEmail={email} />
             case 'administracion': return <AdministracionRtm usuarioEmail={email} />
+            case 'historicos': return <HistoricosRtm />
             case 'traslados': return <TrasladosFibraModule planta="rtm" />
             case 'mapa': return <MapaProcesosRtm />
         }

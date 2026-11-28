@@ -10,8 +10,8 @@ export type SubItemMenu = { label: string; path: string }
 export type ItemMenu = { label: string; path: string; icon: React.ReactNode; subItems?: SubItemMenu[]; isUnderConstruction?: boolean }
 
 /** Orden: Inicio, (Favoritos), Tablero de Control, Control de Piso, Tarjetas TPM, Mantenimiento, Calidad, Sistema de
- *  Producción, SAP, Inventarios, Talento Humano, Moldes, Cultura, Asistencia, Agente, Configuración y el resto. */
-export const MENU_ITEMS: ItemMenu[] = [
+ *  Producción, SAP, Inventarios, Talento Humano, Moldes, Cultura, Asistencia, Agente, el resto y Configuración de último. */
+const ITEMS_BASE: ItemMenu[] = [
   { label: 'Inicio', path: '/home', icon: (
     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
@@ -184,6 +184,9 @@ export const MENU_ITEMS: ItemMenu[] = [
     </svg>
   )}
 ]
+
+/** Configuración siempre de último (28/11/2026) */
+export const MENU_ITEMS: ItemMenu[] = [...ITEMS_BASE.filter(i => i.label !== 'Configuración'), ...ITEMS_BASE.filter(i => i.label === 'Configuración')]
 
 /** Abre una ruta del menú: externas en otra pestaña (Talento Humano recibe el correo), internas con el router */
 export function abrirRutaMenu(path: string, router: { push: (p: string) => void }, email?: string | null) {

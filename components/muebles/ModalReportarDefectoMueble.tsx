@@ -88,7 +88,7 @@ export default function ModalReportarDefectoMueble({
 
     // Shift, Machine & Supervisor
     const [turno, setTurno] = useState<string>(initialTurno)
-    const [taladro, setTaladro] = useState<string>(initialTaladro || (plantaMuebles === 'Muebles' ? 'HUAHUA' : 'Taladro Cefi'))
+    const [taladro, setTaladro] = useState<string>(initialTaladro || (plantaMuebles === 'Muebles' ? 'HUAHUA' : 'CX100'))
     const [supervisor, setSupervisor] = useState<string>('')
     const [supervisoresTurnos, setSupervisoresTurnos] = useState<SupervisorTurno[]>([])
 
@@ -104,7 +104,7 @@ export default function ModalReportarDefectoMueble({
     // Machine options
     const taladroOptions = plantaMuebles === 'Muebles' 
         ? ['HUAHUA', 'HUA HUA 2', 'CX200', 'CX100', 'CYFLEX S', 'NO APLICA']
-        : ['Taladro Cefi', 'CX100', 'NO APLICA']
+        : ['CX100', 'CYFLEX S', 'HOLZHER', 'NO APLICA']
 
     // Load initial defects and supervisors
     useEffect(() => {
