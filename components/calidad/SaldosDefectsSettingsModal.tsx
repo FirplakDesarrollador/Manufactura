@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
-import { X, Save, Search, Plus, Pencil, Check } from 'lucide-react'
+import { X, Save, Search, Plus, Pencil, Check, Trash2 } from 'lucide-react'
+import ConfirmarBorradoDefecto from './ConfirmarBorradoDefecto'
 
 export interface DefectoSaldoDestruccion {
     id: number
@@ -16,6 +17,12 @@ interface SaldosDefectsSettingsModalProps {
     onSave: (updatedDefects: DefectoSaldoDestruccion[]) => Promise<void>
     // Garantes: pueden cambiar el nombre de los defectos y agregar nuevos (ids negativos = nuevos)
     puedeEditarDefectos?: boolean
+    /** Pestaña "Inspección": pasar a la configuración de defectos de inspección (umbrales) */
+    onIrInspeccion?: () => void
+    /** Pestaña con la que abre */
+    tipoInicial?: 'Todos' | 'Saldo' | 'Destrucción'
+    /** Borra el defecto en la base (garantes). Devuelve el error o null. */
+    onEliminar?: (d: DefectoSaldoDestruccion) => Promise<string | null>
 }
 
 const normalizarNombre = (s: string) => s.replace(/\s+/g, ' ').trim().toUpperCase()
@@ -25,7 +32,10 @@ export const SaldosDefectsSettingsModal: React.FC<SaldosDefectsSettingsModalProp
     onClose,
     defects,
     onSave,
-    puedeEditarDefectos = false
+    puedeEditarDefectos = false,
+    onIrInspeccion,
+    tipoInicial = 'Todos',
+    onEliminar
 }) => {
     const [localDefects, setLocalDefects] = useState<DefectoSaldoDestruccion[]>([])
     const [isSaving, setIsSaving] = useState(false)
@@ -37,20 +47,38 @@ export const SaldosDefectsSettingsModal: React.FC<SaldosDefectsSettingsModalProp
     const [nuevoNombre, setNuevoNombre] = useState('')
     const [nuevoTipo, setNuevoTipo] = useState<'Saldo' | 'Destrucción'>('Saldo')
     const [aviso, setAviso] = useState('')
+    // Borrado: paso 1 = ¿seguro?; paso 2 = confirmación final en rojo
+    const [porBorrar, setPorBorrar] = useState<{ d: DefectoSaldoDestruccion; paso: 1 | 2 | 3 } | null>(null)
+    const [borrando, setBorrando] = useState(false)
 
     useEffect(() => {
         if (isOpen) {
             setLocalDefects(JSON.parse(JSON.stringify(defects)))
             setSearchQuery('')
-            setTypeFilter('Todos')
+            setTypeFilter(tipoInicial)
             setEditandoId(null)
             setAgregando(false)
             setNuevoNombre('')
             setAviso('')
         }
-    }, [isOpen, defects])
+    }, [isOpen, defects, tipoInicial])
 
     if (!isOpen) return null
+
+    const borrarDefinitivo = async () => {
+        if (!porBorrar) return
+        const d = porBorrar.d
+        // Nuevo sin guardar: solo se quita de la lista
+        if (d.id < 0) { setLocalDefects(prev => prev.filter(x => x.id !== d.id)); setPorBorrar(null); return }
+        if (!onEliminar) return
+        setBorrando(true)
+        const err = await onEliminar(d)
+        setBorrando(false)
+        if (err) { setAviso(`No se borró "${d.defecto}": ${err}`); setPorBorrar(null); return }
+        setLocalDefects(prev => prev.filter(x => x.id !== d.id))
+        setPorBorrar(null)
+        setAviso('')
+    }
 
     const original = (id: number) => defects.find(d => d.id === id)
     const repetido = (nombre: string, tipo: string, id?: number) =>
@@ -134,6 +162,12 @@ export const SaldosDefectsSettingsModal: React.FC<SaldosDefectsSettingsModalProp
                             />
                         </div>
                         <div className="flex items-center bg-gray-200 rounded p-0.5 text-xs font-bold">
+                            {onIrInspeccion && (
+                                <button onClick={onIrInspeccion} className="px-3 py-1 rounded transition-colors text-gray-600 hover:text-gray-900"
+                                    title="Defectos de inspección (alertas Amarilla / Azul / Roja)">
+                                    Inspección
+                                </button>
+                            )}
                             {(['Todos', 'Saldo', 'Destrucción'] as const).map(t => (
                                 <button
                                     key={t}
@@ -252,6 +286,15 @@ export const SaldosDefectsSettingsModal: React.FC<SaldosDefectsSettingsModalProp
                                                                 <Pencil className="w-3.5 h-3.5" />
                                                             </button>
                                                         )}
+                                                        {puedeEditarDefectos && (onEliminar || esNuevo) && (
+                                                            <button
+                                                                onClick={() => { setPorBorrar({ d: defect, paso: 1 }); setAviso('') }}
+                                                                className="p-1 rounded text-gray-300 hover:text-red-600 hover:bg-red-50 opacity-60 group-hover:opacity-100"
+                                                                title="Borrar este defecto"
+                                                            >
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 )}
                                             </td>
@@ -296,6 +339,11 @@ export const SaldosDefectsSettingsModal: React.FC<SaldosDefectsSettingsModalProp
                         )}
                     </div>
                 </div>
+
+                {porBorrar && (
+                    <ConfirmarBorradoDefecto paso={porBorrar.paso} nombre={porBorrar.d.defecto} detalle={String(porBorrar.d.saldo_o_destruccion)} borrando={borrando}
+                        onCancelar={() => setPorBorrar(null)} onSiguiente={() => setPorBorrar({ d: porBorrar.d, paso: porBorrar.paso === 1 ? 2 : 3 })} onBorrar={borrarDefinitivo} />
+                )}
             </div>
         </div>
     )

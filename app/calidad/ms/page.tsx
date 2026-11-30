@@ -14,6 +14,7 @@ import Header from '@/components/opt-sistemica/Header'
 import { CalidadMsNavButtons } from '@/components/calidad/CalidadMsNavButtons'
 import { BrokenSinkIcon } from '@/components/icons/BrokenSinkIcon'
 import { usePlantaCalidad, defectoCuenta } from '@/lib/calidad/plantaCalidad'
+import { esGaranteSP } from '@/lib/sistema-produccion/reglas'
 import { permisosCalidadRmold } from '@/lib/calidad/permisos'
 
 // Registro de defectos en línea de Calidad MS y de Calidad RMOLD (misma pantalla; la ruta decide la planta).
@@ -629,6 +630,16 @@ export default function CalidadMsReportPage() {
                 onClose={() => setIsSettingsOpen(false)} 
                 defects={defects}
                 onSave={handleSaveSettings}
+                onIrSaldos={planta.saldos ? (t) => router.push(`${planta.base}/saldos?settings=true&tipo=${encodeURIComponent(t)}`) : undefined}
+                onEliminar={configEditable && esGaranteSP(user?.email) ? async (d) => {
+                    const { data, error } = await supabase.from(planta.tDefectos).delete().eq('id', d.id).select('id')
+                    if (error) return /row-level security|policy|permission/i.test(error.message)
+                        ? 'La base no permite borrar: ejecute calidad_defectos_borrar.sql en Supabase.'
+                        : /foreign key|violates/i.test(error.message) ? `El defecto está ligado a otros datos (p. ej. criterios): ${error.message}` : error.message
+                    if (!data || !data.length) return 'La base no borró el defecto (falta permiso): ejecute calidad_defectos_borrar.sql en Supabase.'
+                    setDefects(prev => prev.filter(x => x.id !== d.id))
+                    return null
+                } : undefined}
             />
 
             {/* FV: varias fotos de la pieza (trazabilidad del empaque) */}

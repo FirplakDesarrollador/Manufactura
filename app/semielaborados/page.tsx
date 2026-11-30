@@ -7,6 +7,7 @@ import Header from '@/components/opt-sistemica/Header'
 import ModuloProcesoSemi from '@/components/semielaborados/ModuloProcesoSemi'
 import AdministracionSemi from '@/components/semielaborados/AdministracionSemi'
 import { HistoricosSemi } from '@/components/historicos/HistoricosPlantas'
+import InventarioBodega from '@/components/semielaborados/InventarioBodega'
 import { type ProcesoSemi, type TipoSemi, TIPOS_SEMI, tipoSemi, permisoSemi } from '@/lib/semielaborados/datos'
 
 // Control de Piso Semielaborados (SEM), un tipo a la vez (operarios distintos por tipo):
@@ -15,8 +16,8 @@ import { type ProcesoSemi, type TipoSemi, TIPOS_SEMI, tipoSemi, permisoSemi } fr
 //  - Kits motobomba FV (PEST01… MOTOBOMBA): Ensamble → Digitado → Tránsito → CEDI
 // Permisos: semielaborados.<tipo>_<proceso> (Configuración → Usuarios) y semielaborados.administracion (todos los
 // tipos). Cajas también acepta los permisos anteriores (semielaborados.corte… o los de Muebles).
-type Modulo = 'corte' | 'digitado' | 'transito' | 'almacen' | 'administracion' | 'historicos'
-const PROCESO: Record<Exclude<Modulo, 'administracion' | 'historicos'>, ProcesoSemi> = { corte: 'Corte', digitado: 'Digitado', transito: 'Transito', almacen: 'Almacen' }
+type Modulo = 'corte' | 'digitado' | 'transito' | 'almacen' | 'administracion' | 'historicos' | 'inventario'
+const PROCESO: Record<Exclude<Modulo, 'administracion' | 'historicos' | 'inventario'>, ProcesoSemi> = { corte: 'Corte', digitado: 'Digitado', transito: 'Transito', almacen: 'Almacen' }
 
 const trazo = { strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, strokeWidth: 2 }
 const MENU: { id: Modulo; label: string; permisos: string[]; icono: React.ReactNode }[] = [
@@ -26,6 +27,8 @@ const MENU: { id: Modulo; label: string; permisos: string[]; icono: React.ReactN
     { id: 'almacen', label: 'Almacén', permisos: ['almacen', 'cedi'], icono: <path {...trazo} d="M22 8.35V20a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.35A2 2 0 0 1 3.26 6.5l8-3.2a2 2 0 0 1 1.48 0l8 3.2A2 2 0 0 1 22 8.35ZM6 22V12h12v10M6 15h12M6 18.5h12" /> },
     // Históricos: solo consulta, lo ve cualquier usuario de la planta (todos los tipos)
     { id: 'historicos', label: 'Históricos', permisos: [], icono: <><path {...trazo} d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path {...trazo} d="M3 3v5h5M12 7v5l4 2" /></> },
+    // Inventario de la bodega MP-05 en vivo desde SAP: solo consulta, lo ve cualquier usuario de la planta (30/11/2026)
+    { id: 'inventario', label: 'Inventario MP-05', permisos: [], icono: <><path {...trazo} d="M21 8l-9-5-9 5v8l9 5 9-5V8z" /><path {...trazo} d="M3 8l9 5 9-5M12 13v8" /></> },
     { id: 'administracion', label: 'Administración', permisos: ['administracion'], icono: <><path {...trazo} d="M2 21a8 8 0 0 1 10.43-7.62M10 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z" /><circle cx="18" cy="18" r="3" strokeWidth={2} /><path {...trazo} d="M18 13.5v1.5M18 21v1.5M21.9 15.75l-1.3.75M15.4 19.5l-1.3.75M14.1 15.75l1.3.75M20.6 19.5l1.3.75" /></> },
 ]
 
@@ -56,14 +59,14 @@ export default function SemielaboradosPage() {
     const puedeAdministrar = esAdminApp || p.semielaborados?.administracion === true || p.muebles?.administracion === true
     const puede = (t: TipoSemi, m: (typeof MENU)[number]) => {
         if (esAdminApp) return true
-        if (m.id === 'historicos') return true
+        if (m.id === 'historicos' || m.id === 'inventario') return true
         if (m.id === 'administracion') return puedeAdministrar
         const proc = PROCESO[m.id]
         if (p.semielaborados?.[permisoSemi(t, proc)] === true) return true
         // Cajas: permisos anteriores (semielaborados.corte… o los de Muebles)
         return t === 'cajas' && m.permisos.some(k => p.semielaborados?.[k] === true || p.muebles?.[k] === true)
     }
-    const tipos = TIPOS_SEMI.filter(t => MENU.some(m => m.id !== 'historicos' && puede(t.id, m)))
+    const tipos = TIPOS_SEMI.filter(t => MENU.some(m => m.id !== 'historicos' && m.id !== 'inventario' && puede(t.id, m)))
     const menu = MENU.filter(m => puede(tipo, m))
     useEffect(() => { if (!cargando && tipos.length && !tipos.some(t => t.id === tipo)) setTipo(tipos[0].id) }, [cargando, tipos, tipo])
     useEffect(() => { if (!cargando && menu.length && !menu.some(m => m.id === activo)) setActivo(menu[0].id) }, [cargando, menu, activo])
@@ -101,7 +104,7 @@ export default function SemielaboradosPage() {
                             <button key={m.id} onClick={() => { setActivo(m.id); if (window.innerWidth < 768) setAbierto(false) }} title={abierto ? undefined : m.label}
                                 className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activo === m.id ? 'bg-[#254153] text-white' : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'}`}>
                                 <svg fill="none" stroke="currentColor" viewBox="0 0 24 24">{m.icono}</svg>
-                                <span>{m.id === 'administracion' || m.id === 'historicos' ? m.label : tipoSemi(tipo).procesos[PROCESO[m.id]]}</span>
+                                <span>{m.id === 'administracion' || m.id === 'historicos' || m.id === 'inventario' ? m.label : tipoSemi(tipo).procesos[PROCESO[m.id]]}</span>
                             </button>
                         ))}
                     </nav>
@@ -111,6 +114,8 @@ export default function SemielaboradosPage() {
                         <div className="h-full flex items-center justify-center text-sm text-slate-500 p-6 text-center">No tiene permisos para el Control de Piso Semielaborados.</div>
                     ) : activo === 'historicos' ? (
                         <HistoricosSemi />
+                    ) : activo === 'inventario' ? (
+                        <InventarioBodega bodega="MP-05" />
                     ) : activo === 'administracion' ? (
                         <AdministracionSemi key={tipo} tipo={tipo} usuario={usuario} />
                     ) : (
