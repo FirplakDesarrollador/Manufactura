@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
-import { X, Save } from 'lucide-react'
+import { X, Save, Search, Trash2 } from 'lucide-react'
+import ConfirmarBorradoDefecto from './ConfirmarBorradoDefecto'
 
 interface DefectoMS {
     id: number
@@ -23,6 +24,10 @@ interface DefectsSettingsModalProps {
     soloLectura?: boolean
     // RMOLD: todo registro exige el molde; "Referencia molde" queda activa y no se puede cambiar
     moldeObligatorio?: boolean
+    /** Pasar a la configuración de Saldos y destrucciones (pestañas Todos / Saldo / Destrucción). Sin él no salen. */
+    onIrSaldos?: (tipo: 'Todos' | 'Saldo' | 'Destrucción') => void
+    /** Borra el defecto en la base (garantes). Devuelve el error o null. Sin él no sale la papelera. */
+    onEliminar?: (d: DefectoMS) => Promise<string | null>
 }
 
 export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
@@ -31,11 +36,16 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
     defects,
     onSave,
     soloLectura = false,
-    moldeObligatorio = false
+    moldeObligatorio = false,
+    onIrSaldos,
+    onEliminar
 }) => {
     const [localDefects, setLocalDefects] = useState<DefectoMS[]>([])
     const [isSaving, setIsSaving] = useState(false)
     const [searchQuery, setSearchQuery] = useState('')
+    const [porBorrar, setPorBorrar] = useState<{ d: DefectoMS; paso: 1 | 2 | 3 } | null>(null)
+    const [borrando, setBorrando] = useState(false)
+    const [aviso, setAviso] = useState('')
 
     useEffect(() => {
         if (isOpen) {
@@ -46,6 +56,19 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
     }, [isOpen, defects])
 
     if (!isOpen) return null
+
+    const nombreDe = (d: DefectoMS) => d.defecto || d.Defecto || d.nombre || d.Nombre || 'Defecto'
+    const borrarDefinitivo = async () => {
+        if (!porBorrar || !onEliminar) return
+        const d = porBorrar.d
+        setBorrando(true)
+        const err = await onEliminar(d)
+        setBorrando(false)
+        setPorBorrar(null)
+        if (err) { setAviso(`No se borró "${nombreDe(d)}": ${err}`); return }
+        setLocalDefects(prev => prev.filter(x => x.id !== d.id))
+        setAviso('')
+    }
 
     const handleUpdate = (index: number, field: keyof DefectoMS, value: any) => {
         const newDefects = [...localDefects]
@@ -69,25 +92,44 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
     })
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
-            <div className="bg-white rounded-lg shadow-xl w-full max-w-5xl flex flex-col max-h-[90vh]">
+        <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+            <div className="bg-white rounded-lg shadow-2xl w-full max-w-5xl flex flex-col max-h-[90vh] border border-[#254153]">
                 {/* Header */}
                 <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-[#254153] text-white rounded-t-lg">
-                    <h2 className="text-lg font-black uppercase tracking-wider">Configuración de Defectos{soloLectura && <span className="ml-2 text-xs font-bold normal-case tracking-normal text-white/70">(solo consulta)</span>}</h2>
-                    <button onClick={onClose} className="p-1 hover:bg-white/10 rounded transition-colors">
+                    <div>
+                        <h2 className="text-lg font-black uppercase tracking-wider">Configuración de Defectos{soloLectura && <span className="ml-2 text-xs font-bold normal-case tracking-normal text-white/70">(solo consulta)</span>}</h2>
+                        <p className="text-[11px] text-blue-200 uppercase tracking-widest font-semibold">Inspección</p>
+                    </div>
+                    <button onClick={onClose} className="p-1 hover:bg-white/10 rounded transition-colors" title="Cerrar">
                         <X className="w-5 h-5" />
                     </button>
                 </div>
 
-                {/* Toolbar */}
-                <div className="px-6 py-3 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
-                    <input
-                        type="text"
-                        placeholder="Buscar defecto..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="border border-gray-300 rounded px-3 py-1.5 text-sm w-64 focus:outline-none focus:border-[#254153]"
-                    />
+                {/* Toolbar: buscador + pestañas */}
+                <div className="px-6 py-3 border-b border-gray-200 bg-gray-50 flex flex-wrap gap-3 justify-between items-center">
+                    <div className="flex items-center gap-3 flex-wrap">
+                        <div className="relative">
+                            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                                type="text"
+                                placeholder="Buscar defecto..."
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                className="border border-gray-300 rounded pl-9 pr-3 py-1.5 text-sm w-64 focus:outline-none focus:border-[#254153] bg-white font-medium shadow-inner"
+                            />
+                        </div>
+                        {onIrSaldos && (
+                            <div className="flex items-center bg-gray-200 rounded p-0.5 text-xs font-bold">
+                                <span className="px-3 py-1 rounded bg-white text-[#254153] shadow-xs">Inspección</span>
+                                {(['Todos', 'Saldo', 'Destrucción'] as const).map(t => (
+                                    <button key={t} onClick={() => onIrSaldos(t)} className="px-3 py-1 rounded transition-colors text-gray-600 hover:text-gray-900"
+                                        title={`Defectos de saldos y destrucciones${t === 'Todos' ? '' : ` (${t})`}`}>
+                                        {t}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                     {!soloLectura && (
                     <button
                         onClick={handleSaveClick}
@@ -105,6 +147,8 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
                     </button>
                     )}
                 </div>
+
+                {aviso && <div className="px-6 py-2 bg-red-50 border-b border-red-200 text-red-700 text-xs font-bold">{aviso}</div>}
 
                 {/* Table */}
                 <div className="flex-1 overflow-auto bg-gray-100 p-6">
@@ -127,7 +171,15 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
                                     return (
                                         <tr key={defect.id} className="border-b border-gray-100 hover:bg-gray-50 transition-colors">
                                             <td className="px-4 py-2 font-medium text-gray-800">
-                                                {name}
+                                                <div className="flex items-center gap-2 group">
+                                                    <span>{name}</span>
+                                                    {onEliminar && !soloLectura && (
+                                                        <button type="button" onClick={() => { setPorBorrar({ d: defect, paso: 1 }); setAviso('') }}
+                                                            className="p-1 rounded text-gray-300 hover:text-red-600 hover:bg-red-50 opacity-60 group-hover:opacity-100" title="Borrar este defecto">
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                    )}
+                                                </div>
                                             </td>
                                             <td className="px-4 py-2 text-center">
                                                 <input
@@ -193,6 +245,10 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
                         )}
                     </div>
                 </div>
+                {porBorrar && (
+                    <ConfirmarBorradoDefecto paso={porBorrar.paso} nombre={nombreDe(porBorrar.d)} detalle="Inspección" borrando={borrando}
+                        onCancelar={() => setPorBorrar(null)} onSiguiente={() => setPorBorrar({ d: porBorrar.d, paso: porBorrar.paso === 1 ? 2 : 3 })} onBorrar={borrarDefinitivo} />
+                )}
             </div>
         </div>
     )

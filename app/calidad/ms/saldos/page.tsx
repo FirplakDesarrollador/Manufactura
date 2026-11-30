@@ -41,6 +41,16 @@ export default function SaldosYDestruccionesPage() {
     // Modal & Form States
     const [isModalOpen, setIsModalOpen] = useState(false)
     const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+    const [tipoConfig, setTipoConfig] = useState<'Todos' | 'Saldo' | 'Destrucción'>('Todos')
+    // Viene de la pestaña Todos / Saldo / Destrucción de la configuración de Inspección: abre la ventana
+    useEffect(() => {
+        const p = new URLSearchParams(window.location.search)
+        if (p.get('settings') === 'true') {
+            const t = p.get('tipo')
+            setTipoConfig(t === 'Saldo' || t === 'Destrucción' ? t : 'Todos')
+            setIsSettingsOpen(true)
+        }
+    }, [])
     const [isMoldeModalOpen, setIsMoldeModalOpen] = useState(false)
     const [moldeInputValue, setMoldeInputValue] = useState('')
     const moldeRefForUpload = useRef<string | undefined>(undefined)
@@ -556,7 +566,7 @@ export default function SaldosYDestruccionesPage() {
                     <div className="order-3 min-[1200px]:order-none w-full min-[1200px]:w-auto flex justify-center z-20">
                         <CalidadMsNavButtons
                             activeTab="saldos"
-                            onOpenSettings={() => setIsSettingsOpen(true)}
+                            onOpenSettings={() => { setTipoConfig('Todos'); setIsSettingsOpen(true) }}
                             hasSettingsPermission={hasSettingsPermission}
                             isSettingsActive={isSettingsOpen}
                         />
@@ -1029,6 +1039,16 @@ export default function SaldosYDestruccionesPage() {
                 defects={defectOptions}
                 onSave={handleSaveSettings}
                 puedeEditarDefectos={esGaranteSP(user?.email)}
+                tipoInicial={tipoConfig}
+                onEliminar={esGaranteSP(user?.email) ? async (d) => {
+                    const { data, error } = await supabase.from('ms_lista_saldos_destrucciones').delete().eq('id', d.id).select('id')
+                    if (error) return /row-level security|policy|permission/i.test(error.message)
+                        ? 'La base no permite borrar: ejecute ms_lista_saldos_destrucciones_borrar.sql en Supabase.' : error.message
+                    if (!data || !data.length) return 'La base no borró el defecto (falta permiso): ejecute ms_lista_saldos_destrucciones_borrar.sql en Supabase.'
+                    setDefectOptions(prev => prev.filter(o => o.id !== d.id))
+                    return null
+                } : undefined}
+                onIrInspeccion={() => router.push('/calidad/ms?settings=true')}
             />
 
             {/* POPUP DE CONFIRMACIÓN DE ELIMINACIÓN */}
