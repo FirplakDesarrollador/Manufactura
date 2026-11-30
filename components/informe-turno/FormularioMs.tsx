@@ -96,7 +96,8 @@ export default function FormularioMs() {
 
     // Meta de kilos de la semana: si no se escribe, se usa la del último informe guardado
     const metaDefecto = useMemo(() => metaKilosPorDefecto(informes, fecha), [informes, fecha]);
-    const mFinal = useMemo<ManualMs>(() => ({ ...m, metaKilos: m.metaKilos.trim() !== '' ? m.metaKilos : String(metaDefecto.valor) }), [m, metaDefecto]);
+    // '-' = el supervisor borró la meta para escribir otra: el campo queda vacío (no vuelve a llenarse con la de la semana pasada)
+    const mFinal = useMemo<ManualMs>(() => ({ ...m, metaKilos: m.metaKilos === '-' ? '' : m.metaKilos.trim() !== '' ? m.metaKilos : String(metaDefecto.valor) }), [m, metaDefecto]);
     const aNum = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
     const metaKilos = aNum(mFinal.metaKilos);
     const kilosReales = aNum(m.kilos);
@@ -433,7 +434,7 @@ export default function FormularioMs() {
                         <div className="max-w-[180px]">
                             <label className={etiqueta}>Meta kilos semana (kg)</label>
                             <input type="number" inputMode="decimal" min={0} step="any" value={mFinal.metaKilos}
-                                onChange={e => setM(p => ({ ...p, metaKilos: e.target.value }))} className={campo} />
+                                onChange={e => setM(p => ({ ...p, metaKilos: e.target.value === '' ? '-' : e.target.value }))} placeholder="Meta de la semana" className={campo} />
                         </div>
                         <p className="text-[11px] text-slate-600 mt-1.5">
                             {kilosReales == null
