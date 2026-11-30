@@ -13,6 +13,9 @@ import { useEffect, useSyncExternalStore } from 'react'
 export type ComponenteEntrega = {
     item: string; descripcion: string; bodega: string; requerido: number; consumido: number; pendiente: number
     existencia: number | null; estado: 'ok' | 'consumido' | 'faltante' | 'sin_dato'
+    /** Estado de la OF sola; `cruce`: faltante porque la existencia la toman OF liberadas antes (todas las plantas) */
+    propio?: 'ok' | 'consumido' | 'faltante' | 'sin_dato'
+    cruce?: { antes: number; ofs: number; disponible: number }
 }
 export type ResultadoEntrega = {
     estado: 'completo' | 'faltante' | 'sin_dato'
