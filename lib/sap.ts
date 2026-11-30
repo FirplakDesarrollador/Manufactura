@@ -36,6 +36,10 @@ export async function loginToSAP() {
 
   if (!response.ok) {
     const errorText = await response.text();
+    // Registro de transacciones de la base lleno: es un problema del servidor de SAP, no de la app
+    if (/LOG_BACKUP|registro de transacciones|transaction log/i.test(errorText)) {
+      throw new Error('SAP no está recibiendo conexiones: el registro de transacciones de la base Firplak_SA está lleno. Avise al administrador de SAP para que lo libere (copia de seguridad del log) y vuelva a intentar.');
+    }
     throw new Error(`Error en login de SAP: ${response.status} ${response.statusText} - ${errorText}`);
   }
 

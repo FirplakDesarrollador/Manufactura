@@ -23,7 +23,8 @@ import PlanosFibraModule from '@/components/fibra/planos/PlanosFibraModule'
 import MoldesFibraModule from '@/components/fibra/moldes/MoldesFibraModule'
 import { esKitReparacion } from '@/lib/fibra/kitReparacion'
 import HistoricosFibraModule from '@/components/fibra/historicos/HistoricosFibraModule'
-import { History } from 'lucide-react'
+import { ClipboardList, History } from 'lucide-react'
+import FormularioFv from '@/components/informe-turno/FormularioFv'
 
 
 
@@ -248,6 +249,19 @@ export default function FibraPage() {
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={sidebarOpen ? 'M11 19l-7-7 7-7m8 14l-7-7 7-7' : 'M13 5l7 7-7 7M5 5l7 7-7 7'} />
                             </svg>
                             <span className="flex-1 text-left">Módulos FV</span>
+                        </button>
+
+                        {/* Informe final de turno: de primero; lo diligencia el supervisor (por ahora a mano) */}
+                        <button
+                            onClick={() => setActiveModule('informe')}
+                            title={sidebarOpen ? undefined : 'Informe de turno'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'informe'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <ClipboardList className="w-4 h-4 shrink-0" />
+                            <span>Informe de turno</span>
                         </button>
 
                         {hasPermission('pintura') && (
@@ -555,7 +569,9 @@ export default function FibraPage() {
                 {/* Main Content */}
                 <main className="flex-1 min-w-0 h-[calc(100vh-3rem)] bg-white overflow-hidden relative">
                     <div className="h-full overflow-y-auto">
-                        {activeModule === 'traslados' ? (
+                        {activeModule === 'informe' ? (
+                            <div className="p-2 sm:p-4 bg-[#F6F3EE] min-h-full"><FormularioFv /></div>
+                        ) : activeModule === 'traslados' ? (
                             <TrasladosFibraModule />
                         ) : activeModule === 'historicos' ? (
                             <HistoricosFibraModule />

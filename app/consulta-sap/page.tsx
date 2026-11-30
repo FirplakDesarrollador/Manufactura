@@ -1387,6 +1387,17 @@ export default function ConsultaSAPPage() {
                                         <Search size={12} />
                                         <span>Buscar</span>
                                     </button>
+                                    {/* Imprimir la orden (misma hoja del PDF de SAP: recuadro de la orden + recuadro que se pega en la pieza) */}
+                                    <button
+                                        type="button"
+                                        disabled={!activeOrder.noOrden || orderEstadoSap !== 'ok'}
+                                        onClick={() => window.open(`/imprimir-of/${encodeURIComponent(activeOrder.noOrden)}`, '_blank')}
+                                        className="bg-[#f4b000] hover:bg-[#dc9f00] text-[#253342] px-2.5 py-0.5 text-xs font-black transition-colors flex items-center gap-1 shadow-sm shrink-0 rounded-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                        title="Imprimir la orden de fabricación para pegarla en la pieza"
+                                    >
+                                        <Printer size={12} />
+                                        <span>Imprimir OF</span>
+                                    </button>
                                 </form>
                             </div>
                         </div>

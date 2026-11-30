@@ -97,8 +97,24 @@ export async function GET(request: Request, props: { params: Promise<{ docNum: s
             console.warn('Error consultando Supabase para masa/gelcoat:', sbErr);
         }
 
+        // Nombre del cliente (para la impresión de la orden): la orden solo trae el código
+        let clienteNombre = '';
+        if (sapOrder.CustomerCode) {
+            try {
+                const codigo = String(sapOrder.CustomerCode).replace(/'/g, "''");
+                const bp = await fetchSAP(`${baseUrl}/BusinessPartners('${encodeURIComponent(codigo)}')?$select=CardName`, { method: 'GET' });
+                if (bp.ok) clienteNombre = (await bp.json())?.CardName || '';
+            } catch (e) {
+                console.warn('No se pudo leer el nombre del cliente:', e);
+            }
+        }
+
         // Mapear los datos de SAP al formato esperado por el frontend
         const mappedOrder = {
+            // Datos para imprimir la orden (hoja que se pega en la pieza)
+            clienteNombre,
+            numeroLote: sapOrder.U_Numlote ? String(sapOrder.U_Numlote) : '',
+            fechaVencimiento: formatDate(sapOrder.DueDate),
             tipo: f.traducir(sapOrder.ProductionOrderType, TIPOS_ORDEN, 'Tipo'),
             estado: f.traducir(sapOrder.ProductionOrderStatus, ESTADOS_ORDEN, 'Estado'),
             noProducto: f.requerido(sapOrder.ItemNo, 'Nº producto'),

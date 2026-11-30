@@ -1,0 +1,417 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Copy, ExternalLink, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { AgregarParo, Auto, ConSugerencias, Dato, campo, etiqueta, fechaLarga, hoyBogota } from './controles';
+import { supabase } from '@/lib/supabase';
+import {
+    CalidadDiaFv, FilaAusentismo, FilaParo, InformeFvGuardado, ManualFv, MOTIVOS_AUSENTISMO_FV, PESO_CONVERSION, ProcesoFv, RRC_FV,
+    aNumero, cargarCalidadDiaFv, cargarInformesFv, cargarPersonasFv, causasReflejadoFv, construirTextoFv, guardarInformeFv,
+    manualVacioFv, metaConversion, metaConversionPorDefecto, totalesProceso
+} from '@/lib/informe-turno/fv';
+
+type ListaParos = 'parosReales' | 'reflejados';
+type CampoProceso = keyof ProcesoFv;
+
+// Un mismo paro no se puede repetir en la lista (no calidad cuenta como uno aunque cambie el detalle)
+const claveParo = (c: string) => {
+    const t = c.trim().toLowerCase().replace(/\s+/g, ' ');
+    return t.startsWith('no calidad por') ? 'no calidad por' : t;
+};
+
+// Informe de Turno → Fibra de Vidrio: informe final del turno que antes se escribía a mano en WhatsApp.
+// Todo se diligencia a mano (Control de Piso FV aún no se usa al 100 %); el personal viene de Talento Humano
+// y la calidad del día de Calidad FV.
+export default function FormularioFv() {
+    const [fecha, setFecha] = useState(hoyBogota());
+    const [informes, setInformes] = useState<InformeFvGuardado[]>([]);
+    const [errorInformes, setErrorInformes] = useState<string | null>(null);
+    const [recarga, setRecarga] = useState(0);
+    const [personas, setPersonas] = useState<string[]>([]);
+
+    const [calidad, setCalidad] = useState<CalidadDiaFv | null>(null);
+    const [cargandoCalidad, setCargandoCalidad] = useState(true);
+    const [errorCalidad, setErrorCalidad] = useState<string | null>(null);
+
+    const [m, setM] = useState<ManualFv>(manualVacioFv());
+    const [guardando, setGuardando] = useState(false);
+    const [mensaje, setMensaje] = useState<{ ok: boolean; texto: string } | null>(null);
+    const [copiado, setCopiado] = useState(false);
+
+    // Mismo atajo del Home: la app de Talento Humano recibe el correo del usuario
+    const abrirTalentoHumano = async () => {
+        const ventana = window.open('', '_blank');
+        const { data } = await supabase.auth.getUser();
+        const url = `https://talentohumano.vercel.app?email=${encodeURIComponent(data.user?.email || '')}`;
+        if (ventana) ventana.location.href = url;
+        else window.location.href = url;
+    };
+
+    // Personal activo de Fibra de Vidrio para elegir los ausentes
+    useEffect(() => {
+        let vivo = true;
+        cargarPersonasFv().then(d => { if (vivo) setPersonas(d); }).catch(() => { /* si falla, el nombre se escribe a mano */ });
+        return () => { vivo = false; };
+    }, []);
+
+    useEffect(() => {
+        let vivo = true;
+        cargarInformesFv(supabase)
+            .then(d => { if (vivo) { setInformes(d); setErrorInformes(null); } })
+            .catch(e => { if (vivo) setErrorInformes(e?.message || 'No se pudieron cargar los informes'); });
+        return () => { vivo = false; };
+    }, [recarga]);
+
+    const leerCalidad = useCallback(async (f: string) => {
+        setCargandoCalidad(true);
+        setErrorCalidad(null);
+        try {
+            setCalidad(await cargarCalidadDiaFv(supabase, f));
+        } catch (e: any) {
+            setCalidad(null);
+            setErrorCalidad(e?.message || 'No se pudo leer Calidad FV');
+        } finally {
+            setCargandoCalidad(false);
+        }
+    }, []);
+    useEffect(() => { leerCalidad(fecha); }, [fecha, leerCalidad]);
+
+    const existente = useMemo(() => informes.find(i => i.fecha === fecha) || null, [informes, fecha]);
+
+    // Al cambiar de fecha: si ya hay informe se carga para editar; si no, formulario nuevo
+    useEffect(() => {
+        const g = existente?.datos?.manual;
+        const v = manualVacioFv();
+        setM(g ? { ...v, ...g, pintura: { ...v.pintura, ...g.pintura }, acabado: { ...v.acabado, ...g.acabado } } : v);
+        setMensaje(null);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fecha, existente?.id]);
+
+    // Meta de conversión: si no se escribe, se usa la del último informe guardado
+    const metaDefecto = useMemo(() => metaConversionPorDefecto(informes, fecha), [informes, fecha]);
+    const mFinal = useMemo<ManualFv>(() => ({ ...m, metaConversion: m.metaConversion.trim() !== '' ? m.metaConversion : String(metaDefecto) }), [m, metaDefecto]);
+    const texto = useMemo(() => construirTextoFv(fecha, mFinal, calidad), [fecha, mFinal, calidad]);
+
+    const setProceso = (proceso: 'pintura' | 'acabado', k: CampoProceso, v: string) => setM(p => ({ ...p, [proceso]: { ...p[proceso], [k]: v } }));
+    const setAus = (i: number, k: keyof FilaAusentismo, v: string) => setM(p => ({ ...p, ausentismos: p.ausentismos.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
+    const setParo = (lista: ListaParos, i: number, k: keyof FilaParo, v: string) => setM(p => ({ ...p, [lista]: p[lista].map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
+    const quitarParo = (lista: ListaParos, i: number) => setM(p => ({ ...p, [lista]: p[lista].filter((_, j) => j !== i) }));
+    const agregarParo = (lista: ListaParos, causa = '', minutos = '') => {
+        setM(p => ({ ...p, [lista]: [...p[lista], { minutos, causa }] }));
+        // Con la causa ya puesta solo falta escribir los minutos
+        setTimeout(() => {
+            const filas = document.querySelectorAll<HTMLInputElement>(`[data-paros-fv="${lista}"] input[type="number"]`);
+            filas[filas.length - 1]?.focus();
+        }, 0);
+    };
+
+    const usadas = (lista: ListaParos, excepto = -1) => new Set(m[lista].filter((p, j) => j !== excepto && p.causa.trim()).map(p => claveParo(p.causa)));
+    const hayRepetidos = (['parosReales', 'reflejados'] as ListaParos[])
+        .some(l => m[l].some((p, i) => p.causa.trim() !== '' && usadas(l, i).has(claveParo(p.causa))));
+
+    // Paros reales que aún no están en reflejados: salen como sugerencia de reflejados con sus minutos
+    const sugeridosReales = useMemo(() => {
+        const ya = usadas('reflejados');
+        const porCausa = new Map<string, { causa: string; minutos: number }>();
+        for (const p of m.parosReales) {
+            const causa = p.causa.trim();
+            if (!causa || ya.has(claveParo(causa))) continue;
+            const k = claveParo(causa);
+            const previo = porCausa.get(k);
+            porCausa.set(k, { causa: previo?.causa || causa, minutos: (previo?.minutos || 0) + (aNumero(p.minutos) ?? 0) });
+        }
+        return [...porCausa.values()];
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [m.parosReales, m.reflejados]);
+    const minutosDeReal = (causa: string) => {
+        const s = sugeridosReales.find(x => claveParo(x.causa) === claveParo(causa));
+        return s?.minutos ? String(s.minutos) : '';
+    };
+
+    const listaParos = (lista: ListaParos, opciones: string[]) => (
+        <div className="space-y-1.5" data-paros-fv={lista}>
+            {m[lista].map((p, i) => {
+                const repetido = p.causa.trim() !== '' && usadas(lista, i).has(claveParo(p.causa));
+                return (
+                    <div key={i} className="grid grid-cols-[80px_1fr_auto] gap-2 items-start">
+                        <input type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => setParo(lista, i, 'minutos', e.target.value)} placeholder="min" className={campo} title="Minutos" />
+                        <div>
+                            <ConSugerencias value={p.causa} onChange={v => setParo(lista, i, 'causa', v)} placeholder="Causa (ej. se reduce el flujo por contaminación en pintura)"
+                                opciones={opciones.filter(c => !usadas(lista, i).has(claveParo(c)))} invalido={repetido} />
+                            {repetido && <span className="text-[10px] font-bold text-rose-700">Paro repetido: sume los minutos en una sola fila.</span>}
+                        </div>
+                        <button type="button" onClick={() => quitarParo(lista, i)} className="w-9 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg" title="Quitar"><Trash2 className="w-4 h-4" /></button>
+                    </div>
+                );
+            })}
+            <div className="flex flex-wrap items-center gap-2">
+                <AgregarParo opciones={opciones.filter(c => !usadas(lista).has(claveParo(c)))} onAgregar={c => agregarParo(lista, c, lista === 'reflejados' ? minutosDeReal(c) : '')} bloqueado={false} />
+            </div>
+        </div>
+    );
+
+    // Pintura o acabado: sencillas, hidros y multis; total y conversión se calculan solos
+    const meta = metaConversion(mFinal);
+    const bloqueProceso = (proceso: 'pintura' | 'acabado', titulo: string) => {
+        const t = totalesProceso(m[proceso]);
+        const cumple = !t.vacio && t.conversion >= meta;
+        return (
+            <div className="rounded-xl border border-slate-200 p-3">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-[11px] font-black uppercase text-slate-600">{titulo}</span>
+                    <span className={`text-[11px] font-black px-2 py-0.5 rounded-md ${t.vacio ? 'bg-slate-100 text-slate-400' : cumple ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        Conversión {t.vacio ? '-' : t.conversion}/{meta}
+                    </span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                    {([['sencillas', 'Sencillas'], ['hidros', 'Hidros'], ['multis', 'Multis']] as [CampoProceso, string][]).map(([k, label]) => (
+                        <div key={k}>
+                            <label className={etiqueta} title={`Cada una cuenta ${PESO_CONVERSION[k]} en la conversión`}>{label} <span className="text-slate-400">×{PESO_CONVERSION[k]}</span></label>
+                            <input type="number" inputMode="numeric" min={0} step={1} value={m[proceso][k]} onChange={e => setProceso(proceso, k, e.target.value)} placeholder="0" className={campo} />
+                        </div>
+                    ))}
+                    <Dato t="Total" v={t.vacio ? '—' : t.total} />
+                </div>
+            </div>
+        );
+    };
+
+    const guardar = async () => {
+        if (hayRepetidos) return setMensaje({ ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' });
+        setGuardando(true);
+        setMensaje(null);
+        try {
+            await guardarInformeFv(supabase, { id: existente?.id, fecha, manual: mFinal, calidad, texto });
+            setMensaje({ ok: true, texto: `Informe del ${fechaLarga(fecha)} guardado.` });
+            setRecarga(n => n + 1);
+            return true;
+        } catch (e: any) {
+            setMensaje({ ok: false, texto: e?.message || 'No se pudo guardar el informe' });
+            return false;
+        } finally {
+            setGuardando(false);
+        }
+    };
+
+    const copiar = async () => {
+        try {
+            await navigator.clipboard.writeText(texto);
+        } catch {
+            const ta = document.createElement('textarea');
+            ta.value = texto;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+        }
+        setCopiado(true);
+        setTimeout(() => setCopiado(false), 2500);
+    };
+
+    // Guarda y abre WhatsApp con el informe listo para elegir el grupo
+    const enviarWhatsapp = async () => {
+        if (hayRepetidos) return guardar();
+        const ventana = window.open('', '_blank');
+        await guardar();
+        const url = `https://wa.me/?text=${encodeURIComponent(texto)}`;
+        if (ventana) ventana.location.href = url;
+        else window.location.href = url;
+    };
+
+    const cargandoTxt = cargandoCalidad ? <Loader2 className="w-4 h-4 animate-spin text-slate-400 inline" /> : '—';
+    const pctTxt = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 10) / 10}%`);
+    const porcentaje = (k: 'nivelServicio' | 'nivelServicioHerrajes', label: string) => (
+        <div>
+            <label className={etiqueta}>{label} (%)</label>
+            <input type="number" inputMode="decimal" min={0} max={100} step="any" value={m[k]} onChange={e => setM(p => ({ ...p, [k]: e.target.value }))} placeholder="0" className={campo} />
+        </div>
+    );
+
+    return (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+
+            {/* Formulario */}
+            <section className={`lg:col-span-7 bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border ${existente ? 'border-amber-400 ring-4 ring-amber-100' : 'border-[#e2ded5]'} space-y-5`}>
+                <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div>
+                        <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">FV · Fibra de Vidrio</span>
+                        <h2 className="text-lg font-black text-[#324354] mt-1.5">Informe final de turno</h2>
+                        <p className="text-xs text-slate-500 capitalize">{fechaLarga(fecha)}</p>
+                    </div>
+                    <div className="flex items-end gap-2">
+                        {existente && (
+                            <span className="text-[10px] font-black uppercase text-amber-800 bg-amber-100 border border-amber-300 rounded-md px-2 py-1" title={`Guardado por ${existente.usuario_email || '—'}`}>
+                                Modo edición
+                            </span>
+                        )}
+                        <button type="button" onClick={() => leerCalidad(fecha)} disabled={cargandoCalidad} className="h-[34px] px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1 disabled:opacity-50" title="Volver a leer Calidad FV">
+                            <RefreshCw className={`w-3.5 h-3.5 ${cargandoCalidad ? 'animate-spin' : ''}`} /> Actualizar
+                        </button>
+                        <div>
+                            <label className={etiqueta}>Fecha</label>
+                            <input type="date" value={fecha} max={hoyBogota()} onChange={e => e.target.value && setFecha(e.target.value)} className={`${campo} w-40`} />
+                        </div>
+                    </div>
+                </div>
+
+                <p className="text-[11px] text-slate-500 flex items-start gap-1.5 -mt-2">
+                    <Info className="w-3.5 h-3.5 shrink-0 mt-px" />
+                    <span>Diligencie los campos a mano. El personal viene de <Auto fuente="Talento Humano" /> y la calidad del día de <Auto fuente="Calidad FV" />.</span>
+                </p>
+
+                {/* 1. Ausentismo */}
+                <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <h3 className="text-sm font-black text-[#324354]">1. Ausentismo <span className="text-xs font-bold text-slate-400">({m.ausentismos.filter(x => x.nombre.trim()).length})</span></h3>
+                        <button type="button" onClick={abrirTalentoHumano}
+                            className="px-2.5 py-1 rounded-lg border border-[#324354] text-[#324354] text-[11px] font-black hover:bg-[#324354] hover:text-white flex items-center gap-1">
+                            <ExternalLink className="w-3.5 h-3.5" /> Registrar en Talento Humano
+                        </button>
+                    </div>
+                    <div className="space-y-1.5">
+                        {m.ausentismos.map((x, i) => (
+                            <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+                                <ConSugerencias value={x.nombre} onChange={v => setAus(i, 'nombre', v)}
+                                    opciones={personas.filter(n => n === x.nombre || !m.ausentismos.some(o => o.nombre === n))} placeholder="Nombre" />
+                                <ConSugerencias value={x.motivo} onChange={v => setAus(i, 'motivo', v)} opciones={MOTIVOS_AUSENTISMO_FV} placeholder="Motivo" />
+                                <button type="button" onClick={() => setM(p => ({ ...p, ausentismos: p.ausentismos.filter((_, j) => j !== i) }))} className="w-9 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg" title="Quitar"><Trash2 className="w-4 h-4" /></button>
+                            </div>
+                        ))}
+                        <button type="button" onClick={() => setM(p => ({ ...p, ausentismos: [...p.ausentismos, { nombre: '', motivo: '' }] }))} className="w-full py-1.5 rounded-lg border-2 border-dashed border-slate-300 text-xs font-bold text-slate-500 hover:border-[#324354] hover:text-[#324354] flex items-center justify-center gap-1">
+                            <Plus className="w-3.5 h-3.5" /> Agregar persona
+                        </button>
+                    </div>
+                </div>
+
+                {/* 2. Producción */}
+                <div>
+                    <div className="flex flex-wrap items-end justify-between gap-2 mb-2">
+                        <h3 className="text-sm font-black text-[#324354]">2. Producción</h3>
+                        <div className="w-36">
+                            <label className={etiqueta} title="Meta de conversión del turno (sencilla = 1, hidro = 2, multi = 3). Si no se escribe, se usa la del último informe.">Meta conversión</label>
+                            <input type="number" inputMode="numeric" min={0} step={1} value={mFinal.metaConversion} onChange={e => setM(p => ({ ...p, metaConversion: e.target.value }))} className={campo} />
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+                        {bloqueProceso('pintura', 'Pintura')}
+                        {bloqueProceso('acabado', 'Acabado')}
+                    </div>
+                    <p className="text-[10px] text-slate-500 mt-1.5">Conversión = sencillas × 1 + hidros × 2 + multis × 3.</p>
+                </div>
+
+                {/* 3. Calidad del día (de la app de Calidad FV) */}
+                <div>
+                    <div className="flex items-center gap-2 mb-2"><h3 className="text-sm font-black text-[#324354]">3. Calidad del día</h3><Auto fuente="Calidad FV" /></div>
+                    {errorCalidad && (
+                        <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2 flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /> Calidad FV: {errorCalidad}</p>
+                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
+                        <Dato t="IFI del día" v={calidad ? pctTxt(calidad.calidad) : cargandoTxt} />
+                        <Dato t="IFI acumulado mes" v={calidad ? pctTxt(calidad.mes?.calidad) : cargandoTxt} />
+                        <Dato t="Afectación moldes" v={calidad ? pctTxt(calidad.pctMoldes) : cargandoTxt} />
+                        <Dato t="Revisadas / defectuosas" v={calidad ? `${calidad.revisadas} / ${calidad.defectuosas}` : cargandoTxt} />
+                    </div>
+                    <span className="text-[11px] font-black uppercase text-slate-600">RRC</span>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 mt-1 mb-3">
+                        {RRC_FV.map(r => {
+                            const c = calidad?.rrc?.find(x => x.nombre === r.nombre)?.cantidad ?? 0;
+                            return (
+                                <div key={r.nombre} className="flex justify-between text-xs py-1 border-b border-slate-100">
+                                    <span className="text-slate-600">{r.nombre}</span>
+                                    <span className={`font-black ${c > 0 ? 'text-[#d14747]' : 'text-slate-400'}`}>{calidad ? c : '—'}</span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <span className="text-[11px] font-black uppercase text-slate-600">Defectos del día</span>
+                    {calidad && calidad.defectos.length > 0 ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+                            {calidad.defectos.slice(0, 8).map((d, i) => (
+                                <div key={d.nombre} className="flex justify-between text-xs py-1 border-b border-slate-100">
+                                    <span className={i < 3 ? 'font-bold text-slate-700' : 'text-slate-500'}>{d.nombre}</span>
+                                    <span className="font-black text-[#d14747]">{d.cantidad}</span>
+                                </div>
+                            ))}
+                        </div>
+                    ) : calidad && <p className="text-[11px] text-slate-400">Sin defectos registrados ese día.</p>}
+                    <p className="text-[10px] text-slate-500 mt-1.5">Los 3 defectos con más registros se proponen en el paro reflejado por no calidad.</p>
+                </div>
+
+                {/* 4. Paros reales */}
+                <div>
+                    <h3 className="text-sm font-black text-[#324354] mb-2">4. Paros reales</h3>
+                    {listaParos('parosReales', [])}
+                </div>
+
+                {/* 5. Paros reflejados */}
+                <div>
+                    <h3 className="text-sm font-black text-[#324354] mb-1">5. Paros reflejados</h3>
+                    <p className="text-[11px] text-slate-500 mb-2">Sugerencias: falta de componentes desde la estructura, falta de abastecimiento, no calidad (con los defectos del día) y los paros reales que aún no se han reflejado.</p>
+                    {listaParos('reflejados', [...new Set([...causasReflejadoFv(calidad), ...sugeridosReales.map(s => s.causa)])])}
+                </div>
+
+                {/* 6. Nivel de servicio */}
+                <div>
+                    <h3 className="text-sm font-black text-[#324354] mb-2">6. Nivel de servicio</h3>
+                    <div className="grid grid-cols-2 gap-2.5 max-w-md">
+                        {porcentaje('nivelServicio', 'Nivel de servicio')}
+                        {porcentaje('nivelServicioHerrajes', 'Nivel de servicio herrajes')}
+                    </div>
+                </div>
+
+                <div className="-mx-3.5 sm:-mx-4 -mb-3.5 sm:-mb-4 px-4 py-3 bg-[#F6F3EE] border-t border-[#e2ded5] rounded-b-2xl flex flex-wrap items-center justify-end gap-2">
+                    {mensaje && (
+                        <span className={`mr-auto text-xs font-bold flex items-center gap-1.5 ${mensaje.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
+                            {mensaje.ok ? <CheckCircle2 className="w-4 h-4" /> : <AlertTriangle className="w-4 h-4" />} {mensaje.texto}
+                        </span>
+                    )}
+                    <button onClick={guardar} disabled={guardando} className="px-5 py-2 rounded-lg bg-[#324354] hover:bg-[#25323f] text-white text-sm font-bold disabled:opacity-50 flex items-center gap-1.5">
+                        {guardando && <Loader2 className="w-4 h-4 animate-spin" />} {existente ? 'Guardar cambios' : 'Guardar informe'}
+                    </button>
+                </div>
+            </section>
+
+            {/* Vista previa del mensaje y últimos informes */}
+            <aside className="lg:col-span-5 space-y-3">
+                <section className="bg-[#324354] text-white rounded-2xl p-3 shadow-sm space-y-2 lg:sticky lg:top-4">
+                    <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-[10px] font-black uppercase tracking-wider text-white/70">Mensaje para WhatsApp</h3>
+                        <div className="flex gap-1.5">
+                            <button onClick={copiar} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center gap-1">
+                                {copiado ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copiado ? 'Copiado' : 'Copiar'}
+                            </button>
+                            <button onClick={enviarWhatsapp} disabled={guardando} className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1fb757] text-[#0b3d1f] text-xs font-black flex items-center gap-1 disabled:opacity-50" title="Guarda el informe y abre WhatsApp para elegir el grupo">
+                                <Send className="w-3.5 h-3.5" /> Guardar y enviar
+                            </button>
+                        </div>
+                    </div>
+                    <pre className="bg-white text-[#1f2c36] rounded-xl p-3 text-[11.5px] leading-snug whitespace-pre-wrap font-sans max-h-[calc(100vh-190px)] overflow-y-auto">{texto}</pre>
+                </section>
+
+                <section className="bg-white rounded-2xl p-3 shadow-sm border border-[#e2ded5]">
+                    <h3 className="text-xs font-black text-[#324354] mb-1.5">Últimos informes</h3>
+                    {errorInformes ? (
+                        <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">{errorInformes}</p>
+                    ) : (
+                        <>
+                            <table className="w-full text-[11px]">
+                                <thead className="text-[9px] uppercase text-slate-500 border-b border-slate-200">
+                                    <tr><th className="text-left py-1">Fecha</th><th className="text-left">Supervisor</th></tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                    {informes.slice(0, 12).map(r => (
+                                        <tr key={r.id} onClick={() => setFecha(r.fecha)} className={`cursor-pointer hover:bg-slate-50 ${r.fecha === fecha ? 'bg-amber-50' : ''}`} title="Abrir para editar">
+                                            <td className="py-1 font-bold text-slate-700">{r.fecha.split('-').reverse().join('/')}</td>
+                                            <td className="text-slate-500 truncate max-w-[200px]">{r.usuario_email || '—'}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                            {!informes.length && <p className="text-xs text-slate-400 text-center py-4">Aún no hay informes guardados.</p>}
+                        </>
+                    )}
+                </section>
+            </aside>
+        </div>
+    );
+}
