@@ -7,6 +7,7 @@ import Header from '@/components/opt-sistemica/Header'
 import componentsData from './components_data.json'
 import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
+import { imprimirOrdenes } from '@/lib/imprimirOrdenes'
 import { Boxes, FileSpreadsheet, Download, RefreshCw, Copy, Check, PackageSearch, Search, Loader2, Printer, Calendar, AlertTriangle, Camera, ArrowLeftRight } from 'lucide-react'
 import LiberacionMueblesView from '@/components/liberacion-muebles/LiberacionMueblesView'
 
@@ -1391,7 +1392,13 @@ export default function ConsultaSAPPage() {
                                     <button
                                         type="button"
                                         disabled={!activeOrder.noOrden || orderEstadoSap !== 'ok'}
-                                        onClick={() => window.open(`/imprimir-of/${encodeURIComponent(activeOrder.noOrden)}`, '_blank')}
+                                        onClick={() => {
+                                            // Se imprime ahí mismo (sin abrir otra pestaña): se abre el diálogo de imprimir
+                                            const id = toast.loading(`Preparando la orden ${activeOrder.noOrden}…`)
+                                            imprimirOrdenes([activeOrder.noOrden])
+                                                .then(() => toast.dismiss(id))
+                                                .catch(e => toast.error(e?.message || 'No se pudo imprimir la orden', { id }))
+                                        }}
                                         className="bg-[#f4b000] hover:bg-[#dc9f00] text-[#253342] px-2.5 py-0.5 text-xs font-black transition-colors flex items-center gap-1 shadow-sm shrink-0 rounded-none cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                         title="Imprimir la orden de fabricación para pegarla en la pieza"
                                     >

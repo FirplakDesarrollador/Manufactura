@@ -1,8 +1,9 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { X, ArrowDown, ArrowUp, ArrowUpDown, Boxes, MessageSquareText, ArrowRightLeft, FileImage, Loader2, RefreshCw, AlertTriangle, List, Layers, Factory, MonitorSmartphone, Clipboard, ChevronDown, ChevronUp } from 'lucide-react'
+import { X, ArrowDown, ArrowUp, ArrowUpDown, Boxes, MessageSquareText, ArrowRightLeft, FileImage, Loader2, RefreshCw, AlertTriangle, List, Layers, Factory, MonitorSmartphone, Clipboard, ChevronDown, ChevronUp, Printer } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { imprimirOrdenes } from '@/lib/imprimirOrdenes'
 import { useFechasSemaforoFv } from '@/lib/fibra/fechasSemaforo'
 import { grupoMaterial, sinTildes, RE_MANO_OBRA, RE_MATERIA_PESADA } from '@/lib/gruposMateriales'
 
@@ -238,6 +239,7 @@ export default function DetalleOrdenSapModal({ ordenFabricacion, onClose, piso }
     const [error, setError] = useState<string | null>(null)
     const [cargando, setCargando] = useState(true)
     const [recarga, setRecarga] = useState(0)
+    const [imprimiendoOf, setImprimiendoOf] = useState(false)
 
     const fondoPresionado = useRef(false)
     // Fechas del Semáforo de la OF (las mismas de la tarjeta de Fibra); si la OF no está en el Semáforo no se muestran
@@ -392,6 +394,20 @@ export default function DetalleOrdenSapModal({ ordenFabricacion, onClose, piso }
                             title="Consultar de nuevo en SAP" aria-label="Consultar de nuevo en SAP"
                             className="p-1.5 rounded-lg bg-white border border-slate-300 text-[#324354] hover:bg-[#F6F3EE] disabled:opacity-50">
                             <RefreshCw className={`w-4 h-4 ${cargando || actualizando ? 'animate-spin' : ''}`} />
+                        </button>
+                        {/* Imprimir esta OF (hoja de la orden con sus 3 etiquetas) sin salir de la ventana */}
+                        <button
+                            onClick={() => {
+                                setImprimiendoOf(true);
+                                imprimirOrdenes([String(ordenFabricacion).trim()])
+                                    .catch(e => alert(e?.message || 'No se pudo imprimir la orden'))
+                                    .finally(() => setImprimiendoOf(false));
+                            }}
+                            disabled={imprimiendoOf || !String(ordenFabricacion || '').trim()}
+                            title="Imprimir la orden de fabricación para pegarla en la pieza"
+                            className="h-[30px] px-2.5 rounded-lg bg-[#324354] text-white text-xs font-black hover:bg-[#25323f] flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap">
+                            {imprimiendoOf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                            {imprimiendoOf ? 'Preparando…' : 'Imprimir OF'}
                         </button>
                     </div>
                     {/* Cerrar: X en la esquina superior derecha (también cierra con clic por fuera y con Escape) */}

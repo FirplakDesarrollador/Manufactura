@@ -23,7 +23,8 @@ import PlanosFibraModule from '@/components/fibra/planos/PlanosFibraModule'
 import MoldesFibraModule from '@/components/fibra/moldes/MoldesFibraModule'
 import { esKitReparacion } from '@/lib/fibra/kitReparacion'
 import HistoricosFibraModule from '@/components/fibra/historicos/HistoricosFibraModule'
-import { ClipboardList, History } from 'lucide-react'
+import { ClipboardList, History, Printer } from 'lucide-react'
+import ImprimirOrdenesFibraModule from '@/components/fibra/imprimir/ImprimirOrdenesFibraModule'
 import FormularioFv from '@/components/informe-turno/FormularioFv'
 
 
@@ -262,6 +263,19 @@ export default function FibraPage() {
                         >
                             <ClipboardList className="w-4 h-4 shrink-0" />
                             <span>Informe de turno</span>
+                        </button>
+
+                        {/* Imprimir de una vez las órdenes de la liberación del día */}
+                        <button
+                            onClick={() => setActiveModule('imprimir')}
+                            title={sidebarOpen ? undefined : 'Imprimir órdenes'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'imprimir'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <Printer className="w-4 h-4 shrink-0" />
+                            <span>Imprimir órdenes</span>
                         </button>
 
                         {hasPermission('pintura') && (
@@ -571,7 +585,9 @@ export default function FibraPage() {
                     <div className="h-full overflow-y-auto">
                         {activeModule === 'informe' ? (
                             <div className="p-2 sm:p-4 bg-[#F6F3EE] min-h-full"><FormularioFv /></div>
-                        ) : activeModule === 'traslados' ? (
+                        ) : activeModule === 'imprimir' ? (
+                            <ImprimirOrdenesFibraModule />
+                        ) :activeModule === 'traslados' ? (
                             <TrasladosFibraModule />
                         ) : activeModule === 'historicos' ? (
                             <HistoricosFibraModule />

@@ -323,12 +323,12 @@ export default function FormularioFv() {
                             );
                         })}
                     </div>
-                    <span className="text-[11px] font-black uppercase text-slate-600">Defectos del día</span>
+                    <span className="text-[11px] font-black uppercase text-slate-600">3 defectos más significativos del día</span>
                     {calidad && calidad.defectos.length > 0 ? (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
-                            {calidad.defectos.slice(0, 8).map((d, i) => (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4">
+                            {calidad.defectos.slice(0, 3).map(d => (
                                 <div key={d.nombre} className="flex justify-between text-xs py-1 border-b border-slate-100">
-                                    <span className={i < 3 ? 'font-bold text-slate-700' : 'text-slate-500'}>{d.nombre}</span>
+                                    <span className="font-bold text-slate-700">{d.nombre}</span>
                                     <span className="font-black text-[#d14747]">{d.cantidad}</span>
                                 </div>
                             ))}
