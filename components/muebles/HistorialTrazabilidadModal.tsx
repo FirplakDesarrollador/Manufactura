@@ -23,6 +23,8 @@ interface HistorialTrazabilidadModalProps {
     orden: OrdenMueble
     onClose: () => void
     onSuccess?: () => void
+    /** Históricos: solo consulta (sin borrar registros) */
+    soloLectura?: boolean
 }
 
 interface RegistroTrazabilidad {
@@ -41,7 +43,7 @@ interface RegistroTrazabilidad {
     fecha_inicio?: string
 }
 
-export default function HistorialTrazabilidadModal({ orden, onClose, onSuccess }: HistorialTrazabilidadModalProps) {
+export default function HistorialTrazabilidadModal({ orden, onClose, onSuccess, soloLectura = false }: HistorialTrazabilidadModalProps) {
     const [registros, setRegistros] = useState<RegistroTrazabilidad[]>([])
     const [loading, setLoading] = useState(true)
     const [deletingId, setDeletingId] = useState<number | null>(null)
@@ -220,7 +222,7 @@ export default function HistorialTrazabilidadModal({ orden, onClose, onSuccess }
                                             <Clock size={13} />
                                             {formatDate(item.created_at)}
                                         </div>
-                                        {confirmDeleteId === item.id ? (
+                                        {soloLectura ? null : confirmDeleteId === item.id ? (
                                             <div className="flex items-center gap-1 animate-in fade-in duration-200">
                                                 <button
                                                     onClick={() => handleDeleteRegistro(item.id)}

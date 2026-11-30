@@ -45,7 +45,7 @@ export default function PanelDefectosModule({ plantaMuebles, turno }: PanelDefec
     
     const taladrosOptions = plantaMuebles === 'Muebles' 
         ? ["CX100", "CX200", "HUAHUA", "HUA HUA 2"]
-        : ["Taladro Cefi"]
+        : ["CX100", "CYFLEX S", "HOLZHER"]
     const [selectedTaladros, setSelectedTaladros] = useState<string[]>(taladrosOptions)
 
     const [selectedTipos, setSelectedTipos] = useState<boolean[]>([true, false]) // true = Reparación, false = Reposición

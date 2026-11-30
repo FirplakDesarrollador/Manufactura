@@ -930,7 +930,7 @@ export default function TarjetasAnomaliasPage() {
             prioridad: newRecord.prioridad,
             estado: 'Abierta',
             fecha_programada: fechaApertura,
-            duracion_estimada_min: 60,
+            duracion_estimada_min: 30, // estimado por defecto de TPM (28/11/2026)
             sintoma_falla: cleanDescripcion,
             accion_realizada: cleanAccion || undefined,
             comentarios_ejecucion: `Reportado por: ${newRecord.detectada_por} (${userEmail})`,
