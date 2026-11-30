@@ -14,6 +14,7 @@ import {
 import { getAllMoldes } from '@/lib/supabase/queries/fibra'
 import OrdenCard from '@/components/pintura/OrdenCard'
 import EstadoEntregaOf from '../EstadoEntregaOf'
+import { actualizarTodasEnPantalla, useRevisionEnCurso } from '@/lib/fibra/revisionEntrega'
 import AvisoTrasladoOf from '@/components/fibra/AvisoTrasladoOf'
 import { conCompletadaSap } from '@/lib/fibra/completadaSap'
 import { piezasPorEtapa } from '@/components/fibra/buscador/BuscadorOrdenesFibraModule'
@@ -26,7 +27,8 @@ import {
     Trash2,
     X,
     ChevronsUpDown,
-    ArrowRightLeft
+    ArrowRightLeft,
+    PackageCheck
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -71,6 +73,8 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
     const [transferModal, setTransferModal] = useState<RegistroTrazabilidad | null>(null)
     const [saving, setSaving] = useState(false)
     const [syncing, setSyncing] = useState(false)
+    // Botón masivo "Actualizar componentes": revisa en SAP, en bloque, los componentes de entrega de todas las OF listadas
+    const revisandoComponentes = useRevisionEnCurso()
 
     useEffect(() => {
         loadData()
@@ -436,6 +440,16 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
                         <X size={16} />
                     </button>
 
+
+                    <button
+                        onClick={() => actualizarTodasEnPantalla('FV')}
+                        disabled={revisandoComponentes || activeTab !== 'of' || filteredOrdenes.length === 0}
+                        className="flex items-center gap-1.5 px-3 py-2 bg-white text-[#324354] border border-[#324354] rounded-lg hover:bg-slate-50 transition-colors shadow-sm disabled:opacity-50 text-[11px] font-bold uppercase tracking-wider h-8 self-end"
+                        title="Consultar ya en SAP los componentes de entrega de todas las órdenes listadas (respeta los filtros)"
+                    >
+                        {revisandoComponentes ? <RefreshCw size={15} className="animate-spin" /> : <PackageCheck size={15} />}
+                        <span className="hidden sm:inline">Actualizar componentes</span>
+                    </button>
 
                     <button
                         onClick={handleCargarOrdenes}
