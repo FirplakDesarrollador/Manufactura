@@ -4,10 +4,12 @@
 // Se guarda en mant_turnos_semana (una fila por semana y técnico, con el turno de cada día). Ver mant_turnos_semana.sql.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, CalendarDays, Copy, Eye, EyeOff, Factory, GripVertical, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { PLANTAS_SP } from '@/lib/sistema-produccion/cumplimiento';
 import { MAX_NP, MIN_PR, modalidadDeHoy, type HorarioDia, type Modalidad } from '@/lib/mantenimiento/turnosModalidad';
+import ReorganizarSemana from '@/components/mantenimiento/ReorganizarSemana';
 
 // Plantas de producción que salen siempre en el horario de plantas (se pueden agregar otras)
 const PLANTAS_PROD = ['MS', 'FV', 'MBL', 'CEFI', 'RTM'];
@@ -63,12 +65,28 @@ const domingoDe = (d: Date) => { const x = new Date(d.getFullYear(), d.getMonth(
 const masDias = (d: Date, n: number) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated, onDistribucion }: {
+/** Distribución prevista de la próxima semana (para la cuadrilla): por día, la modalidad y el % PR de cada técnico */
+export type PrevistaSemana = {
+  dias: { etiqueta: string; listo: boolean; res: Record<number, { modalidad: Modalidad; pct: number | null }> }[];
+  hayTurnos: boolean;
+  ocultos: number[];
+}
+
+export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated, onDistribucion, onPrevista, semana, onSemana }: {
   technicians: Tecnico[]; userEmail?: string; onTechsUpdated?: () => void;
+  /** Semana que se ve, compartida con la cuadrilla: al cambiarla en cualquier sección cambian todas */
+  semana?: 'actual' | 'proxima'; onSemana?: (s: 'actual' | 'proxima') => void;
+  /** Distribución prevista de la próxima semana, para que la cuadrilla la muestre */
+  onPrevista?: (p: PrevistaSemana) => void;
   /** % del turno de hoy en producción por técnico, para que la cuadrilla muestre el reparto real */
   onDistribucion?: (pct: Record<number, number | null>) => void;
 }) {
-  const [etapa, setEtapa] = useState<'actual' | 'proxima'>('actual');
+  // Una sola semana para turnos, horario de plantas y cuadrilla (la controla la página si se la pasa)
+  const [etapaLocal, setEtapaLocal] = useState<'actual' | 'proxima'>('actual');
+  const etapa = semana ?? etapaLocal;
+  const setEtapa = (s: 'actual' | 'proxima') => { setEtapaLocal(s); onSemana?.(s); };
+  const etapaH = etapa;
+  const setEtapaH = setEtapa;
   const [filas, setFilas] = useState<Record<string, Fila[]>>({});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +100,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
   const [sobre, setSobre] = useState<number | null>(null);
   // Horario de las plantas por semana: { semana: { planta: [7 días] } }
   const [horario, setHorario] = useState<Record<string, Record<string, HorarioDia[]>>>({});
-  const [editH, setEditH] = useState<{ planta: string; dia: number; i: string; f: string } | null>(null);
+  // r = posición de la celda: la ventanita se dibuja encima de todo (portal) para que no la corte la tabla
+  const [editH, setEditH] = useState<{ planta: string; dia: number; i: string; f: string; r?: { top: number; bottom: number; left: number; width: number } } | null>(null);
   const [plantaNueva, setPlantaNueva] = useState('');
   const [reubicando, setReubicando] = useState(false);
   const [avisoReubicacion, setAvisoReubicacion] = useState<string | null>(null);
@@ -210,20 +229,26 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
 
   const limpiarFila = (id: number, nombre: string) => { void guardarFila(claveSemana, id, nombre, [null, null, null, null, null, null, null]); };
 
-  // ── Horario de las plantas de la semana elegida ──
-  const horarioSemana = horario[claveSemana] || {};
+  // ── Horario de las plantas de la semana elegida (selector propio) ──
+  const domingoH = semanas[etapaH];
+  const claveH = iso(domingoH);
+  const horarioSemana = horario[claveH] || {};
   const plantasHorario = [...PLANTAS_PROD, ...Object.keys(horarioSemana).filter(p => !PLANTAS_PROD.includes(p))];
-  // Lo guardado en la semana manda; si un día no tiene nada, el horario por defecto de la planta
+  // Lo guardado en la semana manda; la próxima semana, si un día no tiene nada, copia el de la semana actual
+  // (27/11/2026); si tampoco hay, el horario por defecto de la planta
+  const copiaActual = useCallback((semana: string, planta: string, i: number) =>
+    semana === iso(semanas.proxima) ? horario[iso(semanas.actual)]?.[planta]?.[i] : undefined, [horario, semanas]);
   const diasDeSemana = useCallback((semana: string, planta: string) =>
-    Array.from({ length: 7 }, (_, i) => horario[semana]?.[planta]?.[i] ?? DEFECTO_PLANTA[planta]?.[i] ?? null) as HorarioDia[], [horario]);
-  const diasPlanta = (planta: string) => diasDeSemana(claveSemana, planta);
-  const esDefecto = (planta: string, i: number) => horarioSemana[planta]?.[i] == null && DEFECTO_PLANTA[planta]?.[i] != null;
+    Array.from({ length: 7 }, (_, i) => horario[semana]?.[planta]?.[i] ?? copiaActual(semana, planta, i) ?? DEFECTO_PLANTA[planta]?.[i] ?? null) as HorarioDia[], [horario, copiaActual]);
+  const diasPlanta = (planta: string) => diasDeSemana(claveH, planta);
+  const esCopiado = (planta: string, i: number) => horarioSemana[planta]?.[i] == null && copiaActual(claveH, planta, i) != null;
+  const esDefecto = (planta: string, i: number) => horarioSemana[planta]?.[i] == null && !esCopiado(planta, i) && DEFECTO_PLANTA[planta]?.[i] != null;
   const guardarHorario = async (planta: string, dias: HorarioDia[]) => {
     setError(null); setEditH(null);
     const { error: e } = await supabase.from('mant_horario_plantas').upsert(
-      { semana: claveSemana, planta, dias, actualizado_por: userEmail || null, actualizado_at: new Date().toISOString() }, { onConflict: 'semana,planta' });
+      { semana: claveH, planta, dias, actualizado_por: userEmail || null, actualizado_at: new Date().toISOString() }, { onConflict: 'semana,planta' });
     if (e) { setError(`No se guardó el horario de ${planta}: ${e.message}`); return; }
-    setHorario(prev => ({ ...prev, [claveSemana]: { ...(prev[claveSemana] || {}), [planta]: dias } }));
+    setHorario(prev => ({ ...prev, [claveH]: { ...(prev[claveH] || {}), [planta]: dias } }));
   };
   const ponerHorario = (planta: string, dia: number, valor: HorarioDia, lunesASabado = false) => {
     const d = diasPlanta(planta);
@@ -235,27 +260,49 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
   // ── Ubicación automática en la cuadrilla: turno de HOY de cada técnico + horario de plantas de esta semana ──
   const hoyIdx = hoy.getDay();
   const semanaHoy = iso(semanas.actual);
-  const ubicacion = useMemo(() => {
-    const plantas = [...new Set([...PLANTAS_PROD, ...Object.keys(horario[semanaHoy] || {})])];
-    const hp = plantas.map(p => diasDeSemana(semanaHoy, p));
+  // Distribución de un día: turnos de esa semana + horario de plantas (sig = semana siguiente, por los turnos que
+  // pasan de medianoche el sábado). Se usa para hoy (reubica la cuadrilla) y para la próxima semana (solo se muestra).
+  const calcularDistribucion = useCallback((semana: string, diaIdx: number, semanaSig: string) => {
+    const plantas = [...new Set([...PLANTAS_PROD, ...Object.keys(horario[semana] || {})])];
+    const hp = plantas.map(p => diasDeSemana(semana, p));
     const res: Record<number, { modalidad: Modalidad; pct: number | null; plantas?: string[] | null }> = {};
-    // Sin horario de hoy en ninguna planta no se reubica (todo quedaría como no producción)
-    if (!hp.some(d => d[hoyIdx] != null)) return { listo: false, res };
-    const sig = plantas.map(p => diasDeSemana(iso(semanas.proxima), p));
-    (filas[semanaHoy] || []).forEach(f => {
+    // Sin horario ese día en ninguna planta no se reubica (todo quedaría como no producción)
+    if (!hp.some(d => d[diaIdx] != null)) return { listo: false, res };
+    const sig = plantas.map(p => diasDeSemana(semanaSig, p));
+    (filas[semana] || []).forEach(f => {
       // Los quitados de la tabla de turnos no se mueven (p. ej. siempre PR)
       if (ocultos.has(f.tecnico_id)) return;
-      const cod = f.dias[hoyIdx];
+      const cod = f.dias[diaIdx];
       // Solo las plantas del técnico (su especialidad, p. ej. "MS, FV, RTM"); sin ninguna con horario → todas
       const tec = technicians.find(t => t.id === f.tecnico_id);
       const suyas = (tec?.especialidad || tec?.planta || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
       const idx = plantas.map((p, k) => (suyas.includes(p.toUpperCase()) ? k : -1)).filter(k => k >= 0);
       const usar = idx.length ? idx : plantas.map((_, k) => k);
-      const r = modalidadDeHoy(cod, TURNOS_MANT.find(t => t.codigo === cod)?.horario, usar.map(k => hp[k]), hoyIdx, usar.map(k => sig[k]));
+      const r = modalidadDeHoy(cod, TURNOS_MANT.find(t => t.codigo === cod)?.horario, usar.map(k => hp[k]), diaIdx, usar.map(k => sig[k]));
       if (r) res[f.tecnico_id] = { ...r, plantas: idx.length ? idx.map(k => plantas[k]) : null };
     });
     return { listo: true, res };
-  }, [horario, filas, semanaHoy, hoyIdx, semanas, diasDeSemana, technicians, ocultos]);
+  }, [horario, filas, diasDeSemana, technicians, ocultos]);
+  const ubicacion = useMemo(() => calcularDistribucion(semanaHoy, hoyIdx, iso(semanas.proxima)),
+    [calcularDistribucion, semanaHoy, hoyIdx, semanas]);
+  // Los 7 días de la próxima semana, para la cuadrilla (vista "Próxima semana")
+  const previstaSemana = useMemo<PrevistaSemana>(() => {
+    const prox = iso(semanas.proxima);
+    return {
+      dias: DIAS.map((d, k) => {
+        const r = calcularDistribucion(prox, k, prox);
+        return { etiqueta: `${d.slice(0, 3)} ${masDias(semanas.proxima, k).getDate()}`, listo: r.listo, res: r.res };
+      }),
+      hayTurnos: (filas[prox] || []).some(x => x.dias.some(Boolean)),
+      ocultos: [...ocultos],
+    };
+  }, [calcularDistribucion, semanas, filas, ocultos]);
+  useEffect(() => { onPrevista?.(previstaSemana); }, [previstaSemana, onPrevista]);
+
+  // Próxima semana: distribución prevista del día elegido (por defecto el lunes)
+  const [diaPrevisto, setDiaPrevisto] = useState(1);
+  const previsto = useMemo(() => calcularDistribucion(iso(semanas.proxima), diaPrevisto, iso(semanas.proxima)),
+    [calcularDistribucion, semanas, diaPrevisto]);
 
   // La cuadrilla muestra el reparto real de los NPPR con estos %
   useEffect(() => {
@@ -305,6 +352,9 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
   };
 
   const fechas = DIAS.map((_, i) => masDias(domingo, i));
+  const fechasH = DIAS.map((_, i) => masDias(domingoH, i));
+  const sabadoH = masDias(domingoH, 6);
+  const rangoH = `${domingoH.getDate()} ${MESES[domingoH.getMonth()]} – ${sabadoH.getDate()} ${MESES[sabadoH.getMonth()]} ${sabadoH.getFullYear()}`;
   const sabado = fechas[6];
   const rango = `${domingo.getDate()} ${MESES[domingo.getMonth()]} – ${sabado.getDate()} ${MESES[sabado.getMonth()]} ${sabado.getFullYear()}`;
   const estilo = (c: string | null | undefined) => {
@@ -342,6 +392,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
               {verOcultos ? <EyeOff size={13} /> : <Eye size={13} />} {verOcultos ? 'Esconder quitados' : `Ver quitados (${ocultos.size})`}
             </button>
           )}
+          {/* Ventana de programación y reorganización de las órdenes de la semana (28/11/2026) */}
+          <ReorganizarSemana etapa={etapa} domingo={claveSemana} userEmail={userEmail} onAplicado={onTechsUpdated} />
           {etapa === 'proxima' && (
             <button type="button" onClick={() => void copiarDeActual()} title="Copiar los turnos de la semana actual a la próxima"
               className="h-7 px-3 rounded-lg bg-white border border-[#e2ded5] text-[#324354] text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]">
@@ -474,12 +526,20 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-black text-[#324354] leading-tight">Horario de las Plantas</h2>
             <p className="text-[11px] text-slate-500">
-              {etapa === 'actual' ? 'Semana actual' : 'Próxima semana'} ({rango}) · toque un día para poner el horario. La cuadrilla se ubica sola con el turno de hoy:
+              {etapaH === 'actual' ? 'Semana actual' : 'Próxima semana'} ({rangoH}) · toque un día para poner el horario{etapaH === 'proxima' ? ' (lo que no se haya cambiado se copia de la semana actual)' : ''}. La cuadrilla se ubica sola con el turno de hoy:
               {' '}todo el turno ({Math.round(MIN_PR * 100)} %) con alguna de SUS plantas (especialidad) trabajando → PR · nada ({Math.round(MAX_NP * 100)} %) → NP · parcial → NPPR · Descanso o Vacaciones → Inactivo. Sin plantas con horario se compara con todas.
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex bg-slate-100 rounded-lg p-0.5">
+            {(['actual', 'proxima'] as const).map(e => (
+              <button key={e} type="button" onClick={() => { setEtapaH(e); setEditH(null); }}
+                className={`h-7 px-3 rounded-md text-[11px] sm:text-xs font-bold whitespace-nowrap ${etapaH === e ? 'bg-[#324354] text-white shadow' : 'text-slate-600 hover:bg-slate-200'}`}>
+                {e === 'actual' ? 'Semana actual' : 'Próxima semana'}
+              </button>
+            ))}
+          </div>
           <select value={plantaNueva} onChange={e => setPlantaNueva(e.target.value)} className="h-7 px-2 text-[11px] font-bold bg-white border border-[#e2ded5] rounded-lg outline-none">
             <option value="">Otra planta…</option>
             {PLANTAS_SP.filter(p => !plantasHorario.includes(p.value)).map(p => <option key={p.value} value={p.value}>{p.value} · {p.label}</option>)}
@@ -495,8 +555,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
             <tr>
               <th className="border border-slate-300 bg-[#F6F3EE] px-2 py-1.5 text-left font-black text-[#324354] w-[230px]">PLANTA</th>
               {DIAS.map((d, i) => {
-                const esHoy = iso(fechas[i]) === iso(hoy);
-                return <th key={d} className={`border border-slate-300 px-1 py-1.5 font-black ${esHoy ? 'bg-[#324354] text-white' : 'bg-[#F6F3EE] text-[#324354]'}`}>{d} {fechas[i].getDate()}</th>;
+                const esHoy = iso(fechasH[i]) === iso(hoy);
+                return <th key={d} className={`border border-slate-300 px-1 py-1.5 font-black ${esHoy ? 'bg-[#324354] text-white' : 'bg-[#F6F3EE] text-[#324354]'}`}>{d} {fechasH[i].getDate()}</th>;
               })}
             </tr>
           </thead>
@@ -510,11 +570,22 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                   const abierto = editH && editH.planta === planta && editH.dia === i;
                   return (
                     <td key={i} className={`border border-slate-300 p-0 h-10 relative text-center ${h === 'NO' ? 'bg-slate-100 text-slate-400' : h ? 'bg-emerald-50 text-emerald-800' : 'text-slate-300'}`}>
-                      <button type="button" onClick={() => setEditH({ planta, dia: i, i: h && h !== 'NO' ? h.i : '06:00', f: h && h !== 'NO' ? h.f : '17:30' })}
-                        className={`w-full h-10 font-bold text-[11px] hover:bg-black/5 ${esDefecto(planta, i) ? 'italic opacity-75' : ''}`}
-                        title={esDefecto(planta, i) ? 'Horario por defecto de la planta (toque para cambiarlo)' : 'Cambiar el horario de este día'}>{textoHorario(h)}</button>
-                      {abierto && editH && (
-                        <div className="absolute z-30 top-1 left-1/2 -translate-x-1/2 w-[260px] bg-white border-2 border-[#324354] rounded-xl shadow-xl p-2 space-y-1.5 text-left">
+                      <button type="button" onClick={ev => { const b = ev.currentTarget.getBoundingClientRect(); setEditH({ planta, dia: i, i: h && h !== 'NO' ? h.i : '06:00', f: h && h !== 'NO' ? h.f : '17:30', r: { top: b.top, bottom: b.bottom, left: b.left, width: b.width } }) }}
+                        className={`w-full h-10 font-bold text-[11px] hover:bg-black/5 ${esDefecto(planta, i) || esCopiado(planta, i) ? 'italic opacity-75' : ''}`}
+                        title={esCopiado(planta, i) ? 'Copiado de la semana actual (toque para cambiarlo)' : esDefecto(planta, i) ? 'Horario por defecto de la planta (toque para cambiarlo)' : 'Cambiar el horario de este día'}>{textoHorario(h)}</button>
+                      {abierto && editH && typeof document !== 'undefined' && createPortal(
+                        <>
+                        {/* Fondo transparente: clic afuera cierra */}
+                        <div className="fixed inset-0 z-[150]" onMouseDown={() => setEditH(null)} />
+                        <div className="fixed z-[151] w-[260px] bg-white border-2 border-[#324354] rounded-xl shadow-xl p-2 space-y-1.5 text-left"
+                          style={(() => {
+                            const r = editH.r, alto = 300, ancho = 260
+                            if (!r) return { top: 80, left: 80 }
+                            const left = Math.max(8, Math.min(window.innerWidth - ancho - 8, r.left + r.width / 2 - ancho / 2))
+                            // Abajo de la celda si cabe; si no, arriba (las últimas filas quedaban cortadas)
+                            const top = r.bottom + alto + 8 <= window.innerHeight ? r.bottom + 4 : Math.max(8, r.top - alto - 4)
+                            return { top, left }
+                          })()}>
                           <div className="flex items-center justify-between">
                             <span className="text-[10px] font-black text-[#324354] uppercase">{planta} · {DIAS[i].toLowerCase()}</span>
                             <button type="button" onClick={() => setEditH(null)} className="text-slate-400 hover:text-slate-600" title="Cerrar"><X size={13} /></button>
@@ -544,6 +615,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                             <button type="button" onClick={() => ponerHorario(planta, i, null)} className="col-span-2 h-6 text-[10px] font-semibold text-slate-400 hover:text-[#d14747]">{DEFECTO_PLANTA[planta] ? "Volver al horario por defecto" : "Quitar"}</button>
                           </div>
                         </div>
+                        </>,
+                        document.body
                       )}
                     </td>
                   );
@@ -554,8 +627,36 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
         </table>
       </div>
 
+      {/* Próxima semana: distribución prevista del día elegido */}
+      {etapaH === 'proxima' && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[11px]">
+          <span className="font-black text-[#324354] mr-1">Distribución prevista:</span>
+          <div className="flex bg-slate-100 rounded-lg p-0.5 mr-1">
+            {DIAS.map((d, k) => (
+              <button key={d} type="button" onClick={() => setDiaPrevisto(k)}
+                className={`h-6 px-2 rounded-md text-[10px] font-bold ${diaPrevisto === k ? 'bg-[#324354] text-white shadow' : 'text-slate-600 hover:bg-slate-200'}`}>
+                {d.slice(0, 3)} {fechasH[k].getDate()}
+              </button>
+            ))}
+          </div>
+          {!(filas[iso(semanas.proxima)] || []).some(x => x.dias.some(Boolean)) ? (
+            <span className="font-semibold text-amber-700">La próxima semana no tiene turnos de técnicos: póngalos arriba (o "Copiar semana actual") para ver la distribución.</span>
+          ) : !previsto.listo ? (
+            <span className="font-semibold text-amber-700">Ninguna planta trabaja ese día.</span>
+          ) : Object.keys(previsto.res).length === 0 ? (
+            <span className="font-semibold text-slate-500">Nadie tiene turno ese día.</span>
+          ) : (
+            Object.entries(previsto.res).sort((a, b) => a[1].modalidad.localeCompare(b[1].modalidad)).map(([id, r]) => (
+              <span key={id} className={`px-2 py-0.5 rounded-md border font-bold ${COLOR_MOD[r.modalidad]}`} title={`${NOMBRE_MOD[r.modalidad]} · comparado con ${r.plantas?.join(", ") || "todas las plantas"}`}>
+                {(technicians.find(t => t.id === Number(id))?.name || String(id)).split(' ').slice(0, 2).join(' ')}: {CORTO_MOD[r.modalidad]}{textoPct(r.modalidad, r.pct)}
+              </span>
+            ))
+          )}
+        </div>
+      )}
+
       {/* Resultado de hoy */}
-      {etapa === 'actual' && (
+      {etapaH === 'actual' && (
         <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[11px] relative">
           <span className="font-black text-[#324354] mr-1">Distribución de hoy ({DIAS[hoyIdx].toLowerCase()}):</span>
           {!ubicacion.listo ? (

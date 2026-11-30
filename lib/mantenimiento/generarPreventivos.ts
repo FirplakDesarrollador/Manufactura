@@ -1,18 +1,53 @@
 // Generación automática de órdenes de mantenimiento preventivo (PREV-n) desde los planes (PMP).
-// Si un plan vence HOY (la tarea no corrió el día anterior) también se crea su orden de hoy; lo vencido antes no se repone.
 // Corre todos los días a las 5:00 a. m. (hora Colombia) desde /api/cron/generar-preventivos (vercel.json),
-// NO al abrir el Gestor. Genera con UN DÍA de anticipación: a las 5:00 a. m. de hoy se crean las órdenes
-// que vencen mañana (fecha programada = mañana), para que se puedan planificar.
+// NO al abrir el Gestor.
 //
-// Cuándo vence un plan (por calendario):
-//   - Si ya tuvo órdenes generadas: última fecha programada + frecuencia.
+// VENTANA (28/11/2026): se generan todas las órdenes cuya fecha ideal cae entre HOY y los próximos N días
+// (mantenimiento_parametros.ventana_dias; 7 por defecto). La primera corrida llena la ventana; las siguientes solo
+// agregan el día nuevo (no se duplica: se sigue desde la última fecha programada de cada plan).
+// Fecha de cierre prevista = fecha ideal del PMP. Lo vencido antes de hoy no se repone (arranca hoy).
+//
+// Cuándo vence un plan (CALENDARIO FIJO, opción B 28/11/2026):
+//   - Si ya tuvo órdenes generadas: última fecha programada + frecuencia. Las órdenes FORZADAS / adelantadas
+//     ("Forzar Mantenimiento", adelantada = true) no mueven el calendario: no cuentan como última fecha.
 //   - Si nunca tuvo: hoy + (frecuencia − contador ref_frecuencia); el contador avanza con los días calendario.
 // Las órdenes abiertas se acumulan: aunque la anterior siga pendiente, la nueva se genera en su fecha.
-// El técnico se asigna con las reglas únicas de lib/mantenimiento/asignacionTecnicos.ts.
+//
+// Técnico: reglas únicas de lib/mantenimiento/asignacionTecnicos.ts, con la distribución de CADA DÍA (turnos de esa
+// semana + horario de plantas, lib/mantenimiento/distribucionSemana.ts): quien descansa ese día no recibe órdenes.
+// Los días de una semana aún sin turnos usan los de la semana actual (provisional); al confirmar esa semana en
+// Configuración → Turnos se reorganizan (lib/mantenimiento/reorganizarSemana.ts).
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { obtenerCodigoPlanta, type NomenclaturaPlanta } from '@/lib/nomenclaturaPlantas';
-import { elegirTecnico, sumarCarga, ordenPrioridad, type TecnicoAsignable, type CargaPorTecnico } from '@/lib/mantenimiento/asignacionTecnicos';
+import { elegirTecnico, sumarCarga, ordenPrioridad, MARGEN_SOBRECARGA_PCT, type TecnicoAsignable, type CargaPorTecnico } from '@/lib/mantenimiento/asignacionTecnicos';
+import { cargarDatosSemanas, distribucionDia, domingoIso, sumarDiasIso } from '@/lib/mantenimiento/distribucionSemana';
+
+/** Días hacia adelante que se programan (mantenimiento_parametros.ventana_dias; 7 si no existe) */
+export const VENTANA_DIAS_DEFECTO = 7;
+export async function leerVentanaDias(supabase: SupabaseClient): Promise<number> {
+  const { data, error } = await supabase.from('mantenimiento_parametros').select('valor').eq('clave', 'ventana_dias').maybeSingle();
+  const v = Number((data as any)?.valor);
+  return !error && v >= 1 && v <= 30 ? Math.round(v) : VENTANA_DIAS_DEFECTO;
+}
+
+/** Margen de sobrecarga (%) de Configuración → Parámetros del Sistema (mantenimiento_configuracion); 10 si no hay */
+export async function leerMargenSobrecarga(supabase: SupabaseClient): Promise<number> {
+  const { data, error } = await supabase.from('mantenimiento_configuracion').select('margen_sobrecarga_pct').eq('id', 1).maybeSingle();
+  const v = Number((data as any)?.margen_sobrecarga_pct);
+  return !error && v >= 0 && v <= 100 ? v : MARGEN_SOBRECARGA_PCT;
+}
+
+/** Técnicos de un día: la modalidad y el % en producción salen de los turnos de ese día (descanso → INACTIVO) */
+export function tecnicosDelDia(tecnicos: TecnicoAsignable[], dist: ReturnType<typeof distribucionDia>): TecnicoAsignable[] {
+  if (!dist.listo) return tecnicos;
+  return tecnicos.map(t => {
+    const r = dist.res[t.id];
+    if (!r) return t;
+    // Manda el turno de ESE día (en la tabla del técnico queda "inactivo" si hoy descansa, pero mañana puede trabajar)
+    return { ...t, turno: r.modalidad, activo: r.modalidad !== 'INACTIVO', pctProduccion: r.modalidad === 'INACTIVO' ? t.pctProduccion : r.pct };
+  });
+}
 
 const DIA_MS = 86400000;
 
@@ -59,17 +94,38 @@ export type ResultadoGeneracion = {
 
 export async function generarPreventivos(supabase: SupabaseClient, ahora: Date = new Date()): Promise<ResultadoGeneracion> {
   const hoy = fechaColombia(ahora);
-  const manana = sumarDias(hoy, 1);
+  const ventana = await leerVentanaDias(supabase);
+  const margen = await leerMargenSobrecarga(supabase);
+  const fin = sumarDias(hoy, ventana);
 
-  // 1. Última fecha programada por plan (solo órdenes generadas por el plan)
-  const generadas = await traerTodo<{ id_plan_preventivo: number | null; fecha_programada: string | null; created_at: string }>(
-    () => supabase.from('mantenimiento_ordenes').select('id_plan_preventivo, fecha_programada, created_at')
-      .eq('origen', 'PLAN_PREVENTIVO').order('id', { ascending: true })
-  );
+  // 1. Última fecha programada por plan (solo órdenes generadas por el plan; las forzadas no cuentan: calendario fijo)
+  // La fecha que cuenta es la FECHA IDEAL (fecha_ideal): si la orden se movió de día a mano o al rellenar huecos, el
+  // calendario del plan no cambia. Órdenes viejas sin fecha_ideal: su fecha programada.
+  type Generada = { id_plan_preventivo: number | null; fecha_programada: string | null; fecha_ideal?: string | null; created_at: string; adelantada?: boolean | null };
+  let generadas: Generada[];
+  try {
+    generadas = await traerTodo<Generada>(
+      () => supabase.from('mantenimiento_ordenes').select('id_plan_preventivo, fecha_programada, fecha_ideal, created_at, adelantada')
+        .eq('origen', 'PLAN_PREVENTIVO').order('id', { ascending: true })
+    );
+  } catch {
+    try {
+      generadas = await traerTodo<Generada>(
+        () => supabase.from('mantenimiento_ordenes').select('id_plan_preventivo, fecha_programada, created_at, adelantada')
+          .eq('origen', 'PLAN_PREVENTIVO').order('id', { ascending: true })
+      );
+    } catch {
+    generadas = await traerTodo<Generada>(
+      () => supabase.from('mantenimiento_ordenes').select('id_plan_preventivo, fecha_programada, created_at')
+        .eq('origen', 'PLAN_PREVENTIVO').order('id', { ascending: true })
+    );
+    }
+  }
   const ultimaProgramada = new Map<number, string>();
   generadas.forEach(o => {
-    if (!o.id_plan_preventivo) return;
-    const d = o.fecha_programada ? String(o.fecha_programada).slice(0, 10) : fechaColombia(new Date(o.created_at));
+    if (!o.id_plan_preventivo || o.adelantada === true) return;
+    const base = o.fecha_ideal || o.fecha_programada;
+    const d = base ? String(base).slice(0, 10) : fechaColombia(new Date(o.created_at));
     const prev = ultimaProgramada.get(o.id_plan_preventivo);
     if (!prev || d > prev) ultimaProgramada.set(o.id_plan_preventivo, d);
   });
@@ -93,17 +149,26 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
     pctProduccion: t.pct_produccion != null ? Number(t.pct_produccion) : null,
   }));
 
-  // 4. Carga de cada técnico por día programado (hoy y mañana: órdenes abiertas de ese día)
+  // 4. Carga de cada técnico por día de la ventana (órdenes abiertas de ese día)
+  const diasVentana = Array.from({ length: ventana + 1 }, (_, i) => sumarDias(hoy, i));
   const delDia = await traerTodo<{ id_tecnico: number | null; duracion_estimada_min: number | null; estado: string | null; fecha_programada: string | null; turno: string | null }>(
     () => supabase.from('mantenimiento_ordenes').select('id_tecnico, duracion_estimada_min, estado, fecha_programada, turno')
-      .in('fecha_programada', [hoy, manana]).order('id', { ascending: true })
+      .gte('fecha_programada', hoy).lte('fecha_programada', fin + 'T23:59:59').order('id', { ascending: true })
   );
-  const cargaPorDia: Record<string, CargaPorTecnico> = { [hoy]: {}, [manana]: {} };
+  const cargaPorDia: Record<string, CargaPorTecnico> = Object.fromEntries(diasVentana.map(d => [d, {}]));
   delDia.forEach(o => {
     const dia = String(o.fecha_programada || '').slice(0, 10);
     if (!o.id_tecnico || o.estado === 'Completado' || !cargaPorDia[dia]) return;
     sumarCarga(cargaPorDia[dia], o.id_tecnico, (Number(o.duracion_estimada_min) || 60) / 60, o.turno);
   });
+
+  // 4b. Técnicos de cada día según los turnos de su semana (descanso → no recibe órdenes ese día)
+  const semanaActual = domingoIso(hoy);
+  const semanasVentana = [...new Set(diasVentana.flatMap(d => [domingoIso(d), sumarDiasIso(domingoIso(d), 7)]))];
+  const datosSemanas = await cargarDatosSemanas(supabase, semanasVentana, semanaActual);
+  const tecnicosPorDia: Record<string, TecnicoAsignable[]> = Object.fromEntries(
+    diasVentana.map(d => [d, tecnicosDelDia(tecnicos, distribucionDia(datosSemanas, d, tecnicos))])
+  );
 
   // 5. Planta de la orden = la de la MÁQUINA en el catálogo (no la escrita en el plan)
   let maquinas: { id: number; codigo_equipo: string | null; nombre_equipo: string | null; planta: string | null }[] = [];
@@ -137,7 +202,7 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
   });
   let siguiente = maxNum + 1;
 
-  // 7. Planes que vencen a más tardar mañana
+  // 7. Planes que vencen dentro de la ventana (hoy … hoy + ventana)
   const nuevas: any[] = [];
   const contadores: { id: number; ref_frecuencia: number }[] = [];
   let asignadasSinHorario = 0;
@@ -163,18 +228,18 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
     }
 
     let ultimaFinal = ultima;
-    // Lo vencido no se repone hacia atrás: arranca hoy. Si vence hoy (la tarea no corrió ayer, o es la transición)
-    // se crea la de hoy y, si también le toca mañana, la de mañana: así siempre queda un día adelante.
+    // Lo vencido no se repone hacia atrás: arranca hoy. Se crean todas las del plan que caen en la ventana.
     let fecha = vence < hoy ? hoy : vence;
-    while (fecha <= manana) {
-      const carga = cargaPorDia[fecha];
+    while (fecha <= fin) {
+      const carga = cargaPorDia[fecha] || (cargaPorDia[fecha] = {});
+      const tecnicosHoy = tecnicosPorDia[fecha] || tecnicos;
       const pPlanta = (plantaDeMaquina(p) || p.planta || 'MS').trim();
       const horas = (Number(p.duracion_minutos) || 60) / 60;
       const asig = elegirTecnico(
         { ejecutor: p.ejecutor, plantas: plantasDeTexto(pPlanta, catalogo), turno: p.tipo_intervencion || p.turno_requerido, horas },
-        tecnicos, carga
+        tecnicosHoy, carga, margen
       );
-      const tec = asig.id ? tecnicos.find(t => t.id === asig.id) : null;
+      const tec = asig.id ? tecnicosHoy.find(t => t.id === asig.id) : null;
       if (tec) sumarCarga(carga, tec.id, horas, p.tipo_intervencion || p.turno_requerido);
       if (asig.motivo === 'sin_horario') asignadasSinHorario++;
       if (asig.motivo === 'sin_tecnico') sinAsignar++;
@@ -191,6 +256,7 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
         tecnico_nombre: tec ? tec.nombre : 'Sin asignar',
         turno: p.tipo_intervencion || p.turno_requerido || 'NP',
         fecha_programada: fecha,
+        fecha_ideal: fecha,
         fecha_apertura: `${fecha}T08:00:00-05:00`,
         duracion_estimada_min: p.duracion_minutos || 60,
         estado: 'Pendiente',
@@ -216,8 +282,12 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
     const lote = nuevas.slice(i, i + 50);
     let { error } = await supabase.from('mantenimiento_ordenes').insert(lote);
     // Sin la columna nota_sistema (falta mant_nota_sistema.sql): la nota va en las observaciones, como antes
+    // Sin la columna fecha_ideal (falta mant_fecha_ideal.sql): se guarda sin ella
+    if (error && /fecha_ideal/i.test(error.message || '')) {
+      ({ error } = await supabase.from('mantenimiento_ordenes').insert(lote.map(({ fecha_ideal, ...o }: any) => o)));
+    }
     if (error && /nota_sistema/i.test(error.message || '')) {
-      const respaldo = lote.map(({ nota_sistema, ...o }: any) => ({ ...o, comentarios_ejecucion: nota_sistema }));
+      const respaldo = lote.map(({ nota_sistema, fecha_ideal, ...o }: any) => ({ ...o, comentarios_ejecucion: nota_sistema }));
       ({ error } = await supabase.from('mantenimiento_ordenes').insert(respaldo));
     }
     if (error) {
@@ -239,7 +309,7 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
   return {
     success: fallidos.size === 0,
     fechaGeneracion: hoy,
-    fechaProgramada: manana,
+    fechaProgramada: `${sumarDias(hoy, 0)} a ${fin} (${ventana} días)`,
     ordenesGeneradas: insertadas,
     asignadasSinHorario,
     sinAsignar,

@@ -61,7 +61,7 @@ export default function AdministracionModule({ userEmail, turno, usuarioNombre, 
             const [ordenesData, metricasData] = await Promise.all([
                 // Solo las abiertas de esta planta: pedir todas (abiertas y cerradas, ~26.000) supera el tiempo máximo de la base y no cargaba nada
                 getOrdenesMuebles(plantaMuebles, true),
-                getMetricasMueblesHoy(turno)
+                getMetricasMueblesHoy(turno, plantaMuebles === 'Cefi' ? 'Cefi' : 'Muebles')
             ])
             setOrdenes(ordenesData)
             if (metricasData && metricasData.length > 0) {
@@ -107,7 +107,7 @@ export default function AdministracionModule({ userEmail, turno, usuarioNombre, 
                 const n = Number(r.cantidad) || 0
                 t.m2 += n * u.m2
                 t.ml += n * u.ml
-                if (u.cefi) { t.pzs += n; t.und += u.ppm ? n / u.ppm : 0 } else { t.und += n; t.pzs += n * u.ppm }
+                if (u.cefi) { t.pzs += n } else { t.und += n; t.pzs += n * u.ppm }
             }
             if (vivo) setMedidasHoy(total)
         })()
@@ -271,12 +271,13 @@ export default function AdministracionModule({ userEmail, turno, usuarioNombre, 
             let v = 0, otra = 0
             for (const o of filteredOrdenes) {
                 const n = c.leer(o); v += n
-                if (c.k === 'reponer') continue
+                if (c.k === 'reponer' || esCefi(o)) continue
                 const ppm = (Number(o.piezas) || 0) / (Number(o.cantidad) || 1)
-                otra += esCefi(o) ? (ppm ? n / ppm : 0) : n * ppm
+                otra += n * ppm
             }
+            // CEFI: el valor ya son piezas
             const cefi = plantaMuebles === 'Cefi'
-            return { k: c.k, t: c.t, ayuda: c.ayuda, v, sub: c.k === 'reponer' ? 'piezas' : `${Math.round(otra).toLocaleString('es-CO')} ${cefi ? 'und' : 'pzs'}` }
+            return { k: c.k, t: c.t, ayuda: c.ayuda, v, sub: c.k === 'reponer' || cefi ? 'piezas' : `${Math.round(otra).toLocaleString('es-CO')} pzs` }
         })
     }, [filteredOrdenes, plantaMuebles])
 

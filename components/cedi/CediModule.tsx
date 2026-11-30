@@ -4,7 +4,12 @@ import React, { useState, useEffect } from 'react'
 import { OrdenFabricacion, RegistroTrazabilidad, Molde } from '@/types/pintura'
 import { getOrdenesFabricacion, getRegistrosTrazabilidadHoy, getAllMoldes } from '@/lib/supabase/queries/pintura'
 import { moverTransitoACedi } from '@/lib/supabase/queries/cedi'
-import { Search, Eraser, Loader2, Calendar, Info, FileSpreadsheet, ArrowLeftRight, FileCode, ArrowLeft } from 'lucide-react'
+import { Search, Eraser, Loader2, Calendar, Info, FileSpreadsheet, ArrowLeftRight, FileCode, ArrowLeft, ChevronsUpDown, Warehouse, RefreshCw } from 'lucide-react'
+import EstadoEntregaOf from '../fibra/EstadoEntregaOf'
+import { OrderProcessesPanel } from '../administracion/AdministracionModule'
+import { useVerificacionesCedi, BotonVerificado, ConfirmarVerificado, CascoDiablo } from '@/components/muebles/VerificadoCedi'
+import { useEntregasCedi, descargarCsvEntregas, descargarExcelEntregas } from '@/lib/muebles/entregasCedi'
+import { BotonCerrarEntrega, ChipEntregasHoy, filtrarPorEntrega, SeleccionEntrega } from '@/components/muebles/EntregasCediUi'
 import CediList from './CediList'
 import OrdenCard from '../pintura/OrdenCard'
 import * as XLSX from 'xlsx'
@@ -18,6 +23,9 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
     const [fechaFiltro, setFechaFiltro] = useState<string | null>(null)
     const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null)
     const [moving, setMoving] = useState(false)
+    const [trazAbierta, setTrazAbierta] = useState<Set<number>>(new Set())
+    const [verificarDe, setVerificarDe] = useState<OrdenFabricacion | null>(null)
+    const [filtroVerif, setFiltroVerif] = useState<'todos' | 'si' | 'no'>('todos')
 
     useEffect(() => {
         loadData()
@@ -63,52 +71,17 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
         }
     }
 
-    const getReportData = () => {
-        const headers = ['OF', 'Pedido', 'Producto', 'SKU', 'Cliente', 'Cantidad', 'Saldo', 'Vaciado', 'Pintura', 'Desgelcada', 'Pulido', 'Empaque', 'Acabado', 'Digitado', 'Transito', 'Cedi']
-        const rows = filteredOrdenes.map(o => [
-            o.orden_fabricacion || '',
-            o.pedido || '',
-            o.producto_descripcion || '',
-            o.producto_sku || '',
-            o.cliente || '',
-            o.cantidad || 0,
-            o.saldo || 0,
-            o.vaciado || 0,
-            o.pintura || 0,
-            o.desgelcada || 0,
-            o.pulido || 0,
-            o.empaque || 0,
-            o.acabado || 0,
-            o.digitado || 0,
-            o.transito || 0,
-            o.cedi || 0
-        ])
-        return { headers, rows }
-    }
-
-    const handleExportCSV = () => {
-        const { headers, rows } = getReportData()
-        const csvContent = "data:text/csv;charset=utf-8,"
-            + headers.join(",") + "\n"
-            + rows.map(e => e.join(",")).join("\n")
-
-        const encodedUri = encodeURI(csvContent)
-        const link = document.createElement("a")
-        link.setAttribute("href", encodedUri)
-        link.setAttribute("download", `reporte_cedi_${new Date().toISOString().split('T')[0]}.csv`)
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-    }
-
-    const handleExportExcel = () => {
-        const { headers, rows } = getReportData()
-        const data = [headers, ...rows]
-        const ws = XLSX.utils.aoa_to_sheet(data)
-        const wb = XLSX.utils.book_new()
-        XLSX.utils.book_append_sheet(wb, ws, "Cedi Report")
-        XLSX.writeFile(wb, `reporte_cedi_${new Date().toISOString().split('T')[0]}.xlsx`)
-    }
+    // Descargas (27/11/2026): las mismas 4 columnas de CEDI Muebles y FV: OF, SKU, Descripcion y Transito
+    // (piezas despachadas a CEDI: en tránsito + ya recibidas)
+    const filasReporte = () => filteredOrdenes.map(o => [
+        Number(o.orden_fabricacion) || String(o.orden_fabricacion || ''),
+        (o.producto_sku || o.sku || '').toUpperCase(),
+        o.producto_descripcion || '',
+        (Number(o.transito) || 0) + (Number(o.cedi) || 0),
+    ])
+    // Descargas: una hoja (Excel) o columna Entrega (CSV) por cada entrega de hoy + "Total CEDI"
+    const handleExportCSV = () => descargarCsvEntregas(`reporte_cedi_ms_${new Date().toISOString().split('T')[0]}.csv`, entregasCedi.entregas, filasReporte())
+    const handleExportExcel = () => descargarExcelEntregas(`reporte_cedi_ms_${new Date().toISOString().split('T')[0]}.xlsx`, entregasCedi.entregas, filasReporte())
 
     const filteredOrdenes = ordenes.filter(o => {
         const search = searchText.toLowerCase()
@@ -158,6 +131,22 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
 
     const selectedOrder = ordenes.find(o => o.id === selectedOrderId)
 
+    // Verificación física de CEDI (casco con cachos), igual que en Muebles y FV; en MS todo va en piezas
+    const verif = useVerificacionesCedi(filteredOrdenes.map(o => String(o.orden_fabricacion)), 'MS')
+    // Entregas del día (Entrega 1, 2, …): piezas digitadas (pasan a Tránsito) entre cierres
+    const entregasCedi = useEntregasCedi('MS', registros)
+    const aEntregar = (o: OrdenFabricacion) => (Number(o.transito) || 0) + (Number(o.cedi) || 0)
+    const verificadoDe = (o: OrdenFabricacion) => Math.min(aEntregar(o), verif.porOf.get(String(o.orden_fabricacion)) || 0)
+    // Entrega que se ve (por defecto la en curso; al cerrarla queda en 0); los contadores siguen esa selección
+    const [entregaSel, setEntregaSel] = useState<SeleccionEntrega>(null)
+    const baseLista = filtrarPorEntrega(filteredOrdenes, entregasCedi.entregas, entregaSel)
+    const totalAEntregar = baseLista.reduce((t, o) => t + aEntregar(o), 0)
+    const totalVerificado = baseLista.reduce((t, o) => t + verificadoDe(o), 0)
+    const totalNoVerificado = totalAEntregar - totalVerificado
+    const ordenesLista = filtroVerif === 'no' ? baseLista.filter(o => verificadoDe(o) < aEntregar(o))
+        : filtroVerif === 'si' ? baseLista.filter(o => verificadoDe(o) > 0) : baseLista
+    const alternarTraz = (id: number) => setTrazAbierta(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })
+
     return (
         <div className="h-full flex flex-col bg-slate-50/30">
             {/* Summary Header */}
@@ -198,6 +187,7 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
                             <span className="text-[9px] font-black uppercase mt-1">Mover a Cedi</span>
                         </button>
                         
+                        <BotonCerrarEntrega planta="MS" enCurso={entregasCedi.enCurso} usuario={userEmail} unidad="pieza(s)" onHecho={entregasCedi.recargar} />
                         <div className="h-10 w-px bg-slate-200 mx-1" />
 
                         <div className="flex flex-col gap-1">
@@ -221,12 +211,49 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
                                 </button>
                             </div>
                         </div>
+                        {/* Actualizar: vuelve a leer órdenes, piezas, entregas y verificaciones */}
+                        <button type="button" onClick={() => { loadData(); entregasCedi.recargar(); verif.recargar() }} disabled={loading}
+                            title="Actualizar datos (órdenes, entregas y verificaciones)"
+                            className="h-10 w-10 shrink-0 flex items-center justify-center rounded-xl bg-blue-50 border border-blue-200 text-blue-600 hover:bg-blue-100 disabled:opacity-50">
+                            <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
+                        </button>
                     </div>
                 </div>
-                <div className="mt-2 text-[10px] font-black text-blue-600 uppercase tracking-widest px-1">
-                    Ordenes encontradas: {filteredOrdenes.length}
+                {/* Órdenes a entregar · Piezas a entregar · Verificadas · No verificadas (clic: filtra) */}
+                <div className="mt-2 px-1 flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-black uppercase tracking-wide">
+                        <Warehouse size={13} /> Órdenes: <b className="text-indigo-900">{baseLista.length}</b>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-700 font-black uppercase tracking-wide" title="Piezas en tránsito más las ya recibidas en CEDI">
+                        Piezas a entregar: <b className="text-[#254153]">{totalAEntregar.toLocaleString('es-CO')}</b>
+                    </span>
+                    <button type="button" onClick={() => setFiltroVerif(v => v === 'si' ? 'todos' : 'si')}
+                        title={filtroVerif === 'si' ? 'Ver todas las órdenes' : 'Mostrar solo las órdenes con piezas verificadas'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-black uppercase tracking-wide transition-colors ${filtroVerif === 'si' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'}`}>
+                        <CascoDiablo size={14} /> Verificadas: <b>{totalVerificado.toLocaleString('es-CO')}</b>
+                        {filtroVerif === 'si' && <span className="ml-1 normal-case font-bold">· filtrando ✕</span>}
+                    </button>
+                    <button type="button" onClick={() => setFiltroVerif(v => v === 'no' ? 'todos' : 'no')}
+                        title={filtroVerif === 'no' ? 'Ver todas las órdenes' : 'Mostrar solo las órdenes con piezas sin verificar'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-black uppercase tracking-wide transition-colors ${filtroVerif === 'no' ? 'bg-[#d14747] border-[#d14747] text-white' : 'bg-rose-50 border-rose-200 text-[#d14747] hover:bg-rose-100'}`}>
+                        No verificadas: <b>{totalNoVerificado.toLocaleString('es-CO')}</b>
+                        {filtroVerif === 'no' && <span className="ml-1 normal-case font-bold">· filtrando ✕</span>}
+                    </button>
+                    <ChipEntregasHoy entregas={entregasCedi.entregas} error={entregasCedi.error} seleccion={entregaSel} onSeleccion={setEntregaSel} />
+                    {verif.error && <span className="normal-case text-[11px] text-[#d14747]">{verif.error}</span>}
                 </div>
             </div>
+
+            {verificarDe && (
+                <ConfirmarVerificado
+                    orden={verificarDe as any}
+                    planta="MS"
+                    verificado={verif.porOf.get(String(verificarDe.orden_fabricacion)) || 0}
+                    usuario={userEmail}
+                    onCerrar={() => setVerificarDe(null)}
+                    onHecho={() => { setVerificarDe(null); verif.recargar() }}
+                />
+            )}
 
             {/* Content area */}
             <div className="flex-1 overflow-hidden relative">
@@ -238,19 +265,38 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
                                 <Loader2 className="animate-spin text-blue-500" size={48} />
                                 <span className="font-bold uppercase tracking-widest animate-pulse">Cargando órdenes...</span>
                             </div>
-                        ) : filteredOrdenes.length === 0 ? (
+                        ) : ordenesLista.length === 0 ? (
                             <div className="text-center py-20 text-slate-400 font-bold uppercase text-lg italic bg-white rounded-3xl border-2 border-dashed border-slate-200">
                                 Sin ordenes halladas
                             </div>
                         ) : (
-                            filteredOrdenes.map(o => (
-                                <div key={o.id} className="animate-in fade-in slide-in-from-bottom-4 duration-300">
-                                    <OrdenCard
-                                        orden={o}
-                                        isActive={false}
-                                        onClick={() => setSelectedOrderId(o.id)}
-                                        moldes={allMoldes}
-                                    />
+                            ordenesLista.map(o => (
+                                <div key={o.id} className="space-y-2 animate-in fade-in slide-in-from-bottom-4 duration-300">
+                                    {/* Tarjeta + franja (Trazabilidad · Componentes entrega · Verificado), como en CEDI Muebles y FV */}
+                                    <div className="bg-white border-2 border-gray-300 rounded-lg">
+                                        <div className="rounded-t-md overflow-hidden [&>button]:border-0 [&>button]:rounded-none [&>button]:ring-0 [&>button]:shadow-none">
+                                            <OrdenCard
+                                                orden={o}
+                                                isActive={false}
+                                                onClick={() => setSelectedOrderId(o.id)}
+                                                moldes={allMoldes}
+                                                resaltarSku
+                                            />
+                                        </div>
+                                        <div className="rounded-b-md border-t-2 border-[#e2ded5] bg-[#F6F3EE] px-3 py-1.5 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                                            <button type="button" onClick={() => alternarTraz(o.id)}
+                                                className={`h-9 px-3 rounded-lg border text-xs font-bold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors ${trazAbierta.has(o.id) ? 'bg-[#324354] text-white border-[#324354]' : 'bg-white text-[#324354] border-[#e2ded5] hover:bg-[#F6F3EE]'}`}
+                                                title={trazAbierta.has(o.id) ? 'Ocultar procesos de la orden' : 'Ver procesos de la orden'}>
+                                                <ChevronsUpDown size={15} />
+                                                {trazAbierta.has(o.id) ? 'Ocultar trazabilidad' : 'Trazabilidad'}
+                                            </button>
+                                            <EstadoEntregaOf of={o.orden_fabricacion} />
+                                            <div className="ml-auto">
+                                                <BotonVerificado orden={o as any} verificado={verif.porOf.get(String(o.orden_fabricacion)) || 0} onClick={() => setVerificarDe(o)} />
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {trazAbierta.has(o.id) && <OrderProcessesPanel orden={o} registros={[]} />}
                                 </div>
                             ))
                         )}
@@ -274,6 +320,7 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
                                     isActive={true}
                                     onClick={() => {}}
                                     moldes={allMoldes}
+                                    resaltarSku
                                 />
                             </div>
                         </div>

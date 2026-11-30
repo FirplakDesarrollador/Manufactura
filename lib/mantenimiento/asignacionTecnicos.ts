@@ -73,6 +73,8 @@ export type SolicitudAsignacion = {
   /** turno requerido del plan: PR, NP, PRNP */
   turno?: string | null;
   horas: number;
+  /** técnico que ya la tiene: si todavía cumple y le cabe, se queda con ella (no se cambia por un empate) */
+  preferido?: number | null;
 };
 
 export type ResultadoAsignacion = {
@@ -150,6 +152,7 @@ export function elegirTecnico(
   };
 
   const disponibles = tecnicosCompatibles(sol, tecnicos).filter(cabe).sort(porCarga);
+  if (sol.preferido != null && disponibles.some(t => t.id === sol.preferido)) return { id: sol.preferido, motivo: 'disponible' };
   if (disponibles.length) return { id: disponibles[0].id, motivo: 'disponible' };
 
   // Sin horario (jefe / coordinadora): solo plantas marcadas expresamente en su botonera (MTTO, EX…); sin turno ni capacidad

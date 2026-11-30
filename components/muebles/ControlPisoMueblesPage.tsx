@@ -46,6 +46,8 @@ import ConfigurarSupervisoresModal from '@/components/muebles/ConfigurarSupervis
 import CambiarPlantaModal from '@/components/muebles/CambiarPlantaModal'
 import ErrorBoundary from '@/components/common/ErrorBoundary'
 import Header from '@/components/opt-sistemica/Header'
+import { HistoricosMuebles } from '@/components/historicos/HistoricosPlantas'
+import { History } from 'lucide-react'
 import { getMetricasMueblesHoy } from '@/lib/supabase/queries/muebles'
 import { setTareaActiva } from '@/lib/supabase/queries/usuarios'
 
@@ -311,6 +313,20 @@ export default function ControlPisoMueblesPage({ planta }: { planta: PlantaMuebl
                             <AvisoNovedades n={novedadesTraslados} abierto={sidebarOpen} texto="OF con faltantes o sin traslado" />
                         </button>
 
+
+                        {/* Históricos: todas las órdenes (abiertas y cerradas) con su trazabilidad; solo consulta, para todos */}
+                        <button
+                            onClick={() => setActiveModule('historicos')}
+                            title={sidebarOpen ? undefined : 'Históricos'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'historicos'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <History className="w-4 h-4 shrink-0" />
+                            <span>Históricos</span>
+                        </button>
+
                         {/* Mapa de procesos: solo consulta, sin permiso propio */}
                         <button
                             onClick={() => setActiveModule('mapa')}
@@ -356,7 +372,9 @@ export default function ControlPisoMueblesPage({ planta }: { planta: PlantaMuebl
                 <main className="flex-1 min-w-0 h-[calc(100vh-3rem)] bg-white overflow-hidden relative">
                     <ErrorBoundary fallbackTitle="Error al cargar el módulo de Muebles">
                         <div className="h-full overflow-y-auto">
-                            {activeModule === 'traslados' ? (
+                            {activeModule === 'historicos' ? (
+                                <HistoricosMuebles planta={planta === 'Cefi' ? 'Cefi' : 'Muebles'} />
+                            ) : activeModule === 'traslados' ? (
                                 <TrasladosFibraModule planta={planta === 'Cefi' ? 'cefi' : 'mbl'} />
                             ) : activeModule === 'mapa' ? (
                                 <MapaProcesosMuebles plantaMuebles={planta} />

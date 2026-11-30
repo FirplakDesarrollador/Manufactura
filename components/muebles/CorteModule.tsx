@@ -40,7 +40,7 @@ export default function CorteModule({ userEmail, turno, usuarioNombre, plantaMue
         try {
             const [ordenesData, metricasData] = await Promise.all([
                 getOrdenesMuebles(plantaMuebles, true),
-                getMetricasMueblesHoy(turno)
+                getMetricasMueblesHoy(turno, plantaMuebles === 'Cefi' ? 'Cefi' : 'Muebles')
             ])
             setOrdenes(ordenesData)
             if (metricasData && metricasData.length > 0) {

@@ -8,6 +8,7 @@ import OrderCard from './OrderCard'
 import HistorialTrazabilidadModal from './HistorialTrazabilidadModal'
 import EstadoEntregaOf from '../fibra/EstadoEntregaOf'
 import { useVerificacionesCedi, BotonVerificado, ConfirmarVerificado, CascoDiablo } from './VerificadoCedi'
+import { useEntregasCedi, cerrarEntregaCedi, descargarCsvEntregas, descargarExcelEntregas } from '@/lib/muebles/entregasCedi'
 import TrazabilidadModal from './TrazabilidadModal'
 import {
     Search, Eraser, Loader2, Calendar, ArrowLeftRight,
@@ -115,27 +116,14 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
         return { headers, rows }
     }
 
-    const handleExportCSV = () => {
-        const { headers, rows } = getReportData()
-        const csvContent = 'data:text/csv;charset=utf-8,'
-            + headers.join(',') + '\n'
-            + rows.map(e => e.join(',')).join('\n')
-        const encodedUri = encodeURI(csvContent)
-        const link = document.createElement('a')
-        link.setAttribute('href', encodedUri)
-        link.setAttribute('download', `reporte_cedi_muebles_${today}.csv`)
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-    }
-
-    const handleExportExcel = () => {
-        const { headers, rows } = getReportData()
-        const ws = XLSX.utils.aoa_to_sheet([headers, ...rows])
-        const wb = XLSX.utils.book_new()
-        XLSX.utils.book_append_sheet(wb, ws, 'CEDI Muebles')
-        XLSX.writeFile(wb, `reporte_cedi_muebles_${today}.xlsx`)
-    }
+    // Descargas (27/11/2026): una hoja (Excel) o columna Entrega (CSV) por cada entrega de hoy + "Total CEDI"
+    // con las 4 columnas (OF, SKU, Descripcion, Transito = en tránsito + recibido en CEDI)
+    const filasTotal = () => filteredOrdenes.map(o => [
+        Number(o.orden_fabricacion) || String(o.orden_fabricacion || ''), o.producto_sku || '', o.producto_descripcion || '',
+        (Number(o.transito) || 0) + (Number(o.cedi) || 0),
+    ])
+    const handleExportCSV = () => descargarCsvEntregas(`reporte_cedi_muebles_${today}.csv`, entregasCedi.entregas, filasTotal())
+    const handleExportExcel = () => descargarExcelEntregas(`reporte_cedi_muebles_${today}.xlsx`, entregasCedi.entregas, filasTotal())
 
     // Filtrado
     const filteredOrdenes = ordenes.filter(o => {
@@ -159,6 +147,48 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
     const selectedOrder = ordenes.find(o => o.id === selectedOrderId) ?? null
     // Verificación física de CEDI (casco con cachos): total por OF y total del día
     const verif = useVerificacionesCedi(filteredOrdenes.map(o => String(o.orden_fabricacion)), plantaMuebles)
+    // Entregas del día a CEDI (Entrega 1, 2, …): se separan con el botón "Cerrar entrega N"
+    const entregasCedi = useEntregasCedi(plantaMuebles, ordenes)
+    const entregaActual = entregasCedi.enCurso
+    const [cerrando, setCerrando] = useState(false)
+    const cerrarEntrega = async () => {
+        if (!entregaActual) return
+        if (!confirm(`¿Cerrar la Entrega ${entregaActual.numero} con ${entregaActual.total} mueble(s) (${entregaActual.items.length} OF)? Lo que se registre en Tránsito después irá a la Entrega ${entregaActual.numero + 1}.`)) return
+        setCerrando(true)
+        try {
+            await cerrarEntregaCedi(plantaMuebles, entregaActual.numero, userEmail || usuarioNombre)
+            toast.success(`Entrega ${entregaActual.numero} cerrada: ${entregaActual.total} mueble(s)`)
+            await entregasCedi.recargar()
+        } catch (e: any) {
+            toast.error(`No se cerró la entrega: ${e?.message || e}`)
+        } finally {
+            setCerrando(false)
+        }
+    }
+    // A entregar = en tránsito + recibido en CEDI (muebles). Verificado por OF hasta ese total; el resto, no verificado
+    const aEntregar = (o: OrdenMueble) => (Number(o.transito) || 0) + (Number(o.cedi) || 0)
+    const verificadoDe = (o: OrdenMueble) => Math.min(aEntregar(o), verif.porOf.get(String(o.orden_fabricacion)) || 0)
+    // Entrega que se ve (27/11/2026): por defecto la EN CURSO = OF despachadas después del último cierre de hoy más
+    // las que siguen en Tránsito (pendientes de recibir). Al cerrar la entrega y recibirla en CEDI salen de aquí.
+    // "Todas" muestra todas las OF en tránsito o en CEDI; #1, #2… las de cada entrega cerrada.
+    const [entregaSel, setEntregaSel] = useState<number | 'todas' | null>(null)
+    const ofsDeEntrega = (n: number) => new Set((entregasCedi.entregas.find(e => e.numero === n)?.items || []).map(i => i.of))
+    const baseLista = entregaSel === 'todas' ? filteredOrdenes
+        : entregaSel !== null ? filteredOrdenes.filter(o => ofsDeEntrega(entregaSel).has(String(o.orden_fabricacion)))
+            : (() => {
+                // En curso = solo lo despachado después del último cierre: al cerrar la entrega queda en 0
+                const enCursoOfs = new Set((entregaActual?.items || []).map(i => i.of))
+                return filteredOrdenes.filter(o => enCursoOfs.has(String(o.orden_fabricacion)))
+            })()
+    const totalAEntregar = baseLista.reduce((s, o) => s + aEntregar(o), 0)
+    const totalVerificado = baseLista.reduce((s, o) => s + verificadoDe(o), 0)
+    const totalNoVerificado = totalAEntregar - totalVerificado
+    const totalEntregadoHoy = entregasCedi.entregas.reduce((s, e) => s + e.total, 0)
+    // Filtro por verificación: clic en "Verificados" (OF con algo verificado) o "No verificados" (OF con algo sin verificar)
+    const [filtroVerif, setFiltroVerif] = useState<'todos' | 'si' | 'no'>('todos')
+    const soloNoVerificados = filtroVerif === 'no'
+    const ordenesLista = filtroVerif === 'no' ? baseLista.filter(o => verificadoDe(o) < aEntregar(o))
+        : filtroVerif === 'si' ? baseLista.filter(o => verificadoDe(o) > 0) : baseLista
 
     return (
         <div className="h-full flex flex-col bg-slate-50/30">
@@ -175,6 +205,11 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
                 version={ordenes}
                 resaltado="transito"
                 acciones={<>
+                    <button type="button" onClick={cerrarEntrega} disabled={cerrando || !entregaActual || entregaActual.total <= 0}
+                        title="Cierra la entrega en curso: lo registrado en Tránsito hasta ahora queda como esta entrega"
+                        className="h-9 px-3 shrink-0 bg-[#deb841] hover:bg-[#c9a535] text-[#254153] rounded-lg font-black text-xs flex items-center gap-1.5 disabled:opacity-50">
+                        {cerrando ? <Loader2 className="animate-spin" size={15} /> : <Warehouse size={15} />} Cerrar entrega {entregaActual?.numero ?? 1}
+                    </button>
                     <button type="button" onClick={handleMoveAllToCedi} disabled={moving} title="Pasar todo lo que está en tránsito a CEDI"
                         className="h-9 px-3 shrink-0 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold text-xs flex items-center gap-1.5 disabled:opacity-50">
                         {moving ? <Loader2 className="animate-spin" size={15} /> : <ArrowLeftRight size={15} />} Mover a CEDI
@@ -191,14 +226,44 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
             />
             <div className="px-4 pt-2 bg-white">
 
-                <div className="mt-2 text-[10px] font-black text-indigo-600 uppercase tracking-widest px-1 flex items-center gap-1">
-                    <Warehouse size={12} />
-                    Órdenes por recibir o en CEDI: {filteredOrdenes.length}
-                    <span className="ml-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 normal-case tracking-normal text-[11px]"
-                        title="Unidades verificadas físicamente hoy en CEDI">
-                        <CascoDiablo size={14} /> Verificado hoy: <b className="text-emerald-900">{verif.hoy.toLocaleString('es-CO')}</b>
+                {/* Órdenes a entregar · Total muebles a entregar · Verificados · No verificados (clic: filtra) */}
+                <div className="mt-2 px-1 flex flex-nowrap items-center gap-1.5 text-[10px] overflow-x-auto no-scrollbar whitespace-nowrap [&>*]:shrink-0 [&>*]:px-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 font-black uppercase tracking-wide">
+                        <Warehouse size={13} /> Órdenes: <b className="text-indigo-900">{baseLista.length}</b>
                     </span>
-                    {verif.error && <span className="ml-2 normal-case tracking-normal text-[11px] text-[#d14747]">{verif.error}</span>}
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-700 font-black uppercase tracking-wide" title="Muebles en tránsito más los ya recibidos en CEDI de las órdenes que se ven">
+                        {plantaMuebles === 'Cefi' ? 'Piezas' : 'Muebles'} a entregar: <b className="text-[#254153]">{totalAEntregar.toLocaleString('es-CO')}</b>
+                    </span>
+                    <button type="button" onClick={() => setFiltroVerif(v => v === 'si' ? 'todos' : 'si')}
+                        title={filtroVerif === 'si' ? 'Ver todas las órdenes' : 'Mostrar solo las órdenes con muebles verificados'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-black uppercase tracking-wide transition-colors ${filtroVerif === 'si' ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'}`}>
+                        <CascoDiablo size={14} /> Verificados: <b>{totalVerificado.toLocaleString('es-CO')}</b>
+                        {filtroVerif === 'si' && <span className="ml-1 normal-case font-bold">· filtrando ✕</span>}
+                    </button>
+                    <button type="button" onClick={() => setFiltroVerif(v => v === 'no' ? 'todos' : 'no')}
+                        title={soloNoVerificados ? 'Ver todas las órdenes' : 'Mostrar solo las órdenes con muebles sin verificar'}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border font-black uppercase tracking-wide transition-colors ${soloNoVerificados ? 'bg-[#d14747] border-[#d14747] text-white' : 'bg-rose-50 border-rose-200 text-[#d14747] hover:bg-rose-100'}`}>
+                        No verificados: <b>{totalNoVerificado.toLocaleString('es-CO')}</b>
+                        {soloNoVerificados && <span className="ml-1 normal-case font-bold">· filtrando ✕</span>}
+                    </button>
+                    {/* Entregas de hoy: las cerradas y la en curso */}
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-black uppercase tracking-wide"
+                        title="Entregas de hoy a CEDI (lo registrado en Tránsito entre cierres). Clic: ver las órdenes de esa entrega">
+                        Entregas hoy <b className="text-[#254153]">{totalEntregadoHoy.toLocaleString('es-CO')}</b>:
+                        <button type="button" onClick={() => setEntregaSel('todas')}
+                            className={`px-1.5 rounded ${entregaSel === 'todas' ? 'bg-[#254153] text-white' : 'bg-white/70 text-[#254153] hover:bg-white'}`}>Todas</button>
+                        {entregasCedi.entregas.filter(e => e.cerradaAt).map(e => (
+                            <button type="button" key={e.numero} onClick={() => setEntregaSel(e.numero)}
+                                title={`Cerrada ${new Date(e.cerradaAt as string).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}`}
+                                className={`px-1.5 rounded ${entregaSel === e.numero ? 'bg-[#254153] text-white' : 'bg-white/70 text-[#254153] hover:bg-white'}`}>#{e.numero}: {e.total}</button>
+                        ))}
+                        {entregaActual && (
+                            <button type="button" onClick={() => setEntregaSel(null)}
+                                className={`px-1.5 rounded ${entregaSel === null ? 'bg-[#deb841] text-[#254153] ring-2 ring-[#254153]/30' : 'bg-[#deb841]/50 text-[#254153] hover:bg-[#deb841]'}`}>#{entregaActual.numero} en curso: {entregaActual.total}</button>
+                        )}
+                    </span>
+                    {verif.error && <span className="normal-case text-[11px] text-[#d14747]">{verif.error}</span>}
+                    {entregasCedi.error && <span className="normal-case text-[11px] text-[#d14747]">{entregasCedi.error}</span>}
                 </div>
             </div>
 
@@ -211,12 +276,12 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
                                 <Loader2 className="animate-spin text-indigo-500" size={48} />
                                 <span className="font-bold uppercase tracking-widest animate-pulse">Cargando ordenes...</span>
                             </div>
-                        ) : filteredOrdenes.length === 0 ? (
+                        ) : ordenesLista.length === 0 ? (
                             <div className="text-center py-20 text-slate-400 font-bold uppercase text-lg italic bg-white rounded-3xl border-2 border-dashed border-slate-200">
                                 Sin ordenes en transito o CEDI
                             </div>
                         ) : (
-                            filteredOrdenes.map(o => (
+                            ordenesLista.map(o => (
                                 <div key={o.id} className="animate-in fade-in slide-in-from-bottom-4 duration-300">
                                     <OrderCard
                                         orden={o}
@@ -227,6 +292,7 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
                                             setIsModalOpen(true)
                                         }}
                                         proceso="Cedi"
+                                        resaltarSku
                                         franja={
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <button type="button" onClick={() => setTrazabilidadDe(o)}
@@ -264,6 +330,7 @@ export default function CediModule({ userEmail, turno, usuarioNombre, plantaMueb
                                     isActive={true}
                                     onClick={() => {}}
                                     proceso="Cedi"
+                                    resaltarSku
                                 />
                             </div>
                         </div>

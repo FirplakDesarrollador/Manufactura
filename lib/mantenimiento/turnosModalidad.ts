@@ -6,6 +6,10 @@
 //  - Todo el turno en producción (100 %) → PR; nada (0 %) → NP; cualquier cruce parcial → PRNP (ajuste del 24/11/2026).
 //  - Descanso o Vacaciones hoy → INACTIVO. Sin turno hoy → no se cambia.
 //  - Manda el día de hoy (la cuadrilla se reubica cada día).
+//  - TURNOS DE NOCHE (los que pasan de medianoche, p. ej. T9 20:40 – 04:00 y T4 22:10 – 05:30), regla del usuario
+//    28/11/2026: el turno anotado en un día EMPIEZA LA NOCHE ANTERIOR. "Lunes T9" = domingo 20:40 → lunes 04:00.
+//    Así, quien tiene T9 de lunes a sábado trabaja las noches de domingo a viernes y termina el sábado de madrugada;
+//    el "Descanso" del domingo es el día domingo (esa noche ya empieza el turno del lunes).
 
 export type Modalidad = 'PR' | 'NP' | 'PRNP' | 'INACTIVO'
 /** Horario de una planta en un día: intervalo (puede pasar de medianoche), 'NO' = no trabaja, null = sin definir */
@@ -18,12 +22,16 @@ const TOL = 0.001   // redondeo de minutos
 /** 'HH:MM' → minutos del día */
 export const minutos = (h: string) => { const [a, b] = h.split(':').map(Number); return (a || 0) * 60 + (b || 0) }
 
-/** Horario '05:30 – 12:50' de un turno → [inicio, fin] en minutos (fin > inicio; si pasa de medianoche se suma 1440) */
+/**
+ * Horario '05:30 – 12:50' de un turno → [inicio, fin] en minutos relativos al día del turno (00:00).
+ * Turno de noche (pasa de medianoche): empieza la noche ANTERIOR al día anotado → [inicio − 1440, fin],
+ * p. ej. T9 '20:40 – 04:00' del lunes = domingo 20:40 (−200) → lunes 04:00 (240).
+ */
 export function intervaloTurno(horario: string): [number, number] | null {
     const m = horario.match(/(\d{1,2}:\d{2})\s*[–-]+\s*(\d{1,2}:\d{2})/)
     if (!m) return null
-    const a = minutos(m[1]); let b = minutos(m[2])
-    if (b <= a) b += 1440
+    const a = minutos(m[1]); const b = minutos(m[2])
+    if (b <= a) return [a - 1440, b]
     return [a, b]
 }
 

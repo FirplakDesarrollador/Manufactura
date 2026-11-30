@@ -481,6 +481,13 @@ export function computeNomenclatura(
 
   const dur = duracionMinutos || 60;
 
+  // Con los datos del plan completos (frecuencia, duración y planta) la nomenclatura se arma SIEMPRE con ellos
+  // (28/11/2026): así el código viejo del Excel guardado en el título o en el código no muestra otra frecuencia,
+  // planta o duración distinta a la real.
+  if (frecuenciaDias && duracionMinutos && pCode) {
+    return `[${periodicidad}${ej}${pCode}${tCode}${dur}]`;
+  }
+
   if (rawCodeOrTitle) {
     const match = String(rawCodeOrTitle).match(/\[([A-Z0-9_,\s-]+)\]/i);
     if (match && match[1]) {
@@ -510,6 +517,8 @@ export function cleanTaskTitle(title: string, nomenclature?: string): string {
       clean = clean.replace(new RegExp(escNom, 'gi'), '').trim();
     }
   }
+  // Cualquier nomenclatura vieja (p. ej. [D03MSNPT10]) sobra en el título: ya se ve en su recuadro
+  clean = clean.replace(/\s*\[[DSAM]\d{2}[A-Z0-9]*\]/gi, ' ');
   clean = clean.replace(/\[\s*\]/g, '').replace(/\s{2,}/g, ' ').trim();
   return clean || String(title).trim();
 }

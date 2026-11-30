@@ -3,8 +3,9 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { URL_CALIDAD_FV_POWERAPPS } from '@/lib/calidad/enlaces';
-import IconoSap from '@/components/ui/IconoSap'
+import { MENU_ITEMS, abrirRutaMenu } from './menuItems';
+import FavoritosModal from './FavoritosModal';
+import { useFavoritos } from '@/lib/favoritos';
 
 interface HeaderProps {
   title: string;
@@ -70,6 +71,7 @@ export default function Header({
   
   // Estado para controlar qué acordeones de submenús están abiertos
   const [expandedMenus, setExpandedMenus] = useState<Record<string, boolean>>({
+    'Favoritos': true,
     'Control de Piso': false,
     'Calidad': false,
     'Sistema de Producción': false,
@@ -82,6 +84,58 @@ export default function Header({
       [menuKey]: !prev[menuKey]
     }));
   };
+
+  // Favoritos del usuario (hasta 3): van debajo de Inicio
+  const correoSesion = internalEmail || userEmail;
+  const { favoritos } = useFavoritos(correoSesion);
+  const [favoritosAbierto, setFavoritosAbierto] = useState(false);
+  const [pantallaActual, setPantallaActual] = useState<{ path: string; etiqueta: string } | null>(null);
+  const abrirEditorFavoritos = () => {
+    // La pantalla actual con su pestaña (?tab=...) se puede guardar como favorito
+    const path = window.location.pathname + window.location.search;
+    const tab = new URLSearchParams(window.location.search).get('tab') || new URLSearchParams(window.location.search).get('vista');
+    const nombreTab = tab ? ` · ${tab.replace(/[-_]/g, ' ').replace(/^./, c => c.toUpperCase())}` : '';
+    const titulo = title && title.toLowerCase() !== 'manufactura' ? title : document.title || path;
+    setPantallaActual(window.location.pathname === '/home' ? null : { path, etiqueta: `${titulo}${nombreTab}` });
+    setIsOpen(false);
+    setFavoritosAbierto(true);
+  };
+  const bloqueFavoritos = (
+    <div className="w-full">
+      <div className="w-full flex items-stretch rounded-xl hover:bg-white/10 transition-all duration-300 text-slate-200 hover:text-white group">
+        <button onClick={abrirEditorFavoritos} title="Elegir favoritos (máx. 3)" className="flex-1 flex items-center gap-4 px-4 py-3 text-left font-medium text-sm cursor-pointer group-hover:text-white">
+          <div className="text-amber-300">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11.48 3.5a.56.56 0 011.04 0l2.13 5.11a.56.56 0 00.48.35l5.52.44c.5.04.7.66.32.98l-4.2 3.6a.56.56 0 00-.18.56l1.28 5.39a.56.56 0 01-.84.61l-4.73-2.89a.56.56 0 00-.59 0l-4.73 2.89a.56.56 0 01-.84-.61l1.28-5.39a.56.56 0 00-.18-.56l-4.2-3.6a.56.56 0 01.32-.98l5.52-.44a.56.56 0 00.48-.35l2.13-5.11z" />
+            </svg>
+          </div>
+          <span>Favoritos</span>
+        </button>
+        <button onClick={(e) => { e.stopPropagation(); toggleMenu('Favoritos'); }}
+          className="px-4 hover:bg-white/20 rounded-r-xl transition-colors cursor-pointer shrink-0 flex items-center justify-center border-l border-white/5"
+          title={expandedMenus['Favoritos'] ? 'Colapsar submenú' : 'Expandir submenú'}>
+          <svg className={`w-4 h-4 text-slate-400 group-hover:text-white transition-transform duration-300 ${expandedMenus['Favoritos'] ? 'rotate-90' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      </div>
+      {expandedMenus['Favoritos'] && (
+        <div className="pl-6 border-l border-slate-700/40 ml-6 mt-1 space-y-1 animate-slide-down">
+          {favoritos.map(fav => (
+            <button key={fav.path} onClick={() => { setIsOpen(false); abrirRutaMenu(fav.path, router, correoSesion); }}
+              className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg hover:bg-white/5 transition-all duration-300 text-slate-200 hover:text-white font-medium text-xs text-left cursor-pointer">
+              <span className="text-amber-300">★</span><span className="truncate">{fav.etiqueta}</span>
+            </button>
+          ))}
+          {favoritos.length === 0 && (
+            <button onClick={abrirEditorFavoritos} className="w-full px-3 py-1.5 text-[11px] text-slate-400 hover:text-amber-300 text-left cursor-pointer">
+              Sin favoritos · toque "Favoritos" para elegir
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 
   // Función para obtener la primera palabra del nombre del usuario a partir de su correo y capitalizarla
   const getFirstName = (email: string) => {
@@ -199,184 +253,14 @@ export default function Header({
 
         {/* Drawer Menu Items */}
         <div className="flex-1 overflow-y-auto py-6 px-4 space-y-2 custom-scrollbar">
-          {[
-            { label: 'Inicio', path: '/home', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-              </svg>
-            )},
-            { 
-              label: 'Control de Piso', 
-              path: '/home/selection', 
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                </svg>
-              ),
-              subItems: [
-                { label: 'Mármol Sintético (MS)', path: '/marmol' },
-                { label: 'Muebles (MBL)', path: '/muebles' },
-                { label: 'CEFI (CEFI)', path: '/cefi' },
-                { label: 'Fibra de Vidrio (FV)', path: '/fibra' },
-                { label: 'Superficies (RTM)', path: '/superficies' },
-                { label: 'Semielaborados (SEM)', path: '/semielaborados' }
-              ]
-            },
-            { label: 'Tablero de Control', path: '/indicadores-productividad', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-              </svg>
-            )},
-            { 
-              label: 'Informe de Turno',
-              path: '/informe-turno',
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-              )
-            },
-            {
-              label: 'Esquema de Personal',
-              path: '/esquema-personal',
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M3 14h18M10 6v12M6 6h12a2 2 0 012 2v8a2 2 0 01-2 2H6a2 2 0 01-2-2V8a2 2 0 012-2z" />
-                </svg>
-              )
-            },
-            { 
-              label: 'Tarjetas de Anomalías TPM', 
-              path: '/mantenimiento/tarjetas-falla', 
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                </svg>
-              )
-            },
-            { 
-              label: 'Calidad', 
-              path: '/calidad', 
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              ),
-              subItems: [
-                { label: 'Indicadores Calidad', path: '/calidad/indicadores' },
-                { label: 'Calidad MS', path: '/calidad/ms' },
-                { label: 'Calidad FV', path: '/calidad/fv' },
-                { label: 'Calidad Reparación Moldes (RMOLD)', path: '/calidad/rmold' },
-                { label: 'Calidad FV (Atajo)', path: URL_CALIDAD_FV_POWERAPPS },
-                { label: 'Respuesta Rápida Calidad (RRC)', path: '/ficha-rcc' },
-                { label: 'Criterios de Aceptación y Rechazo', path: '/calidad/criterios' },
-                { label: 'Plan de Vigilancia', path: '/calidad/vigilancia' },
-                { label: 'Quick Response Quality Control (QRQC)', path: '/calidad/qrqc' }
-              ]
-            },
-            { 
-              label: 'Sistema de Producción', 
-              path: '/sistema-produccion', 
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                </svg>
-              ),
-              subItems: [
-                { label: 'Estadísticas del Sistema', path: '/estadisticas-produccion' },
-                { label: 'Bitácora', path: '/sistema-produccion/bitacora' },
-                { label: 'HDT Hoja División de Trabajo', path: '/hdt' },
-                { label: 'Hora a Hora', path: '/hora-a-hora' },
-                { label: 'OPT Operativa', path: '/opt' },
-                { label: 'OPT Sistémica', path: '/opt-sistemica' },
-                { label: "5'S", path: '/sistema-produccion/5s' },
-                { label: 'Tarjetas Excelencia', path: '/tarjetas-excelencia' },
-                { label: 'Auditorías', path: '/sistema-produccion/auditorias' },
-                { label: 'Reglas de Medición', path: '/sistema-produccion/reglas' }
-              ]
-            },
-            { 
-              label: 'Mantenimiento', 
-              path: '/mantenimiento', 
-              icon: (
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
-                </svg>
-              ),
-              subItems: [
-                { label: 'Gestor de Mantenimiento', path: '/mantenimiento/gestion-mantenimiento' },
-                { label: 'Indicadores Mantenimiento', path: '/mantenimiento' },
-                { label: 'Almacén', path: '/mantenimiento/almacen' },
-                { label: 'Máquinas', path: '/mantenimiento/gestion-mantenimiento?tab=maquinas' },
-                { label: 'Mantenimiento Autónomo LILAC', path: '/mantenimiento/lilac' },
-                { label: 'Puestas a Punto', path: '/mantenimiento/puestas-a-punto' },
-                { label: 'Controles Visuales', path: '/mantenimiento/controles-visuales' },
-                { label: 'Gestión del Conocimiento', path: '/mantenimiento/gestion-conocimiento' },
-                { label: 'Principio de Máquina', path: '/mantenimiento/principio-maquina' }
-              ]
-            },
-            // En construcción: novedades, asignación de tareas, problemas y mantenimiento por usuario
-            { label: 'Notificaciones', path: '/notificaciones', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
-              </svg>
-            )},
-            { label: 'Inventarios', path: '/inventarios', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-14L4 7m8 4v10M4 7v10l8 4" />
-              </svg>
-            ),
-              subItems: [
-                { label: 'Inventarios', path: '/inventarios' },
-                { label: 'Inventarios Cíclicos', path: '/inventarios-ciclicos' }
-              ]
-            },
-            { label: 'SAP', path: '/consulta-sap', icon: (
-              <IconoSap className="w-5 h-5" />
-            )},
-            { label: 'Talento Humano (Atajo)', path: 'https://talentohumano.vercel.app', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20H17m10 0v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
-              </svg>
-            )},
-            { label: 'Moldes (Atajo)', path: 'https://app-moldes-theta.vercel.app/login', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z" />
-              </svg>
-            )},
-            // Página pública de Firplak (catálogo de productos)
-            { label: 'Firplak.com (Atajo)', path: 'https://www.firplak.com', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
-              </svg>
-            )},
-            { label: 'Cultura', path: '/cultura', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
-              </svg>
-            )},
-            { label: 'Asistencia', path: '/asistencia', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-              </svg>
-            )},
-            { label: 'Agente Manufactura', path: '/agente-manufactura', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-            )},
-            { label: 'Configuración', path: '/configuracion', icon: (
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-              </svg>
-            )}
-          ].map((item, idx) => {
+          {MENU_ITEMS.map((item, idx) => {
             const hasSubItems = item.subItems && item.subItems.length > 0;
             const isExpanded = expandedMenus[item.label] || false;
 
             return (
-              <div key={idx} className="w-full">
+              <React.Fragment key={idx}>
+              {idx === 1 && bloqueFavoritos}
+              <div className="w-full">
                 <div className="w-full flex items-stretch rounded-xl hover:bg-white/10 transition-all duration-300 text-slate-200 hover:text-white group">
                   {/* Zona Izquierda: Clic para Navegar al Módulo */}
                   <button
@@ -387,12 +271,8 @@ export default function Header({
                         setIsOpen(false);
                       } else {
                         setIsOpen(false);
-                        if (item.path.startsWith('http')) {
-                          // Solo Talento Humano recibe el correo; Moldes es otra app con su propio ingreso
-                          window.open(item.path.includes('talentohumano') ? `${item.path}?email=${encodeURIComponent(userEmail || '')}` : item.path, '_blank');
-                        } else {
-                          router.push(item.path);
-                        }
+                        // Solo Talento Humano recibe el correo; Moldes es otra app con su propio ingreso
+                        abrirRutaMenu(item.path, router, correoSesion);
                       }
                     }}
                     className="flex-1 flex items-center gap-4 px-4 py-3 text-left font-medium text-sm cursor-pointer group-hover:text-white"
@@ -445,20 +325,24 @@ export default function Header({
                   </div>
                 )}
               </div>
+              </React.Fragment>
             );
           })}
         </div>
 
-        {/* Drawer Footer (User Info & Logout) */}
-        {(internalEmail || userEmail) && (
+        {/* Drawer Footer (User Info & Logout): igual en todas las pantallas. "showLogout" ya no lo oculta
+            (el banner no tiene ícono de salir; el único lugar para cerrar sesión es este menú) */}
+        {(
           <div className="p-6 border-t border-slate-700/60 bg-slate-900/40 space-y-4 shrink-0">
+            {(internalEmail || userEmail) && (
             <div className="flex flex-col gap-0.5">
               <span className="text-[9px] text-slate-500 uppercase tracking-widest font-bold">Sesión Activa</span>
               <span className="text-xs font-semibold text-slate-300 truncate" title={internalEmail || userEmail}>
                 {internalEmail || userEmail}
               </span>
             </div>
-            {showLogout && (
+            )}
+            {(
               <button
                 onClick={() => {
                   setIsOpen(false);
@@ -472,6 +356,8 @@ export default function Header({
           </div>
         )}
       </div>
+      <FavoritosModal abierto={favoritosAbierto} onCerrar={() => setFavoritosAbierto(false)} email={correoSesion}
+        modoInicial="editar" pantallaActual={pantallaActual} />
       <style jsx>{`
         .custom-scrollbar::-webkit-scrollbar {
           width: 6px;

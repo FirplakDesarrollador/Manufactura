@@ -81,8 +81,9 @@ import TiempoEjecucionInput, { minutosValidos } from '@/components/mantenimiento
 import { elegirTecnico, tecnicosCompatibles, sumarCarga, ordenPrioridad, type TecnicoAsignable, type CargaPorTecnico } from '@/lib/mantenimiento/asignacionTecnicos';
 import MaquinasMultiples, { partesMaquina } from '@/components/mantenimiento/MaquinasMultiples';
 import LiveCameraModal from '@/components/mantenimiento/LiveCameraModal';
+import TextareaDiferida from '@/components/ui/TextareaDiferida';
 import MatrizHorariosTurnos from '@/components/mantenimiento/MatrizHorariosTurnos';
-import TurnosSemanales from '@/components/mantenimiento/TurnosSemanales';
+import TurnosSemanales, { type PrevistaSemana } from '@/components/mantenimiento/TurnosSemanales';
 import EspecialidadesTecnicos from '@/components/mantenimiento/EspecialidadesTecnicos';
 import * as XLSX from 'xlsx';
 import { descargarHojaDeVidaEquipo } from '@/lib/mantenimiento/hojaDeVidaEquipo';
@@ -254,6 +255,9 @@ interface MaintenanceTask {
   observations?: string;
   fechaApertura?: string | null;
   fechaCierre?: string | null;
+  /** Fecha de cierre que muestra la tarjeta (27/11/2026): la real si está completada; si no, la prevista
+   *  (mantenimiento_ordenes.fecha_programada, que se cambia en el detalle con "Fecha / Hora de Cierre") */
+  fechaCompromiso?: string | null;
   fotos?: string[];
   activo?: boolean;
   /** Orden de trabajo (PREV-xxxx) vigente del plan, o la que se abrió desde Órdenes de Trabajo */
@@ -317,6 +321,9 @@ interface CorrectiveRecord {
   accion_tomada?: string;
   fotos?: string[];
   fotos_solucion?: string[];
+  /** Tiempo asignado (minutos, mantenimiento_ordenes.duracion_estimada_min) y tiempo real al cerrar (tiempo_ejecucion_min) */
+  duracion_estimada_min?: number | null;
+  tiempo_ejecucion_min?: number | null;
 }
 
 type TabType = 'planificador' | 'tecnico' | 'total_tareas' | 'preventivo' | 'correctivo' | 'historial' | 'configuracion' | 'indicadores' | 'maquinas' | 'turnos';
@@ -335,6 +342,10 @@ export default function GestionMantenimientoPage() {
   const [puedeEditarMaquinas, setPuedeEditarMaquinas] = useState(true);
   // % del turno de hoy en producción por técnico (Turnos + Horario de plantas) para el reparto real de los NPPR
   const [pctProduccionHoy, setPctProduccionHoy] = useState<Record<number, number | null>>({});
+  // Distribución prevista de la próxima semana (Turnos → Cuadrilla, vista "Próxima semana")
+  const [previstaSemana, setPrevistaSemana] = useState<PrevistaSemana | null>(null);
+  // Semana actual / próxima: una sola para Turnos, Horario de las Plantas y Cuadrilla (cambia en las tres a la vez)
+  const [semanaConfig, setSemanaConfig] = useState<'actual' | 'proxima'>('actual');
   useEffect(() => {
     if (pestanasPermitidas && pestanasPermitidas.length && !pestanasPermitidas.includes(activeTab)) setActiveTab(pestanasPermitidas[0]);
   }, [pestanasPermitidas, activeTab]);
@@ -471,6 +482,8 @@ export default function GestionMantenimientoPage() {
   const [submittingTpm, setSubmittingTpm] = useState(false);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [showCorrectivoLiveCamera, setShowCorrectivoLiveCamera] = useState(false);
+  // Cámara en vivo para la foto de la solución (correctivo/TPM) y de la ejecución (preventivo); luego abre el editor
+  const [camaraFotoDetalle, setCamaraFotoDetalle] = useState<null | 'solucion' | 'preventivo'>(null);
   const [annotatingCorrectivoImage, setAnnotatingCorrectivoImage] = useState<{ src: string; index?: number } | null>(null);
   const correctivoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -484,6 +497,8 @@ export default function GestionMantenimientoPage() {
     fotos_solucion: string[];
     /** minutos reales (texto del campo); obligatorio al cerrar */
     tiempo_min: string;
+    /** minutos estimados / asignados (duracion_estimada_min); obligatorio */
+    estimado_min?: string;
   } | null>(null);
   // Se intentó cerrar sin tiempo de ejecución (resalta el campo)
   const [faltaTiempo, setFaltaTiempo] = useState(false);
@@ -569,6 +584,9 @@ export default function GestionMantenimientoPage() {
     }
   ]);
 
+  // Tiempo asignado del correctivo nuevo (minutos, obligatorio)
+  const [nuevoCorrMin, setNuevoCorrMin] = useState('30'); // estimado por defecto 30 min (editable)
+  const [faltaTiempoNuevoCorr, setFaltaTiempoNuevoCorr] = useState(false);
   const [newCorrectivoForm, setNewCorrectivoForm] = useState<{
     maquina: string;
     planta: string;
@@ -1471,7 +1489,9 @@ export default function GestionMantenimientoPage() {
             fecha_cierre: d.fecha_cierre || null,
             accion_tomada: d.accion_realizada || d.comentarios_ejecucion || '',
             fotos: fotosArr,
-            fotos_solucion: fotosSolucionArr
+            fotos_solucion: fotosSolucionArr,
+            duracion_estimada_min: d.duracion_estimada_min ?? null,
+            tiempo_ejecucion_min: d.tiempo_ejecucion_min ?? null
           });
         });
       }
@@ -2553,6 +2573,26 @@ export default function GestionMantenimientoPage() {
   // =========================================================================
   // SAVE CORRECTIVO FROM PLANNER EDIT MODAL
   // =========================================================================
+  // Planificador: clic en la fecha de la tarjeta → nueva fecha de cierre (27/11/2026).
+  // Preventivo: fecha prevista de cierre de su orden (fecha_programada). Correctivo: su plazo (fecha_programada en la
+  // orden y fecha_limite en la tarjeta TPM/correctivo).
+  const cambiarFechaCierrePlanificador = async (tipo: 'preventivo' | 'correctivo', item: any, fecha: string) => {
+    if (tipo === 'preventivo') {
+      const ordenId = (item as MaintenanceTask).ordenId
+      if (!ordenId) { alert('Este preventivo todavía no tiene orden de trabajo (PREV): asígnelo o ábralo para generarla y luego cambie la fecha.'); return }
+      let { error } = await supabase.from('mantenimiento_ordenes').update({ fecha_programada: fecha, asignacion_manual: true }).eq('id', ordenId)
+      if (error && /asignacion_manual/i.test(error.message)) ({ error } = await supabase.from('mantenimiento_ordenes').update({ fecha_programada: fecha }).eq('id', ordenId))
+      if (error) { alert(`No se cambió la fecha: ${error.message}`); return }
+      await cargarOrdenesPlanAbiertas()
+      return
+    }
+    const corr = item as CorrectiveRecord
+    const { error } = await supabase.from('mantenimiento_ordenes').update({ fecha_programada: fecha }).eq('codigo', corr.codigo)
+    if (error) { alert(`No se cambió la fecha: ${error.message}`); return }
+    await supabase.from('tarjetas_falla_anomalia').update({ fecha_limite: fecha }).eq('codigo', corr.codigo)
+    setCorrectiveRecords(prev => prev.map(c => c.codigo === corr.codigo ? { ...c, fecha_limite: fecha } : c))
+  };
+
   const handleSaveCorrectivoFromPlanner = async (
     corrId: number | string,
     updates: Partial<CorrectiveRecord>
@@ -2573,6 +2613,15 @@ export default function GestionMantenimientoPage() {
         supabase.from('tarjetas_falla_anomalia').update(payload).eq('id', corrId),
         supabase.from('mantenimiento_ordenes').update(payload).eq('id', corrId),
       ]);
+      // Tiempo asignado y tiempo ejecutado (solo en la orden; se busca por su código)
+      const tiempos: Record<string, number> = {};
+      if (updates.duracion_estimada_min) tiempos.duracion_estimada_min = updates.duracion_estimada_min;
+      if (updates.tiempo_ejecucion_min) tiempos.tiempo_ejecucion_min = updates.tiempo_ejecucion_min;
+      const codigoCorr = correctiveRecords.find(c => c.id === corrId)?.codigo;
+      if (Object.keys(tiempos).length && codigoCorr) {
+        const { error: tErr } = await supabase.from('mantenimiento_ordenes').update(tiempos).eq('codigo', codigoCorr);
+        if (tErr) { alert(`No se guardó el tiempo: ${tErr.message}`); return false; }
+      }
 
       setCorrectiveRecords(prev => prev.map(c =>
         c.id === corrId ? { ...c, ...updates } : c
@@ -3301,6 +3350,10 @@ export default function GestionMantenimientoPage() {
   const handleAddCorrectivoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCorrectivoForm.maquina.trim() || !newCorrectivoForm.sintoma.trim()) return;
+    // Todo correctivo lleva tiempo asignado (minutos)
+    const minutosAsignados = minutosValidos(nuevoCorrMin);
+    if (!minutosAsignados) { setFaltaTiempoNuevoCorr(true); return; }
+    setFaltaTiempoNuevoCorr(false);
 
     const generatedCode = await getNextConsecutiveCode('CORR');
     const newRecord: CorrectiveRecord = {
@@ -3315,11 +3368,13 @@ export default function GestionMantenimientoPage() {
       fecha_reporte: getLocalDatetimeString().replace('T', ' '),
       fecha_limite: newCorrectivoForm.fecha_limite.trim() ? newCorrectivoForm.fecha_limite.trim() : null,
       accion_tomada: newCorrectivoForm.accion_tomada.trim(),
-      fotos: newCorrectivoForm.fotos || []
+      fotos: newCorrectivoForm.fotos || [],
+      duracion_estimada_min: minutosAsignados
     };
 
     setCorrectiveRecords([newRecord, ...correctiveRecords]);
     setShowCorrectivoModal(false);
+    setNuevoCorrMin('30');
     setNewCorrectivoForm({
       maquina: '',
       planta: 'Mármol Sintético',
@@ -3345,7 +3400,7 @@ export default function GestionMantenimientoPage() {
         prioridad: newRecord.prioridad,
         estado: 'Abierta',
         fecha_programada: newRecord.fecha_limite || new Date().toISOString().slice(0, 10),
-        duracion_estimada_min: 60,
+        duracion_estimada_min: minutosAsignados,
         sintoma_falla: newRecord.sintoma,
         accion_realizada: newRecord.accion_tomada || undefined,
         fotos_antes: newRecord.fotos || []
@@ -3415,7 +3470,8 @@ export default function GestionMantenimientoPage() {
       accion_tomada: item.accion_tomada || '',
       prioridad: item.prioridad,
       fotos_solucion: item.fotos_solucion || [],
-      tiempo_min: (item as any).tiempo_ejecucion_min ? String((item as any).tiempo_ejecucion_min) : ''
+      tiempo_min: (item as any).tiempo_ejecucion_min ? String((item as any).tiempo_ejecucion_min) : '',
+      estimado_min: item.duracion_estimada_min ? String(item.duracion_estimada_min) : ''
     });
     setFaltaTiempo(false);
     setCorrectivoModalFeedback(null);
@@ -3484,6 +3540,7 @@ export default function GestionMantenimientoPage() {
         fotos_solucion: fotosSolucionArr
       };
       (builtRecord as any).tiempo_ejecucion_min = row.tiempo_ejecucion_min ?? null;
+      (builtRecord as any).duracion_estimada_min = row.duracion_estimada_min ?? null;
 
       handleOpenCorrectivoDetail(builtRecord);
       return;
@@ -3557,6 +3614,14 @@ export default function GestionMantenimientoPage() {
     if (!viewingCorrectivo || !editingCorrectivoForm || detalleSoloLectura) return;
     // Al cerrar es obligatorio el tiempo real de ejecución
     const minutosCorr = minutosValidos(editingCorrectivoForm.tiempo_min);
+    // Todo correctivo lleva tiempo estimado; solo se cambia desde el Planificador
+    const puedeEstimado = activeTab === 'planificador';
+    const minutosEstimados = puedeEstimado ? minutosValidos(editingCorrectivoForm.estimado_min) : (viewingCorrectivo?.duracion_estimada_min ?? null);
+    if (puedeEstimado && !minutosEstimados) {
+      setFaltaTiempo(true);
+      setCorrectivoModalFeedback('Falta el tiempo estimado de ejecución en minutos.');
+      return;
+    }
     if (editingCorrectivoForm.estado === 'Resuelta' && !minutosCorr) {
       setFaltaTiempo(true);
       setCorrectivoModalFeedback('Falta el tiempo de ejecución en minutos para cerrar la orden.');
@@ -3694,7 +3759,7 @@ export default function GestionMantenimientoPage() {
           prioridad: form.prioridad,
           estado: form.estado,
           fecha_programada: form.fecha_limite.trim() || new Date().toISOString().slice(0, 10),
-          duracion_estimada_min: 60,
+          duracion_estimada_min: 30, // estimado por defecto de correctivos/TPM (28/11/2026)
           sintoma_falla: viewingCorrectivo.sintoma,
           accion_realizada: form.accion_tomada.trim() || null,
           fecha_cierre: fechaCierreVal,
@@ -3702,6 +3767,10 @@ export default function GestionMantenimientoPage() {
           fotos_despues: form.fotos_solucion || []
         }]);
       }
+
+      // 2a. Tiempo estimado (asignado) de la orden
+      if (puedeEstimado && minutosEstimados) await supabase.from('mantenimiento_ordenes').update({ duracion_estimada_min: minutosEstimados }).eq('codigo', viewingCorrectivo.codigo);
+      setCorrectiveRecords(prev => prev.map(c => c.codigo === viewingCorrectivo.codigo ? { ...c, duracion_estimada_min: minutosEstimados, tiempo_ejecucion_min: minutosCorr ?? c.tiempo_ejecucion_min } : c));
 
       // 2b. Tiempo real de ejecución (aparte: si falta la columna no se pierde el resto del guardado)
       if (minutosCorr) {
@@ -3780,11 +3849,13 @@ export default function GestionMantenimientoPage() {
     // Cierre: por defecto ahora mismo; si ya estaba cerrada se conserva la suya. Nunca hacia atrás.
     const ahora = getLocalDatetimeString().slice(0, 16);
     const cierreGuardado = task.status === 'Completado' && task.fechaCierre ? task.fechaCierre.replace(' ', 'T').slice(0, 16) : '';
+    const prevista = task.status !== 'Completado' && task.fechaCompromiso && task.fechaCompromiso.slice(0, 10) > ahora.slice(0, 10)
+      ? `${task.fechaCompromiso.slice(0, 10)}T${ahora.slice(11, 16)}` : '';
     setExecutingPreventivoForm({
       status: (task.status as any) || 'Pendiente',
       observations: task.observations || '',
       fechaApertura: task.fechaApertura ? task.fechaApertura.slice(0, 16) : ahora,
-      fechaCierre: cierreGuardado || ahora,
+      fechaCierre: cierreGuardado || prevista || ahora,
       cierreMin: cierreGuardado || ahora,
       tiempoMin: task.tiempoEjecucionMin ? String(task.tiempoEjecucionMin) : '',
       fotos: task.fotos || []
@@ -3863,6 +3934,9 @@ export default function GestionMantenimientoPage() {
             estado: form.status,
             id_tecnico: tech?.id !== 9999 ? tech?.id : null,
             tecnico_nombre: techName,
+            fecha_apertura: formatDateForSupabase(finalFechaApertura),
+            // Pendiente y con la fecha de cierre cambiada: queda como fecha prevista de cierre (la que muestra la tarjeta)
+            ...(!isCompleted && form.fechaCierre && form.fechaCierre !== form.cierreMin ? { fecha_programada: form.fechaCierre.slice(0, 10) } : {}),
             fecha_cierre: formatDateForSupabase(finalFechaCierre),
             comentarios_ejecucion: form.observations.trim(),
             fotos_despues: form.fotos || [],
@@ -4086,7 +4160,7 @@ export default function GestionMantenimientoPage() {
             prioridad: found.prioridad,
             estado: found.estado,
             fecha_programada: found.fecha_limite || new Date().toISOString().slice(0, 10),
-            duracion_estimada_min: 60,
+            duracion_estimada_min: 30, // estimado por defecto de correctivos/TPM (28/11/2026)
             sintoma_falla: found.sintoma,
             accion_realizada: found.accion_tomada || null,
             fotos_antes: found.fotos || []
@@ -4250,7 +4324,7 @@ export default function GestionMantenimientoPage() {
           prioridad: record.prioridad || 'Media',
           estado: record['ESTADO'] || record.estado || 'Abierta',
           fecha_programada: record.fecha_limite || record.fecha_programada || new Date().toISOString().slice(0, 10),
-          duracion_estimada_min: 60,
+          duracion_estimada_min: 30, // estimado por defecto de correctivos/TPM (28/11/2026)
           sintoma_falla: record.sintoma || record['Título'] || record.titulo || '',
           accion_realizada: record['COMENTARIO DE EJECUCION'] || record.accion_realizada || null,
           fotos_antes: Array.isArray(record.fotos) ? record.fotos : []
@@ -5830,7 +5904,7 @@ export default function GestionMantenimientoPage() {
           prioridad: tpmFormData.prioridad,
           estado: 'Abierta',
           fecha_programada: fechaApertura,
-          duracion_estimada_min: 60,
+          duracion_estimada_min: 30, // estimado por defecto de correctivos/TPM (28/11/2026)
           sintoma_falla: cleanDescripcion,
           reportado_por: tpmFormData.detectada_por,
           fotos_antes: tpmFormData.fotos || []
@@ -5979,10 +6053,17 @@ export default function GestionMantenimientoPage() {
     return cand.length === 1 ? cand[0] : null;
   }, [technicians, userEmail]);
 
+  // "Ver" del Planificador (28/11/2026): abre Mis Tareas tal como la ve ese técnico, aunque quien mira también sea
+  // técnico (antes se quedaba en el tablero propio). Se sale al cambiar de pestaña o con "Salir".
+  const [verComoId, setVerComoId] = useState<number | null>(null);
+  useEffect(() => { if (activeTab !== 'tecnico') setVerComoId(null); }, [activeTab]);
+  const verComoTech = useMemo(() => (verComoId != null ? technicians.find(t => t.id === verComoId) || null : null), [technicians, verComoId]);
+
   const currentPortalTech = useMemo(() => {
+    if (verComoTech) return verComoTech;
     if (techDelUsuario) return techDelUsuario;
     return technicians.find(t => t.id === activeTechId) || null;
-  }, [technicians, activeTechId, techDelUsuario]);
+  }, [technicians, activeTechId, techDelUsuario, verComoTech]);
 
   // Planes activos (los inactivos no salen en el Planificador)
   const tasksActivas = useMemo(() => tasks.filter(t => t.activo !== false), [tasks]);
@@ -6014,6 +6095,7 @@ export default function GestionMantenimientoPage() {
             notaSistema: sep.nota,
             fechaApertura: o.fecha_apertura || o.fecha_programada || null,
             fechaCierre: o.fecha_cierre || null,
+            fechaCompromiso: (o.estado === 'Completado' ? o.fecha_cierre : null) || o.fecha_programada || o.fecha_apertura || null,
             fotos: Array.isArray(o.fotos_despues) ? o.fotos_despues : [],
             tiempoEjecucionMin: o.tiempo_ejecucion_min ?? null,
             planta: o.planta || t.planta,
@@ -6040,7 +6122,8 @@ export default function GestionMantenimientoPage() {
     const idTec = techId === 9999 || !tech ? null : techId;
     const nombre = idTec && tech ? tech.name : 'Sin asignar';
     setOrdenesPlanAbiertas(prev => prev.map(o => o.id === task.ordenId ? { ...o, id_tecnico: idTec, tecnico_nombre: nombre } : o));
-    const { error } = await supabase.from('mantenimiento_ordenes').update({ id_tecnico: idTec, tecnico_nombre: nombre }).eq('id', task.ordenId);
+    let { error } = await supabase.from('mantenimiento_ordenes').update({ id_tecnico: idTec, tecnico_nombre: nombre, asignacion_manual: true }).eq('id', task.ordenId);
+    if (error && /asignacion_manual/i.test(error.message)) ({ error } = await supabase.from('mantenimiento_ordenes').update({ id_tecnico: idTec, tecnico_nombre: nombre }).eq('id', task.ordenId));
     if (error) {
       alert(`No se reasignó la orden ${task.codigoOT || ''}: ${error.message}`);
       cargarOrdenesPlanAbiertas();
@@ -6124,8 +6207,9 @@ export default function GestionMantenimientoPage() {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    if (task.fechaApertura) {
-      const taskDate = parseLocalDateWithoutTimezoneShift(task.fechaApertura);
+    const fechaTarjeta = task.fechaCompromiso || task.fechaApertura;
+    if (fechaTarjeta) {
+      const taskDate = parseLocalDateWithoutTimezoneShift(fechaTarjeta);
       if (taskDate) {
         const diffDays = Math.round((taskDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
         
@@ -6253,7 +6337,7 @@ export default function GestionMantenimientoPage() {
         title: c.sintoma,
         maquina: c.maquina,
         planta: c.planta,
-        durationHours: 1.0,
+        durationHours: c.duracion_estimada_min ? Math.round((c.duracion_estimada_min / 60) * 10) / 10 : 0.5,
         dateLabel,
         dateStatus,
         rawTimestamp,
@@ -6368,6 +6452,117 @@ export default function GestionMantenimientoPage() {
     };
   }, [portalTechTasks, portalTechCorrectivos, plannerColumns, currentPortalTech]);
 
+  // Mis Tareas (28/11/2026): mismas tarjetas que el Planificador sin "Reasignar": fecha con calendario, arrastrar a otro
+  // día con clic sostenido, horas y % de carga por sección y Próximas separadas por día con su carga
+  type ItemMisTareas = (typeof plannerColumns)['hoy'][number];
+  const [arrastreMT, setArrastreMT] = useState<ItemMisTareas | null>(null);
+  const [limiteMT, setLimiteMT] = useState<Record<string, number>>({ atrasadas: 40, hoy: 40, completadas: 40 });
+  const verMasMT = (col: 'atrasadas' | 'hoy' | 'completadas', total: number) => total > (limiteMT[col] || 40) ? (
+    <button type="button" onClick={() => setLimiteMT(l => ({ ...l, [col]: (l[col] || 40) + 40 }))}
+      className="w-full py-1.5 rounded-xl border border-dashed border-slate-300 bg-white/70 hover:bg-white text-[11px] font-bold text-[#324354] cursor-pointer">
+      Ver {Math.min(40, total - (limiteMT[col] || 40))} más · se muestran {limiteMT[col] || 40} de {total}
+    </button>
+  ) : null;
+  const [diaSobreMT, setDiaSobreMT] = useState<string | null>(null);
+  const isoDiaMT = (v: number | Date) => { const d = new Date(v); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const hoyIsoMT = isoDiaMT(new Date());
+  const moverFechaMT = async (item: ItemMisTareas | null, fecha: string) => {
+    setArrastreMT(null); setDiaSobreMT(null);
+    if (!item || !fecha || fecha === isoDiaMT(item.rawTimestamp)) return;
+    await cambiarFechaCierrePlanificador(item.type, item.data, fecha);
+  };
+  const zonaDiaMT = (iso: string) => ({
+    onDragOver: (e: React.DragEvent) => { if (!arrastreMT) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (diaSobreMT !== iso) setDiaSobreMT(iso); },
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); void moverFechaMT(arrastreMT, iso); },
+  });
+  const gruposPorDiaMT = (items: ItemMisTareas[]) => items.reduce<{ iso: string; fecha: Date; items: ItemMisTareas[]; horas: number }[]>((gs, it) => {
+    const d = new Date(it.rawTimestamp); d.setHours(0, 0, 0, 0);
+    const iso = isoDiaMT(d);
+    let g = gs.find(x => x.iso === iso);
+    if (!g) { g = { iso, fecha: d, items: [], horas: 0 }; gs.push(g); }
+    g.items.push(it); g.horas += it.durationHours || 0;
+    return gs;
+  }, []).sort((a, b) => a.fecha.getTime() - b.fecha.getTime());
+  const colorCargaMT = (pct: number) => pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-[#324354]';
+  const cargaSeccionMT = (items: ItemMisTareas[], dias: number) => {
+    const horas = items.reduce((t, it) => t + (it.durationHours || 0), 0);
+    const cap = plannerStats.capacityBase * Math.max(1, dias);
+    const pct = Math.round((horas / cap) * 100);
+    return (
+      <span className={`text-[9.5px] font-black whitespace-nowrap px-1.5 rounded-md bg-white/70 ${colorCargaMT(pct)}`}
+        title={`${horas.toFixed(1)} h de mantenimiento: ${pct}% de ${cap.toFixed(1)} h (${Math.max(1, dias)} día(s))`}>
+        {horas.toFixed(1)}h · {pct}%
+      </span>
+    );
+  };
+  const estadoBadgeMT = (status: string) => (
+    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
+      status === 'Resuelta' || status === 'Completado' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+      : status === 'En Proceso' ? 'bg-amber-50 text-amber-800 border-amber-300'
+      : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'}`}>
+      {status === 'Resuelta' || status === 'Completado' ? '🟢 ' : status === 'En Proceso' ? '🟡 ' : '🔴 '}{status}
+    </span>
+  );
+  const tarjetaMT = (item: ItemMisTareas, bordeHover: string) => {
+    const codigoOT = item.type === 'preventivo' ? (item.data as MaintenanceTask).codigoOT : null;
+    const estiloFecha = { overdue: 'bg-rose-50 text-rose-700 border-rose-200 font-black', today: 'bg-emerald-50 text-emerald-800 border-emerald-200 font-bold', upcoming: 'bg-sky-50 text-sky-800 border-sky-200 font-medium' }[item.dateStatus];
+    const iso = isoDiaMT(item.rawTimestamp);
+    return (
+      <div
+        key={item.id}
+        draggable
+        onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.id); setTimeout(() => setArrastreMT(item), 0); }}
+        onDragEnd={() => { setArrastreMT(null); setDiaSobreMT(null); }}
+        onClick={() => {
+          if (item.type === 'correctivo') handleOpenCorrectivoDetail(item.data as CorrectiveRecord);
+          else handleOpenPreventivoExecution(item.data as MaintenanceTask);
+        }}
+        className={`bg-white rounded-xl p-2.5 border border-[#e2ded5] shadow-2xs hover:shadow-md ${bordeHover} transition-all flex flex-col gap-1.5 group relative cursor-grab active:cursor-grabbing select-none ${arrastreMT?.id === item.id ? 'opacity-40' : ''}`}
+        title="Clic para abrir el detalle o cerrar la orden · arrastre para llevarla a otro día"
+      >
+        {/* Arriba: orden PREV, código del plan, fecha (clic = calendario) y duración */}
+        <div className="flex items-center justify-between gap-1">
+          <div className="flex items-center gap-1 min-w-0">
+            {codigoOT && (
+              <span className="px-1.5 py-0.5 rounded text-[8.5px] font-bold font-mono border tracking-tight leading-tight truncate max-w-[80px] bg-sky-50 text-sky-800 border-sky-200 shrink-0" title={`Orden de trabajo ${codigoOT}`}>{codigoOT}</span>
+            )}
+            <span className={`px-1.5 py-0.5 rounded text-[8.5px] font-medium font-mono border tracking-tight leading-tight truncate max-w-[95px] ${item.type === 'correctivo' ? 'bg-rose-50/60 text-rose-700/80 border-rose-200/60' : 'bg-slate-100 text-slate-500 border-slate-200/80'}`} title={item.cleanCode}>
+              [{item.cleanCode}]
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button type="button"
+              onClick={e => { e.stopPropagation(); const el = e.currentTarget.querySelector('input'); if (!el) return; try { el.showPicker(); } catch { el.focus(); el.click(); } }}
+              className={`relative px-1.5 py-0.2 rounded text-[8.5px] border flex items-center gap-0.5 leading-tight cursor-pointer hover:ring-2 hover:ring-[#324354]/20 ${estiloFecha}`}
+              title={`Fecha de cierre: ${item.dateLabel} · clic para cambiarla`}>
+              <Calendar className="w-2.5 h-2.5 opacity-80" />
+              <span>{item.dateLabel}</span>
+              <input type="date" defaultValue={iso} min={hoyIsoMT} tabIndex={-1} aria-hidden="true"
+                onClick={e => e.stopPropagation()}
+                onChange={e => { const v = e.target.value; if (v && v !== iso) void moverFechaMT(item, v); }}
+                className="absolute inset-0 w-full h-full opacity-0 pointer-events-none" />
+            </button>
+            <span className="text-[8.5px] font-bold text-gray-500 shrink-0">⏱️ {item.durationHours}h</span>
+          </div>
+        </div>
+        <div>
+          <h4 className="font-bold text-[10.5px] text-[#324354] leading-tight line-clamp-2 group-hover:text-blue-900 transition-colors">{item.title}</h4>
+        </div>
+        <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-100 mt-0.5">
+          <div className="flex items-center gap-1 text-[9px] text-gray-500 font-medium min-w-0 flex-1 truncate">
+            <span className="shrink-0">🏭</span>
+            <span className="font-bold text-[#324354] font-mono shrink-0">{obtenerCodigoPlanta(item.planta, plantasNomenclatura)}</span>
+            {item.maquina && (<><span className="text-gray-300">•</span><span className="truncate text-gray-500">{item.maquina}</span></>)}
+          </div>
+          <div className="shrink-0 flex items-center gap-1">
+            {estadoBadgeMT(item.status)}
+            <Eye className="w-3 h-3 text-gray-400 group-hover:text-[#324354] transition-colors" />
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   // SubHeader Navigation Items matching FIRPLAK Pattern
   const subNavItems: { id: TabType; label: string; icon: React.ReactNode }[] = ([
     { id: 'planificador', label: 'Planificador', icon: <Layers size={14} /> },
@@ -6418,16 +6613,24 @@ export default function GestionMantenimientoPage() {
           {subNavItems.map((item) => {
             const isActive = activeTab === item.id;
             const esPlanificador = item.id === 'planificador';
+            const esMisTareas = item.id === 'tecnico';
             return (
               <button
                 key={item.id}
-                title={esPlanificador && isActive ? (isSubHeaderOpen ? 'Ocultar la barra del planificador' : 'Mostrar la barra del planificador') : item.label}
-                onClick={() => {
+                title={esPlanificador && isActive ? (isSubHeaderOpen ? 'Ocultar la barra del planificador' : 'Mostrar la barra del planificador')
+                  : esMisTareas && isActive ? 'Ocultar / mostrar la barra de Mis Tareas' : item.label}
+                onClick={(e) => {
                   if (esPlanificador && isActive) {
                     setIsSubHeaderOpen(v => !v);
                     return;
                   }
+                  if (esMisTareas && isActive) {
+                    const barra = document.getElementById('barra-mis-tareas');
+                    if (barra) { barra.hidden = !barra.hidden; e.currentTarget.dataset.cerrada = String(barra.hidden); }
+                    return;
+                  }
                   if (esPlanificador) setIsSubHeaderOpen(true);
+                  if (esMisTareas) e.currentTarget.dataset.cerrada = 'false';
                   setActiveTab(item.id);
                   if (item.id === 'historial') {
                     if (historyRows.length === 0) {
@@ -6440,7 +6643,7 @@ export default function GestionMantenimientoPage() {
                     }
                   }
                 }}
-                className={`flex items-center gap-1 h-7 px-3 rounded-lg font-bold transition-all text-[11px] sm:text-xs cursor-pointer whitespace-nowrap flex-shrink-0 ${
+                className={`group flex items-center gap-1 h-7 px-3 rounded-lg font-bold transition-all text-[11px] sm:text-xs cursor-pointer whitespace-nowrap flex-shrink-0 ${
                   isActive
                     ? 'bg-[#324354] text-white shadow-md'
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
@@ -6449,6 +6652,9 @@ export default function GestionMantenimientoPage() {
                 {item.icon}
                 <span>{item.label}</span>
                 {esPlanificador && (isActive && isSubHeaderOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
+                {esMisTareas && (isActive
+                  ? <><ChevronUp size={14} className="group-data-[cerrada=true]:hidden" /><ChevronDown size={14} className="hidden group-data-[cerrada=true]:block" /></>
+                  : <ChevronDown size={14} />)}
               </button>
             );
           })}
@@ -6476,6 +6682,7 @@ export default function GestionMantenimientoPage() {
               syncing={syncing}
               onOpenPortalForTech={(techId) => {
                 setActiveTechId(techId);
+                setVerComoId(techId);
                 sessionStorage.setItem('techflow_active_tech_id', techId.toString());
                 setActiveTab('tecnico');
               }}
@@ -6483,6 +6690,7 @@ export default function GestionMantenimientoPage() {
               onOpenNewTpm={handleOpenNewTpm}
               onSaveTask={handleSavePreventivoFromPlanner}
               onSaveCorrectivo={handleSaveCorrectivoFromPlanner}
+              onCambiarFechaCierre={cambiarFechaCierrePlanificador}
               onOpenCorrectivoDetail={(corr) => handleOpenCorrectivoDetail(corr as unknown as CorrectiveRecord)}
               onOpenPreventivoDetail={(task) => handleOpenPreventivoExecution(task as unknown as MaintenanceTask)}
             />
@@ -6551,34 +6759,46 @@ export default function GestionMantenimientoPage() {
               /* Step 2: Tech Task Execution List - Compact Fused Banner & 4-Column Board */
               <div className="flex flex-col gap-2.5 animate-in fade-in duration-300">
                 
-                {/* 1. Integrated Compact Tech Profile, Search & Action Banner */}
-                <div className="bg-[#324354] text-white rounded-2xl px-3.5 py-2 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5 shadow-md border border-slate-700/40">
+                {/* 1. Integrated Compact Tech Profile, Search & Action Banner (se oculta con la flecha de la pestaña) */}
+                <div id="barra-mis-tareas"><div className="bg-[#324354] text-white rounded-2xl px-2 sm:px-3.5 py-1.5 sm:py-2 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-1.5 sm:gap-2.5 shadow-md border border-slate-700/40">
                   
                   {/* Left: Tech Info (Avatar, Name, Turno, ID, Cédula) */}
-                  <div className="flex items-center gap-2.5 shrink-0 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-white/10 flex items-center justify-center text-white shrink-0">
+                  <div className={`items-center gap-2 sm:gap-2.5 shrink-0 min-w-0 ${verComoTech ? 'flex' : 'hidden sm:flex'}`}>
+                    <div className="w-8 h-8 rounded-xl bg-white/10 hidden sm:flex items-center justify-center text-white shrink-0">
                       <User className="w-4 h-4" />
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
+                      {/* Vista como el técnico: aviso pequeño encima del nombre (no ocupa ancho ni se monta sobre el buscador) */}
+                      {verComoTech && (
+                        <p className="text-[9px] font-black uppercase tracking-wider text-amber-300 leading-none mb-0.5 flex items-center gap-1" title="Está viendo Mis Tareas como la ve este técnico">
+                          <Eye className="w-2.5 h-2.5" /> Vista como el técnico
+                        </p>
+                      )}
                       <h2 className="text-sm sm:text-base font-bold truncate leading-tight">{currentPortalTech.name}</h2>
-                      <p className="text-[10px] sm:text-[11px] text-slate-300 truncate leading-tight">
+                      <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-300 truncate leading-tight">
                         Turno: <strong>{getTurnoLabel(currentPortalTech.turno)}</strong> · ID: {currentPortalTech.id} {currentPortalTech.documento ? `· Cédula: ${currentPortalTech.documento}` : ''}
                       </p>
                     </div>
+                    {/* Celular: totales en el mismo renglón del nombre */}
+                    <span className="hidden shrink-0 items-center gap-1.5 bg-white/10 px-2 py-0.5 rounded-lg border border-white/10 text-[11px] font-bold">
+                      <span className="text-sky-200">🔧 {plannerStats.totalPreventivos}</span>
+                      <span className="text-white/20">|</span>
+                      <span className="text-rose-300">🚨 {plannerStats.totalCorrectivos}</span>
+                    </span>
                   </div>
 
                   {/* Right: Integrated Search Input + Crear Correctivo + Stats Pill + Exit Button */}
-                  <div className="flex items-center gap-2 flex-1 justify-end flex-wrap sm:flex-nowrap min-w-0">
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-1 justify-end flex-nowrap min-w-0">
                     
                     {/* Realtime Search Input (Amplio) */}
-                    <div className="relative flex-1 min-w-[260px] sm:min-w-[340px] lg:min-w-[420px]">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[340px] lg:min-w-[420px]">
                       <Search className="w-3.5 h-3.5 text-slate-300 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         value={portalSearchQuery}
                         onChange={(e) => setPortalSearchQuery(e.target.value)}
-                        placeholder="Buscar por máquina, código, detalle, planta..."
-                        className="w-full pl-8 pr-7 py-1 bg-white/10 hover:bg-white/15 focus:bg-white text-xs text-white focus:text-[#324354] placeholder-slate-300 focus:placeholder-gray-400 rounded-xl border border-white/20 focus:border-[#324354] focus:outline-none transition-all shadow-inner"
+                        placeholder="Buscar máquina, código, detalle, planta…"
+                        className="w-full pl-8 pr-7 py-1.5 sm:py-1 bg-white/10 hover:bg-white/15 focus:bg-white text-xs text-white focus:text-[#324354] placeholder-slate-300 focus:placeholder-gray-400 rounded-xl border border-white/20 focus:border-[#324354] focus:outline-none transition-all shadow-inner"
                       />
                       {portalSearchQuery && (
                         <button
@@ -6612,7 +6832,7 @@ export default function GestionMantenimientoPage() {
                         title="Reportar nuevo mantenimiento correctivo"
                       >
                         <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                        <span>Correctivo</span>
+                        <span className="hidden sm:inline">Correctivo</span>
                       </button>
 
                       {/* + TPM */}
@@ -6636,12 +6856,12 @@ export default function GestionMantenimientoPage() {
                         title="Crear nueva tarjeta TPM / Mantenimiento Autónomo"
                       >
                         <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                        <span>TPM</span>
+                        <span className="hidden sm:inline">TPM</span>
                       </button>
                     </div>
 
                     {/* Totales Preventivos y Correctivos */}
-                    <div className="flex items-center gap-2 bg-white/10 px-3 py-1 rounded-xl shrink-0 border border-white/10 text-xs shadow-inner">
+                    <div className="hidden sm:flex items-center gap-2 bg-white/10 px-3 py-1 rounded-xl shrink-0 border border-white/10 text-xs shadow-inner">
                       {/* Preventivos */}
                       <span className="font-bold text-sky-200 whitespace-nowrap">
                         🔧 {plannerStats.totalPreventivos} Prev.
@@ -6656,7 +6876,13 @@ export default function GestionMantenimientoPage() {
                     </div>
 
                     {/* Volver a la lista (solo quien no es técnico: el técnico ve siempre su propio tablero) */}
-                    {!techDelUsuario && <button
+                    {verComoTech ? <button
+                      onClick={() => { setVerComoId(null); setActiveTab('planificador'); }}
+                      className="flex items-center gap-1 px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-[#324354] rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0"
+                      title="Salir de la vista como técnico y volver al Planificador"
+                    >
+                      <LogOut className="w-3.5 h-3.5" /> Salir
+                    </button> : !techDelUsuario && <button
                       onClick={() => {
                         setActiveTechId(null);
                         sessionStorage.removeItem('techflow_active_tech_id');
@@ -6669,111 +6895,42 @@ export default function GestionMantenimientoPage() {
 
                   </div>
 
-                </div>
+                </div></div>
 
                 {/* 2. 4-Column Board View: Atrasadas, Hoy, Próximas, Completadas (1 columna por pantalla en celular con scroll lateral, 4 columnas en PC) */}
-                <div className="flex md:grid md:grid-cols-4 gap-2.5 items-start w-full min-w-0 overflow-x-auto scrollbar-thin pb-2 snap-x snap-mandatory">
+                <div
+                  className="flex md:grid md:grid-cols-4 gap-2.5 items-start w-full min-w-0 overflow-x-auto scrollbar-none md:scrollbar-thin pb-2 snap-x snap-mandatory md:snap-none">
                   
                   {/* COLUMNA 1: ATRASADAS */}
-                  <div className="w-[88vw] sm:w-[340px] md:w-full shrink-0 min-w-[280px] md:min-w-0 snap-align-start flex flex-col bg-slate-100/90 rounded-2xl border border-rose-200 shadow-2xs overflow-hidden">
-                    <div className="px-3 py-2 bg-rose-100/90 border-b border-rose-200 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse"></span>
-                        <h3 className="font-bold text-xs text-rose-950">Atrasadas</h3>
+                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-rose-200 shadow-2xs overflow-hidden">
+                    <div className="px-3 py-2 bg-rose-100/90 border-b border-rose-200 flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse shrink-0"></span>
+                        <h3 className="font-bold text-xs text-rose-950 shrink-0">Atrasadas</h3>
+                        {cargaSeccionMT(plannerColumns.atrasadas, 1)}
                       </div>
-                      <span className="px-1.5 py-0.2 bg-rose-600 text-white text-[10px] font-black rounded-full shadow-2xs">
+                      <span className="px-1.5 py-0.2 bg-rose-600 text-white text-[10px] font-black rounded-full shadow-2xs shrink-0">
                         {plannerColumns.atrasadas.length}
                       </span>
                     </div>
-                    <div className="p-2 flex flex-col gap-2 overflow-y-auto max-h-[calc(100vh-210px)] min-h-[460px] scrollbar-thin">
+                    <div className="p-2 flex flex-col gap-2 overflow-y-auto flex-1 min-h-0 scrollbar-thin">
                       {plannerColumns.atrasadas.length === 0 ? (
                         <div className="py-12 px-2 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
                           <CheckCircle2 className="w-6 h-6 text-emerald-500 opacity-60" />
                           <p className="text-[11px] font-bold text-gray-600">¡Al día!</p>
                           <p className="text-[9.5px] text-gray-400">Sin tareas atrasadas.</p>
                         </div>
-                      ) : (
-                        plannerColumns.atrasadas.map(item => (
-                          <div
-                            key={item.id}
-                            onClick={() => {
-                              if (item.type === 'correctivo') {
-                                handleOpenCorrectivoDetail(item.data as CorrectiveRecord);
-                              } else {
-                                handleOpenPreventivoExecution(item.data as MaintenanceTask);
-                              }
-                            }}
-                            className="bg-white rounded-xl p-2.5 border border-[#e2ded5] shadow-2xs hover:shadow-md hover:border-rose-300 transition-all flex flex-col gap-1.5 group relative cursor-pointer select-none"
-                            title="Haz clic para abrir el detalle, modificar información o cerrar la orden"
-                          >
-                            {/* Top Line: Tag Badge, Date/Deadline & Duration */}
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[8.5px] font-medium font-mono border tracking-tight leading-tight truncate max-w-[95px] ${
-                                  item.type === 'correctivo'
-                                    ? 'bg-rose-50/60 text-rose-700/80 border-rose-200/60'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200/80'
-                                }`}
-                                title={item.cleanCode}
-                              >
-                                [{item.cleanCode}]
-                              </span>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span
-                                  className="px-1.5 py-0.2 rounded text-[8.5px] border flex items-center gap-0.5 leading-tight bg-rose-50 text-rose-700 border-rose-200 font-black"
-                                  title={`Plazo / Fecha: ${item.dateLabel}`}
-                                >
-                                  <Calendar className="w-2.5 h-2.5 opacity-80" />
-                                  <span>{item.dateLabel}</span>
-                                </span>
-
-                                <span className="text-[8.5px] font-bold text-gray-500 shrink-0">
-                                  ⏱️ {item.durationHours}h
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Title / Description */}
-                            <div>
-                              <h4 className="font-bold text-[10.5px] text-[#324354] leading-tight line-clamp-2 group-hover:text-blue-900 transition-colors">
-                                {item.title}
-                              </h4>
-                            </div>
-
-                            {/* Footer Line: Machine & Plant + Status Badge */}
-                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-100 mt-0.5">
-                              <div className="flex items-center gap-1 text-[9px] text-gray-500 font-medium min-w-0 flex-1 truncate">
-                                <span className="shrink-0">🏭</span>
-                                <span className="font-semibold text-gray-700 shrink-0">{item.planta || 'FIRPLAK'}</span>
-                                {item.maquina && (
-                                  <>
-                                    <span className="text-gray-300">•</span>
-                                    <span className="truncate text-gray-500">{item.maquina}</span>
-                                  </>
-                                )}
-                              </div>
-
-                              <div className="shrink-0 flex items-center gap-1">
-                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all bg-rose-50 text-rose-800 border-rose-200">
-                                  🔴 {item.status}
-                                </span>
-                                <Eye className="w-3 h-3 text-gray-400 group-hover:text-[#324354] transition-colors" />
-                              </div>
-                            </div>
-                          </div>
-                        ))
-                      )}
+                      ) : <>{plannerColumns.atrasadas.slice(0, limiteMT.atrasadas).map(item => tarjetaMT(item, 'hover:border-rose-300'))}{verMasMT('atrasadas', plannerColumns.atrasadas.length)}</>}
                     </div>
                   </div>
 
-                  {/* COLUMNA 2: HOY */}
-                  <div className="w-[88vw] sm:w-[340px] md:w-full shrink-0 min-w-[280px] md:min-w-0 snap-align-start flex flex-col bg-slate-100/90 rounded-2xl border border-[#324354]/20 shadow-2xs overflow-hidden">
+                  {/* COLUMNA 2: HOY (soltar una tarjeta aquí la deja para hoy) */}
+                  <div {...zonaDiaMT(hoyIsoMT)}
+                    className={`w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-[#324354]/20 shadow-2xs overflow-hidden transition-all ${arrastreMT && diaSobreMT === hoyIsoMT ? 'ring-4 ring-emerald-400/60' : ''}`}>
                     <div className="px-3 py-2 bg-[#324354]/10 border-b border-[#324354]/20 flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="w-2 h-2 rounded-full bg-[#324354] shrink-0"></span>
                         <h3 className="font-bold text-xs text-[#324354] shrink-0">Hoy</h3>
-
                         <div className="flex items-center gap-1 ml-1 truncate">
                           <span className="text-[9.5px] font-bold text-gray-600 hidden xl:inline">Carga del Día:</span>
                           <span className={`px-1.5 py-0.2 rounded text-[9px] font-black shadow-2xs ${plannerStats.todaySemaforoClass}`}>
@@ -6781,200 +6938,85 @@ export default function GestionMantenimientoPage() {
                           </span>
                         </div>
                       </div>
-
                       <span className="px-1.5 py-0.2 bg-[#324354] text-white text-[10px] font-black rounded-full shadow-2xs shrink-0">
                         {plannerColumns.hoy.length}
                       </span>
                     </div>
-                    <div className="p-2 flex flex-col gap-2 overflow-y-auto max-h-[calc(100vh-210px)] min-h-[460px] scrollbar-thin">
+                    <div className="p-2 flex flex-col gap-2 overflow-y-auto flex-1 min-h-0 scrollbar-thin">
                       {plannerColumns.hoy.length === 0 ? (
                         <div className="py-12 px-2 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
-                          <p className="text-[11px] font-bold text-gray-500">Sin tareas para hoy</p>
+                          <p className="text-[11px] font-bold text-gray-500">{arrastreMT ? 'Suelte aquí para dejarla para hoy' : 'Sin tareas para hoy'}</p>
                         </div>
-                      ) : (
-                        plannerColumns.hoy.map(item => (
-                          <div
-                            key={item.id}
-                            onClick={() => {
-                              if (item.type === 'correctivo') {
-                                handleOpenCorrectivoDetail(item.data as CorrectiveRecord);
-                              } else {
-                                handleOpenPreventivoExecution(item.data as MaintenanceTask);
-                              }
-                            }}
-                            className="bg-white rounded-xl p-2.5 border border-[#e2ded5] shadow-2xs hover:shadow-md hover:border-[#324354]/40 transition-all flex flex-col gap-1.5 group relative cursor-pointer select-none"
-                            title="Haz clic para abrir el detalle, modificar información o cerrar la orden"
-                          >
-                            {/* Top Line: Tag Badge, Date/Deadline & Duration */}
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[8.5px] font-medium font-mono border tracking-tight leading-tight truncate max-w-[95px] ${
-                                  item.type === 'correctivo'
-                                    ? 'bg-rose-50/60 text-rose-700/80 border-rose-200/60'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200/80'
-                                }`}
-                                title={item.cleanCode}
-                              >
-                                [{item.cleanCode}]
-                              </span>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span
-                                  className="px-1.5 py-0.2 rounded text-[8.5px] border flex items-center gap-0.5 leading-tight bg-emerald-50 text-emerald-800 border-emerald-200 font-bold"
-                                  title={`Plazo / Fecha: ${item.dateLabel}`}
-                                >
-                                  <Calendar className="w-2.5 h-2.5 opacity-80" />
-                                  <span>{item.dateLabel}</span>
-                                </span>
-
-                                <span className="text-[8.5px] font-bold text-gray-500 shrink-0">
-                                  ⏱️ {item.durationHours}h
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Title / Description */}
-                            <div>
-                              <h4 className="font-bold text-[10.5px] text-[#324354] leading-tight line-clamp-2 group-hover:text-blue-900 transition-colors">
-                                {item.title}
-                              </h4>
-                            </div>
-
-                            {/* Footer Line: Machine & Plant + Status Badge */}
-                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-100 mt-0.5">
-                              <div className="flex items-center gap-1 text-[9px] text-gray-500 font-medium min-w-0 flex-1 truncate">
-                                <span className="shrink-0">🏭</span>
-                                <span className="font-semibold text-gray-700 shrink-0">{item.planta || 'FIRPLAK'}</span>
-                                {item.maquina && (
-                                  <>
-                                    <span className="text-gray-300">•</span>
-                                    <span className="truncate text-gray-500">{item.maquina}</span>
-                                  </>
-                                )}
-                              </div>
-
-                              <div className="shrink-0 flex items-center gap-1">
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
-                                  item.status === 'Resuelta' || item.status === 'Completado'
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                    : item.status === 'En Proceso'
-                                    ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                    : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'
-                                }`}>
-                                  {item.status === 'Resuelta' || item.status === 'Completado' ? '🟢 ' + item.status :
-                                   item.status === 'En Proceso' ? '🟡 ' + item.status :
-                                   '🔴 ' + item.status}
-                                </span>
-                                <Eye className="w-3 h-3 text-gray-400 group-hover:text-[#324354] transition-colors" />
-                              </div>
-                            </div>
-                          </div>
-                        ))
-                      )}
+                      ) : <>{plannerColumns.hoy.slice(0, limiteMT.hoy).map(item => tarjetaMT(item, 'hover:border-[#324354]/40'))}{verMasMT('hoy', plannerColumns.hoy.length)}</>}
                     </div>
                   </div>
 
-                  {/* COLUMNA 3: PRÓXIMAS */}
-                  <div className="w-[88vw] sm:w-[340px] md:w-full shrink-0 min-w-[280px] md:min-w-0 snap-align-start flex flex-col bg-slate-100/90 rounded-2xl border border-sky-200 shadow-2xs overflow-hidden">
-                    <div className="px-3 py-2 bg-sky-100/90 border-b border-sky-200 flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="w-2 h-2 rounded-full bg-sky-600"></span>
-                        <h3 className="font-bold text-xs text-sky-950">Próximas</h3>
+                  {/* COLUMNA 3: PRÓXIMAS (separadas por día con su carga) */}
+                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-sky-200 shadow-2xs overflow-hidden">
+                    <div className="px-3 py-2 bg-sky-100/90 border-b border-sky-200 flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-2 h-2 rounded-full bg-sky-600 shrink-0"></span>
+                        <h3 className="font-bold text-xs text-sky-950 shrink-0">Próximas</h3>
+                        {cargaSeccionMT(plannerColumns.proximas, gruposPorDiaMT(plannerColumns.proximas).length)}
                       </div>
-                      <span className="px-1.5 py-0.2 bg-sky-600 text-white text-[10px] font-black rounded-full shadow-2xs">
+                      <span className="px-1.5 py-0.2 bg-sky-600 text-white text-[10px] font-black rounded-full shadow-2xs shrink-0">
                         {plannerColumns.proximas.length}
                       </span>
                     </div>
-                    <div className="p-2 flex flex-col gap-2 overflow-y-auto max-h-[calc(100vh-210px)] min-h-[460px] scrollbar-thin">
+                    {/* Mientras se arrastra: días a los que se puede llevar la tarjeta */}
+                    {arrastreMT && (
+                      <div className="px-2 pt-2 pb-1 bg-white/80 border-b border-sky-200 shrink-0">
+                        <p className="text-[9px] font-black uppercase tracking-wide text-[#324354] mb-1">Soltar en un día</p>
+                        <div className="grid grid-cols-7 gap-1">
+                          {Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + i + 1); return d; }).map(d => {
+                            const iso = isoDiaMT(d);
+                            const horas = [...plannerColumns.hoy, ...plannerColumns.proximas].filter(x => isoDiaMT(x.rawTimestamp) === iso).reduce((t, x) => t + (x.durationHours || 0), 0);
+                            const pct = Math.round((horas / plannerStats.capacityBase) * 100);
+                            const sobre = diaSobreMT === iso;
+                            return (
+                              <div key={iso} {...zonaDiaMT(iso)} onDragLeave={() => { if (diaSobreMT === iso) setDiaSobreMT(null); }}
+                                title={`${d.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}: ${horas.toFixed(1)} h (${pct}%)`}
+                                className={`rounded-lg border text-center py-1 leading-tight transition-all ${sobre ? 'bg-[#324354] text-white border-[#324354] scale-105' : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'}`}>
+                                <div className="text-[8.5px] font-black uppercase">{d.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')}</div>
+                                <div className="text-[10px] font-black">{d.getDate()}</div>
+                                <div className={`text-[8px] font-bold ${sobre ? 'text-white/80' : pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-emerald-700'}`}>{pct}%</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    <div className="p-2 flex flex-col gap-2 overflow-y-auto flex-1 min-h-0 scrollbar-thin">
                       {plannerColumns.proximas.length === 0 ? (
                         <div className="py-12 px-2 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
                           <p className="text-[11px] font-bold text-gray-500">Sin tareas próximas</p>
                         </div>
-                      ) : (
-                        plannerColumns.proximas.map(item => (
-                          <div
-                            key={item.id}
-                            onClick={() => {
-                              if (item.type === 'correctivo') {
-                                handleOpenCorrectivoDetail(item.data as CorrectiveRecord);
-                              } else {
-                                handleOpenPreventivoExecution(item.data as MaintenanceTask);
-                              }
-                            }}
-                            className="bg-white rounded-xl p-2.5 border border-[#e2ded5] shadow-2xs hover:shadow-md hover:border-sky-300 transition-all flex flex-col gap-1.5 group relative cursor-pointer select-none"
-                            title="Haz clic para abrir el detalle, modificar información o cerrar la orden"
-                          >
-                            {/* Top Line: Tag Badge, Date/Deadline & Duration */}
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className={`px-1.5 py-0.5 rounded text-[8.5px] font-medium font-mono border tracking-tight leading-tight truncate max-w-[95px] ${
-                                  item.type === 'correctivo'
-                                    ? 'bg-rose-50/60 text-rose-700/80 border-rose-200/60'
-                                    : 'bg-slate-100 text-slate-500 border-slate-200/80'
-                                }`}
-                                title={item.cleanCode}
-                              >
-                                [{item.cleanCode}]
+                      ) : gruposPorDiaMT(plannerColumns.proximas).map(g => {
+                        const pct = Math.round((g.horas / plannerStats.capacityBase) * 100);
+                        const barra = pct > 100 ? 'bg-rose-500' : pct >= 85 ? 'bg-amber-500' : 'bg-emerald-500';
+                        const texto = pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-emerald-700';
+                        return (
+                          <div key={g.iso} {...zonaDiaMT(g.iso)}
+                            className={`flex flex-col gap-2 rounded-lg transition-all ${arrastreMT && diaSobreMT === g.iso ? 'ring-2 ring-[#324354] bg-[#324354]/5' : ''}`}>
+                            {/* Separador del día con su carga */}
+                            <div className="flex items-center gap-1.5 pt-1" title={`Carga del ${g.fecha.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}: ${g.horas.toFixed(1)} h de ${plannerStats.capacityBase} h`}>
+                              <span className="text-[9.5px] font-black uppercase tracking-wide text-[#324354] whitespace-nowrap">
+                                {g.fecha.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')} {g.fecha.getDate()} {g.fecha.toLocaleDateString('es-CO', { month: 'short' }).replace('.', '')}
                               </span>
-
-                              <div className="flex items-center gap-1 shrink-0">
-                                <span
-                                  className="px-1.5 py-0.2 rounded text-[8.5px] border flex items-center gap-0.5 leading-tight bg-sky-50 text-sky-800 border-sky-200 font-medium"
-                                  title={`Plazo / Fecha: ${item.dateLabel}`}
-                                >
-                                  <Calendar className="w-2.5 h-2.5 opacity-80" />
-                                  <span>{item.dateLabel}</span>
-                                </span>
-
-                                <span className="text-[8.5px] font-bold text-gray-500 shrink-0">
-                                  ⏱️ {item.durationHours}h
-                                </span>
+                              <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden min-w-[30px]">
+                                <div className={`h-full ${barra}`} style={{ width: `${Math.min(100, pct)}%` }} />
                               </div>
+                              <span className={`text-[9.5px] font-black whitespace-nowrap ${texto}`}>{pct}% ({g.horas.toFixed(1)}h)</span>
                             </div>
-
-                            {/* Title / Description */}
-                            <div>
-                              <h4 className="font-bold text-[10.5px] text-[#324354] leading-tight line-clamp-2 group-hover:text-blue-900 transition-colors">
-                                {item.title}
-                              </h4>
-                            </div>
-
-                            {/* Footer Line: Machine & Plant + Status Badge */}
-                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-gray-100 mt-0.5">
-                              <div className="flex items-center gap-1 text-[9px] text-gray-500 font-medium min-w-0 flex-1 truncate">
-                                <span className="shrink-0">🏭</span>
-                                <span className="font-bold text-[#324354] font-mono shrink-0">{obtenerCodigoPlanta(item.planta, plantasNomenclatura)}</span>
-                                {item.maquina && (
-                                  <>
-                                    <span className="text-gray-300">•</span>
-                                    <span className="truncate text-gray-500">{item.maquina}</span>
-                                  </>
-                                )}
-                              </div>
-
-                              <div className="shrink-0 flex items-center gap-1">
-                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
-                                  item.status === 'Resuelta' || item.status === 'Completado'
-                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                    : item.status === 'En Proceso'
-                                    ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                    : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'
-                                }`}>
-                                  {item.status === 'Resuelta' || item.status === 'Completado' ? '🟢 ' + item.status :
-                                   item.status === 'En Proceso' ? '🟡 ' + item.status :
-                                   '🔴 ' + item.status}
-                                </span>
-                                <Eye className="w-3 h-3 text-gray-400 group-hover:text-[#324354] transition-colors" />
-                              </div>
-                            </div>
+                            {g.items.map(item => tarjetaMT(item, 'hover:border-sky-300'))}
                           </div>
-                        ))
-                      )}
+                        );
+                      })}
                     </div>
                   </div>
 
                   {/* COLUMNA 4: COMPLETADAS */}
-                  <div className="w-[88vw] sm:w-[340px] md:w-full shrink-0 min-w-[280px] md:min-w-0 snap-align-start flex flex-col bg-slate-100/90 rounded-2xl border border-emerald-200 shadow-2xs overflow-hidden">
+                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-emerald-200 shadow-2xs overflow-hidden">
                     <div className="px-3 py-2 bg-emerald-100/90 border-b border-emerald-200 flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
@@ -6984,13 +7026,13 @@ export default function GestionMantenimientoPage() {
                         {plannerColumns.completadas.length}
                       </span>
                     </div>
-                    <div className="p-2 flex flex-col gap-2 overflow-y-auto max-h-[calc(100vh-210px)] min-h-[460px] scrollbar-thin">
+                    <div className="p-2 flex flex-col gap-2 overflow-y-auto flex-1 min-h-0 scrollbar-thin">
                       {plannerColumns.completadas.length === 0 ? (
                         <div className="py-12 px-2 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
                           <p className="text-[11px] font-bold text-gray-500">Aún no hay completadas</p>
                         </div>
                       ) : (
-                        plannerColumns.completadas.map(item => (
+                        plannerColumns.completadas.slice(0, limiteMT.completadas).map(item => (
                           <div
                             key={item.id}
                             onClick={() => {
@@ -7053,6 +7095,7 @@ export default function GestionMantenimientoPage() {
                           </div>
                         ))
                       )}
+                      {verMasMT('completadas', plannerColumns.completadas.length)}
                     </div>
                   </div>
 
@@ -7097,7 +7140,7 @@ export default function GestionMantenimientoPage() {
                       setPreventivoFrecuencia('Todas');
                       setPreventivoTurno('Todos');
                     }}
-                    className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1"
+                    className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1 whitespace-nowrap"
                   >
                     Limpiar Filtros
                   </button>
@@ -7806,15 +7849,15 @@ export default function GestionMantenimientoPage() {
             
             {/* Filter Bar for Órdenes de Trabajo */}
             <div className="bg-white rounded-3xl p-5 border border-[#e2ded5] shadow-xs flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-3 flex-wrap">
-                  <h3 className="font-bold text-[#324354] text-sm sm:text-base flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap min-[1200px]:flex-nowrap">
+                <div className="flex items-center gap-2 flex-wrap min-[1200px]:flex-nowrap min-w-0">
+                  <h3 className="font-bold text-[#324354] text-sm sm:text-base flex items-center gap-2 whitespace-nowrap" title={`${filteredHistoryRows.length} registros`}>
                     <Filter className="w-4 h-4 text-[#7B8E90]" />
-                    <span>Órdenes de Trabajo ({filteredHistoryRows.length} registros)</span>
+                    <span>Órdenes de Trabajo ({filteredHistoryRows.length})</span>
                   </h3>
 
                   {/* Resumen dinámico de órdenes generadas (Ayer / Hoy) */}
-                  <div className="flex items-center gap-2 px-3 py-1.5 bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl text-xs text-[#324354] shadow-2xs">
+                  <div className="flex items-center gap-2 px-2.5 py-1 bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl text-xs text-[#324354] shadow-2xs whitespace-nowrap">
                     <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-xl border border-[#e2ded5] text-[11px] font-semibold text-[#7B8E90]">
                       <button
                         type="button"
@@ -7842,7 +7885,7 @@ export default function GestionMantenimientoPage() {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2 text-[11.5px] font-medium text-[#324354] flex-wrap">
+                    <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[#324354] flex-wrap min-[1200px]:flex-nowrap">
                       <span>
                         <strong className="text-emerald-700 font-bold">Preventivas:</strong>{' '}
                         {activeHistorySummary.preventivas}
@@ -7865,7 +7908,7 @@ export default function GestionMantenimientoPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap shrink-0">
                   {/* + Correctivo Button */}
                   <button
                     type="button"
@@ -7891,10 +7934,11 @@ export default function GestionMantenimientoPage() {
                   {/* Exportar Excel */}
                   <button
                     onClick={handleDownloadHistorialExcel}
-                    className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-xl text-xs hover:bg-emerald-800 transition-all shadow-xs cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-700 text-white font-bold rounded-xl text-xs hover:bg-emerald-800 transition-all shadow-xs cursor-pointer whitespace-nowrap"
+                    title="Exportar a Excel"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Exportar Excel</span>
+                    <span>Excel</span>
                   </button>
 
                   {/* Refrescar / Actualizar Datos */}
@@ -7922,7 +7966,7 @@ export default function GestionMantenimientoPage() {
                       setHistorySortAsc(false);
                       setHistoryPage(1);
                     }}
-                    className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1"
+                    className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1 whitespace-nowrap"
                   >
                     Limpiar Filtros
                   </button>
@@ -8464,7 +8508,7 @@ export default function GestionMantenimientoPage() {
         {/* Configuración: primero los turnos de la semana (actual y próxima), después la cuadrilla y lo demás */}
         {activeTab === 'configuracion' && (
           <div className="w-full mb-4 animate-in fade-in duration-300">
-            <TurnosSemanales technicians={technicians} userEmail={userEmail} onTechsUpdated={fetchData} onDistribucion={setPctProduccionHoy} />
+            <TurnosSemanales technicians={technicians} userEmail={userEmail} onTechsUpdated={fetchData} onDistribucion={setPctProduccionHoy} onPrevista={setPrevistaSemana} semana={semanaConfig} onSemana={setSemanaConfig} />
           </div>
         )}
 
@@ -8474,7 +8518,7 @@ export default function GestionMantenimientoPage() {
             {/* ========================================================================= */}
             {/* SECCIÓN 1: PLANIFICACIÓN DE CUADRILLA, HORARIOS Y TURNOS (FUSIÓN TOTAL)   */}
             {/* ========================================================================= */}
-            <MatrizHorariosTurnos technicians={technicians} onTechsUpdated={fetchData} pctProduccion={pctProduccionHoy} />
+            <MatrizHorariosTurnos technicians={technicians} onTechsUpdated={fetchData} pctProduccion={pctProduccionHoy} prevista={previstaSemana} semana={semanaConfig} onSemana={setSemanaConfig} />
 
             {/* Especialidades de cada técnico (varias), aparte de la cuadrilla */}
             <EspecialidadesTecnicos technicians={technicians} plantas={plantasNomenclatura} onTechsUpdated={fetchData} />
@@ -10965,38 +11009,61 @@ export default function GestionMantenimientoPage() {
 
       {/* Modal: Report Corrective Maintenance */}
       {showCorrectivoModal && (
-        <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 md:p-6 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in">
-          <div 
-            className="bg-white rounded-3xl p-5 sm:p-7 md:p-8 max-w-2xl lg:max-w-3xl w-full shadow-2xl border border-[#e2ded5] max-h-[90vh] overflow-y-auto my-auto relative"
+        // Reportar correctivo (28/11/2026): mismo formato que el Detalle de Mantenimiento Correctivo (ancho completo,
+        // máquina y falla a la izquierda, "Gestión y Planificación de Cierre" a la derecha)
+        <div className="fixed inset-0 z-[10000] flex items-stretch justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in">
+          <div
+            className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-6 w-full max-w-[1800px] h-full shadow-2xl border border-[#e2ded5] overflow-y-auto relative"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-[#e2ded5] mb-5">
-              <div>
-                <h3 className="text-lg sm:text-xl font-bold text-[#324354] leading-tight">
-                  Reportar Mantenimiento Correctivo / Anomalía
-                </h3>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Registra una avería o falla operativa para asignación y seguimiento técnico.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCorrectivoModal(false)}
-                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center cursor-pointer transition-colors shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            <form onSubmit={handleAddCorrectivoSubmit} className="flex flex-col gap-4 sm:gap-5 lg:grid lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-x-6 lg:gap-y-5 lg:content-start">
 
-            <form onSubmit={handleAddCorrectivoSubmit} className="flex flex-col gap-4">
-              
-              {/* 1. Máquinas y Equipos (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Máquinas y Equipos <span className="text-rose-600">*</span>
-                </label>
+              {/* Encabezado (igual al detalle) */}
+              <div className="flex items-start justify-between border-b border-[#e2ded5] pb-4 lg:col-span-2">
+                <div className="flex flex-col gap-1.5 pr-4">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-1 font-mono font-bold rounded-lg text-xs border bg-rose-50 text-rose-800 border-rose-200">#NUEVO</span>
+                    <span className="px-2.5 py-1 bg-[#F6F3EE] rounded-lg border border-[#e2ded5] text-xs font-semibold text-gray-700 flex items-center gap-1.5">
+                      <Building2 className="w-3.5 h-3.5 text-[#7B8E90]" />
+                      <span className="font-bold text-[#324354]">{obtenerCodigoPlanta(newCorrectivoForm.planta, plantasNomenclatura)}</span>
+                      <span className="text-gray-400">·</span>
+                      <span>{plantasNomenclatura.find(p => p.codigo === obtenerCodigoPlanta(newCorrectivoForm.planta, plantasNomenclatura))?.nombre_oficial || newCorrectivoForm.planta}</span>
+                    </span>
+                    <span className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                      newCorrectivoForm.prioridad === 'Alta' ? 'bg-rose-100 text-rose-700 border border-rose-200' :
+                      newCorrectivoForm.prioridad === 'Media' ? 'bg-amber-100 text-amber-800 border border-amber-200' :
+                      'bg-blue-100 text-blue-700 border border-blue-200'
+                    }`}>
+                      Prioridad {newCorrectivoForm.prioridad}
+                    </span>
+                  </div>
+                  <h3 className="text-lg sm:text-xl font-black text-[#324354] leading-snug mt-1 flex items-center gap-2">
+                    <Wrench className="w-5 h-5 text-[#324354]" />
+                    <span>Reportar Mantenimiento Correctivo</span>
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCorrectivoModal(false)}
+                  className="p-2 text-gray-400 hover:text-gray-700 hover:bg-gray-100 rounded-full transition-colors cursor-pointer shrink-0"
+                  title="Cerrar ventana"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Izquierda: máquina, planta, síntoma y fotos del reporte */}
+              <div className="bg-[#F6F3EE] p-4 sm:p-5 rounded-2xl border border-[#e2ded5] flex flex-col gap-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <Cpu className="w-4 h-4 text-[#324354]" />
+                    <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Máquina / Equipo <span className="text-rose-600">*</span></span>
+                  </div>
+                  <div className="text-[11px] text-gray-500 font-medium">
+                    Reporta: <span className="font-bold text-gray-700">{new Date().toLocaleDateString('es-CO')}</span>
+                  </div>
+                </div>
                 <MachineSearchAutocomplete
                   id="correctivo-modal-maquina"
                   value={newCorrectivoForm.maquina}
@@ -11009,205 +11076,288 @@ export default function GestionMantenimientoPage() {
                     }));
                   }}
                   placeholder="Buscar o seleccionar equipo por nombre, código o proceso..."
+                  className="!bg-white !border-gray-200 shadow-2xs"
                   required
                 />
-              </div>
 
-              {/* 2. Planta (Código Corto) (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Planta (Código Corto) <span className="text-rose-600">*</span>
-                </label>
-                <select
-                  value={obtenerCodigoPlanta(newCorrectivoForm.planta, plantasNomenclatura)}
-                  onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, planta: e.target.value }))}
-                  className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-300 text-sm font-semibold text-[#324354] focus:outline-none focus:ring-2 focus:ring-[#324354]"
-                >
-                  {plantasNomenclatura.filter(p => p.activo !== false).map(p => (
-                    <option key={p.codigo} value={p.codigo}>
-                      {p.codigo} - {p.nombre_oficial}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 3. Descripción de la Avería / Síntoma (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Descripción de la Avería / Síntoma <span className="text-rose-600">*</span>
-                </label>
-                <textarea
-                  value={newCorrectivoForm.sintoma}
-                  onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, sintoma: e.target.value }))}
-                  placeholder="Describe detalladamente la anomalía detectada, ruido, fuga o falla de funcionamiento..."
-                  required
-                  rows={3}
-                  className="w-full p-3 bg-[#F6F3EE] rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#324354]"
-                />
-              </div>
-
-              {/* 4. Nivel de Prioridad (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Nivel de Prioridad <span className="text-rose-600">*</span>
-                </label>
-                <select
-                  value={newCorrectivoForm.prioridad}
-                  onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, prioridad: e.target.value as any }))}
-                  className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-300 text-sm font-semibold text-[#324354] focus:outline-none focus:ring-2 focus:ring-[#324354]"
-                >
-                  <option value="Alta">🚨 Alta (Crítica)</option>
-                  <option value="Media">⚠️ Media</option>
-                  <option value="Baja">ℹ️ Baja</option>
-                </select>
-              </div>
-
-              {/* 5. Técnico Asignado (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Técnico Asignado
-                </label>
-                <select
-                  value={newCorrectivoForm.tecnico_asignado}
-                  onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, tecnico_asignado: e.target.value }))}
-                  className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-300 text-sm font-semibold text-[#324354] focus:outline-none focus:ring-2 focus:ring-[#324354]"
-                >
-                  <option value="">Seleccionar técnico...</option>
-                  {technicians.filter(t => t.id !== 9999).map(t => (
-                    <option key={t.id} value={t.name}>{t.name}</option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 6. Plazo / Fecha Cierre (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Plazo / Fecha Cierre
-                </label>
-                <input
-                  type="date"
-                  value={newCorrectivoForm.fecha_limite}
-                  onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, fecha_limite: e.target.value }))}
-                  className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-300 text-sm font-semibold text-[#324354] focus:outline-none focus:ring-2 focus:ring-[#324354]"
-                />
-              </div>
-
-              {/* 7. Acción Correctiva Preliminar (1 campo por renglón) */}
-              <div>
-                <label className="text-xs font-bold text-gray-600 uppercase block mb-1">
-                  Acción Correctiva Preliminar
-                </label>
-                <textarea
-                  value={newCorrectivoForm.accion_tomada}
-                  onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, accion_tomada: e.target.value }))}
-                  placeholder="Acciones tomadas para mitigar o reparar la falla (opcional)..."
-                  rows={2}
-                  className="w-full p-3 bg-[#F6F3EE] rounded-xl border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#324354]"
-                />
-              </div>
-
-              {/* 8. Adjuntar Fotos de Evidencia (Máximo 4) */}
-              <div className="p-4 bg-[#F6F3EE] rounded-2xl border border-gray-200 flex flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-gray-700 uppercase tracking-wide flex items-center gap-1.5">
-                    <Camera className="w-4 h-4 text-[#7B8E90]" />
-                    <span>Fotos de Evidencia (Máximo 4)</span>
-                  </label>
-                  <span className="text-[11px] text-gray-500 font-bold bg-white px-2 py-0.5 rounded-md border border-gray-200">
-                    {newCorrectivoForm.fotos?.length || 0}/4 adjuntadas
+                <div>
+                  <span className="text-xs font-bold text-[#324354] uppercase tracking-wider block mb-1">
+                    Planta <span className="text-rose-600">*</span>
                   </span>
+                  <select
+                    value={obtenerCodigoPlanta(newCorrectivoForm.planta, plantasNomenclatura)}
+                    onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, planta: e.target.value }))}
+                    className="w-full px-3 py-2.5 bg-white rounded-xl border border-gray-200 text-xs sm:text-sm font-semibold text-[#324354] focus:outline-none focus:border-[#324354] shadow-2xs cursor-pointer"
+                  >
+                    {plantasNomenclatura.filter(p => p.activo !== false).map(p => (
+                      <option key={p.codigo} value={p.codigo}>
+                        {p.codigo} - {p.nombre_oficial}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
-                {(newCorrectivoForm.fotos?.length || 0) < 4 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowCorrectivoLiveCamera(true)}
-                      className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-[#324354] hover:bg-[#253341] text-white font-bold rounded-xl text-xs sm:text-sm shadow-xs cursor-pointer transition-all active:scale-95"
-                    >
-                      <Camera className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span>Tomar Foto</span>
-                    </button>
+                <div>
+                  <span className="text-xs font-bold text-[#324354] uppercase tracking-wider block mb-1">
+                    Síntoma / Falla Detectada <span className="text-rose-600">*</span>
+                  </span>
+                  <p className="text-[11px] font-semibold text-amber-700 mb-1.5">
+                    Detalle lo más que pueda: entre más información, más fácil y rápida es la reparación.
+                  </p>
+                  <TextareaDiferida
+                    value={newCorrectivoForm.sintoma}
+                    onValueChange={(v) => setNewCorrectivoForm(prev => ({ ...prev, sintoma: v }))}
+                    dictado
+                    placeholder={"Describa la falla con el mayor detalle posible: qué pasa, desde cuándo, en qué parte del equipo, ruidos, fugas, olores, alarmas o códigos de error…\n\nAgregue también recomendaciones para ejecutar el correctivo o posibles soluciones (repuestos, herramientas, precauciones, cómo se resolvió antes)."}
+                    required
+                    rows={5}
+                    className="w-full p-3.5 bg-white rounded-xl border border-gray-200 shadow-2xs text-xs sm:text-sm text-gray-800 leading-relaxed font-medium focus:outline-none focus:border-[#324354]"
+                  />
+                </div>
 
-                    <button
-                      type="button"
-                      onClick={() => correctivoFileInputRef.current?.click()}
-                      className="w-full flex items-center justify-center gap-2 py-3 px-4 bg-white hover:bg-slate-100 text-[#324354] font-bold rounded-xl text-xs sm:text-sm border border-gray-300 shadow-xs cursor-pointer transition-all active:scale-95"
-                    >
-                      <ImageIcon className="w-4 h-4 text-[#7B8E90] shrink-0" />
-                      <span>Adjuntar Archivo</span>
-                    </button>
+                {/* Evidencia fotográfica del reporte (máximo 4) */}
+                <div className="pt-1 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-gray-600 uppercase flex items-center gap-1.5 whitespace-nowrap min-w-0" title="Máximo 4 fotos">
+                      <Camera className="w-3.5 h-3.5 text-[#7B8E90] shrink-0" /> Evidencia Fotográfica<span className="hidden sm:inline">&nbsp;(máximo 4)</span>
+                    </span>
+                    <span className="text-[11px] text-gray-500 font-bold bg-white px-2 py-0.5 rounded-md border border-gray-200">
+                      {newCorrectivoForm.fotos?.length || 0}/4
+                    </span>
                   </div>
-                ) : (
-                  <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center gap-2 justify-center">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Límite de 4 fotos alcanzado (4/4).</span>
-                  </div>
-                )}
-
-                <input
-                  ref={correctivoFileInputRef}
-                  type="file"
-                  accept="image/*,.png,.jpg,.jpeg,.webp"
-                  multiple
-                  onChange={handlePhotoSelect}
-                  style={{ display: 'none' }}
-                />
-
-                {/* Miniaturas de fotos */}
-                {newCorrectivoForm.fotos && newCorrectivoForm.fotos.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-gray-200">
-                    {newCorrectivoForm.fotos.map((foto, index) => (
-                      <div key={index} className="relative bg-white p-1.5 rounded-xl border border-gray-200 flex flex-col gap-1.5 shadow-2xs">
-                        <div className="relative w-full h-24 rounded-lg overflow-hidden border border-gray-200">
-                          <img src={foto} alt={`Evidencia ${index + 1}`} className="w-full h-full object-cover" />
-                          <span className="absolute bottom-0 left-0 right-0 bg-[#324354]/90 text-[8.5px] text-white text-center font-bold py-0.5">
-                            {index === 0 ? 'Foto 1 (Principal)' : `Foto ${index + 1}`}
-                          </span>
+                  {(newCorrectivoForm.fotos?.length || 0) < 4 ? (
+                    <div className="flex gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setShowCorrectivoLiveCamera(true)}
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-[#324354] hover:bg-[#253341] text-white font-bold rounded-xl text-xs shadow-xs cursor-pointer transition-all active:scale-95"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>Tomar Foto</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => correctivoFileInputRef.current?.click()}
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-slate-100 text-[#324354] font-bold rounded-xl text-xs border border-gray-300 shadow-xs cursor-pointer transition-all active:scale-95"
+                      >
+                        <ImageIcon className="w-3.5 h-3.5 text-[#7B8E90] shrink-0" />
+                        <span>Adjuntar Archivo</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-800 flex items-center gap-2 justify-center">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Límite de 4 fotos alcanzado (4/4).</span>
+                    </div>
+                  )}
+                  <input
+                    ref={correctivoFileInputRef}
+                    type="file"
+                    accept="image/*,.png,.jpg,.jpeg,.webp"
+                    multiple
+                    onChange={(e) => {
+                      const files = e.target.files;
+                      if (files && files.length === 1 && (newCorrectivoForm.fotos?.length || 0) < 4) {
+                        const reader = new FileReader();
+                        reader.onload = () => { if (typeof reader.result === 'string') setAnnotatingCorrectivoImage({ src: reader.result }); };
+                        reader.readAsDataURL(files[0]);
+                        e.target.value = '';
+                        return;
+                      }
+                      void handlePhotoSelect(e);
+                    }}
+                    style={{ display: 'none' }}
+                  />
+                  {newCorrectivoForm.fotos && newCorrectivoForm.fotos.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {newCorrectivoForm.fotos.map((foto, index) => (
+                        <div key={index} className="relative bg-white p-1.5 rounded-xl border border-gray-200 flex flex-col gap-1.5 shadow-2xs">
+                          <div className="relative w-full h-24 rounded-lg overflow-hidden border border-gray-200">
+                            <img src={foto} alt={`Evidencia ${index + 1}`} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0 left-0 right-0 bg-[#324354]/90 text-[8.5px] text-white text-center font-bold py-0.5">
+                              {index === 0 ? 'Foto 1 (Principal)' : `Foto ${index + 1}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNewCorrectivoForm(prev => ({
+                                  ...prev,
+                                  fotos: prev.fotos.filter((_, i) => i !== index)
+                                }));
+                              }}
+                              className="absolute top-1 right-1 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full transition-all cursor-pointer shadow-2xs"
+                              title="Eliminar foto"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                           <button
                             type="button"
-                            onClick={() => {
-                              setNewCorrectivoForm(prev => ({
-                                ...prev,
-                                fotos: prev.fotos.filter((_, i) => i !== index)
-                              }));
-                            }}
-                            className="absolute top-1 right-1 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full transition-all cursor-pointer shadow-2xs"
-                            title="Eliminar foto"
+                            onClick={() => setAnnotatingCorrectivoImage({ src: foto, index })}
+                            className="flex items-center justify-center gap-1 py-1 px-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg text-[11px] border border-rose-200 cursor-pointer transition-colors"
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <Edit3 className="w-3 h-3" />
+                            <span>Señalar en Rojo</span>
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setAnnotatingCorrectivoImage({ src: foto, index })}
-                          className="flex items-center justify-center gap-1 py-1 px-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg text-[11px] border border-rose-200 cursor-pointer transition-colors"
-                        >
-                          <Edit3 className="w-3 h-3" />
-                          <span>Señalar en Rojo</span>
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {/* Botones de Acción */}
-              <div className="flex gap-3 pt-3 border-t border-gray-200">
-                <button
-                  type="button"
-                  onClick={() => setShowCorrectivoModal(false)}
-                  className="flex-1 py-3 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs sm:text-sm hover:bg-gray-200 cursor-pointer transition-all"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={uploadingPhotos}
-                  className="flex-1 py-3 bg-[#324354] text-white font-bold rounded-xl text-xs sm:text-sm hover:bg-[#324354]/90 cursor-pointer transition-all shadow-xs disabled:opacity-50"
-                >
-                  Reportar Correctivo
-                </button>
+              {/* Derecha: Gestión y Planificación de Cierre (mismos campos y orden que el detalle) */}
+              <div className="flex flex-col gap-4 min-w-0 border-t border-[#e2ded5] pt-4 lg:border-t-0 lg:pt-0">
+                <h4 className="text-xs font-black text-[#324354] uppercase tracking-wider flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-[#7B8E90]" />
+                  <span>Gestión y Planificación de Cierre</span>
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Técnico Responsable */}
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
+                      <User className="w-3.5 h-3.5 text-[#324354]" />
+                      <span>Técnico Responsable</span>
+                    </label>
+                    <select
+                      value={newCorrectivoForm.tecnico_asignado}
+                      onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, tecnico_asignado: e.target.value }))}
+                      className="w-full px-3 py-2.5 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs sm:text-sm font-semibold text-[#324354] focus:outline-none focus:border-[#324354] transition-all cursor-pointer"
+                    >
+                      <option value="">⚠️ Sin asignar</option>
+                      {technicians.filter(t => t.id !== 9999 && t.name).map(t => (
+                        <option key={t.id} value={t.name}>👤 {t.name} ({getTurnoLabel(t.turno)})</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Estado (un correctivo nuevo siempre nace Abierto) */}
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#324354]" />
+                      <span>Estado del Mantenimiento</span>
+                    </label>
+                    <div className="w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold bg-rose-50 text-rose-800 border-rose-300 flex items-center justify-between" title="Todo correctivo nuevo queda Abierto">
+                      <span>🔴 Abierta</span>
+                      <Lock className="w-3.5 h-3.5 text-rose-300" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {/* Plazo / Fecha de Cierre */}
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-[#324354]" />
+                      <span>Plazo / Fecha de Cierre</span>
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="date"
+                        value={newCorrectivoForm.fecha_limite}
+                        onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, fecha_limite: e.target.value }))}
+                        className="flex-1 min-w-0 px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs sm:text-sm font-semibold text-[#324354] focus:outline-none focus:border-[#324354]"
+                      />
+                      {newCorrectivoForm.fecha_limite && (
+                        <button
+                          type="button"
+                          onClick={() => setNewCorrectivoForm(prev => ({ ...prev, fecha_limite: '' }))}
+                          className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-xl text-xs font-semibold cursor-pointer"
+                        >
+                          Limpiar
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex gap-1.5 mt-1.5">
+                      {[['Hoy', 0], ['+3 días', 3], ['+7 días', 7]].map(([etq, dias]) => (
+                        <button
+                          key={etq as string}
+                          type="button"
+                          onClick={() => {
+                            const d = new Date(); d.setDate(d.getDate() + (dias as number));
+                            const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                            setNewCorrectivoForm(prev => ({ ...prev, fecha_limite: iso }));
+                          }}
+                          className="text-[10px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-0.5 rounded-md font-semibold cursor-pointer"
+                        >
+                          {etq}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Nivel de Prioridad */}
+                  <div>
+                    <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#324354]" />
+                      <span>Nivel de Prioridad / Criticidad <span className="text-rose-600">*</span></span>
+                    </label>
+                    <select
+                      value={newCorrectivoForm.prioridad}
+                      onChange={(e) => setNewCorrectivoForm(prev => ({ ...prev, prioridad: e.target.value as any }))}
+                      className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold focus:outline-none cursor-pointer ${
+                        newCorrectivoForm.prioridad === 'Alta' ? 'bg-rose-50 text-rose-700 border-rose-300' :
+                        newCorrectivoForm.prioridad === 'Media' ? 'bg-amber-50 text-amber-800 border-amber-300' :
+                        'bg-blue-50 text-blue-700 border-blue-300'
+                      }`}
+                    >
+                      <option value="Alta">🚨 Alta (Crítica)</option>
+                      <option value="Media">⚠️ Media</option>
+                      <option value="Baja">ℹ️ Baja</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Tiempos: estimado (obligatorio, 30 min por defecto) y real (se pide al cerrar) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <TiempoEjecucionInput
+                    etiqueta="Tiempo estimado de ejecución (min)"
+                    mensajeFalta="Ponga el tiempo estimado en minutos."
+                    value={nuevoCorrMin}
+                    onChange={v => { setNuevoCorrMin(v); if (Number(v) > 0) setFaltaTiempoNuevoCorr(false); }}
+                    falta={faltaTiempoNuevoCorr}
+                  />
+                  <div title="El tiempo real se escribe al cerrar la orden (estado Resuelta)">
+                    <span className="text-xs font-bold text-gray-700 block mb-1.5">Tiempo real de ejecución</span>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs sm:text-sm font-bold text-[#324354]">
+                      <Clock className="w-3.5 h-3.5 text-gray-400" /> Se pide al cerrar la orden
+                    </span>
+                  </div>
+                </div>
+
+                {/* Acción Correctiva (mismo campo que en el detalle) */}
+                <div>
+                  <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#324354]" />
+                    <span>Acción Correctiva Realizada / Diagnóstico Técnico <span className="font-medium text-gray-400">(opcional)</span></span>
+                  </label>
+                  <TextareaDiferida
+                    rows={2}
+                    value={newCorrectivoForm.accion_tomada}
+                    onValueChange={(v) => setNewCorrectivoForm(prev => ({ ...prev, accion_tomada: v }))}
+                    placeholder="Acciones tomadas o a realizar para reparar la falla (opcional)..."
+                    className="w-full px-3.5 py-3 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs sm:text-sm text-gray-800 focus:outline-none focus:border-[#324354]"
+                  />
+                </div>
+
+                {/* Botones */}
+                <div className="flex gap-3 pt-3 border-t border-gray-200">
+                  <button
+                    type="button"
+                    onClick={() => setShowCorrectivoModal(false)}
+                    className="flex-1 py-3 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs sm:text-sm hover:bg-gray-200 cursor-pointer transition-all"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={uploadingPhotos}
+                    className="flex-1 py-3 bg-[#324354] text-white font-bold rounded-xl text-xs sm:text-sm hover:bg-[#324354]/90 cursor-pointer transition-all shadow-xs disabled:opacity-50"
+                  >
+                    Reportar Correctivo
+                  </button>
+                </div>
               </div>
             </form>
 
@@ -11216,11 +11366,9 @@ export default function GestionMantenimientoPage() {
               <LiveCameraModal
                 isOpen={showCorrectivoLiveCamera}
                 onCapture={(dataUrl) => {
-                  setNewCorrectivoForm(prev => ({
-                    ...prev,
-                    fotos: [...(prev.fotos || []), dataUrl].slice(0, 4)
-                  }));
+                  // Directo al editor; al guardar se agrega a las fotos
                   setShowCorrectivoLiveCamera(false);
+                  setAnnotatingCorrectivoImage({ src: dataUrl });
                 }}
                 onClose={() => setShowCorrectivoLiveCamera(false)}
               />
@@ -11235,6 +11383,8 @@ export default function GestionMantenimientoPage() {
                       const newFotos = [...(prev.fotos || [])];
                       if (typeof annotatingCorrectivoImage.index === 'number') {
                         newFotos[annotatingCorrectivoImage.index] = annotatedUrl;
+                      } else if (newFotos.length < 4) {
+                        newFotos.push(annotatedUrl); // foto nueva (recién tomada o cargada)
                       }
                       return { ...prev, fotos: newFotos };
                     });
@@ -11312,7 +11462,7 @@ export default function GestionMantenimientoPage() {
             </div>
 
             {/* Information Card (Machine + Problem) */}
-            <div className="bg-[#F6F3EE] p-4 sm:p-5 rounded-2xl border border-[#e2ded5] flex flex-col gap-3">
+            <div className="bg-[#F6F3EE] p-4 sm:p-5 rounded-2xl border border-[#e2ded5] flex flex-col gap-3 lg:self-start">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-[#324354]" />
@@ -11494,13 +11644,42 @@ export default function GestionMantenimientoPage() {
                   </div>
                 </div>
 
-                {/* Tiempo real de ejecución (correctivos y tarjetas TPM): siempre visible; al cerrar se resalta si falta */}
-                <div className="mt-3">
-                  <TiempoEjecucionInput
-                    value={editingCorrectivoForm.tiempo_min}
-                    onChange={v => setEditingCorrectivoForm(prev => prev ? ({ ...prev, tiempo_min: v }) : null)}
-                    falta={faltaTiempo || editingCorrectivoForm.estado === 'Resuelta'}
-                  />
+                {/* Tiempos: el estimado solo se cambia desde el Planificador (en las demás pestañas se ve); el real solo
+                    aparece, y es obligatorio, al cerrar la orden (estado Resuelta) */}
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {activeTab === 'planificador' ? (
+                    <TiempoEjecucionInput
+                      etiqueta="Tiempo estimado de ejecución (min)"
+                      mensajeFalta="Escriba los minutos estimados del trabajo."
+                      value={editingCorrectivoForm.estimado_min || ''}
+                      onChange={v => setEditingCorrectivoForm(prev => prev ? ({ ...prev, estimado_min: v }) : null)}
+                      falta={faltaTiempo}
+                    />
+                  ) : (
+                    <div title="El tiempo estimado solo se cambia desde el Planificador">
+                      <span className="text-xs font-bold text-gray-700 block mb-1.5">Tiempo estimado de ejecución</span>
+                      <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs sm:text-sm font-bold text-[#324354]">
+                        <Lock className="w-3.5 h-3.5 text-gray-400" />
+                        {editingCorrectivoForm.estimado_min ? `${editingCorrectivoForm.estimado_min} min (${(Number(editingCorrectivoForm.estimado_min) / 60).toLocaleString('es-CO', { maximumFractionDigits: 2 })} h)` : 'Sin definir'}
+                      </span>
+                    </div>
+                  )}
+                  {editingCorrectivoForm.estado === 'Resuelta' ? (
+                    <TiempoEjecucionInput
+                      etiqueta="Tiempo real de ejecución (min)"
+                      value={editingCorrectivoForm.tiempo_min}
+                      onChange={v => setEditingCorrectivoForm(prev => prev ? ({ ...prev, tiempo_min: v }) : null)}
+                      falta={faltaTiempo || !editingCorrectivoForm.tiempo_min}
+                    />
+                  ) : (
+                    <div title="El tiempo real se escribe al cerrar la orden (estado Resuelta)">
+                      <span className="text-xs font-bold text-gray-700 block mb-1.5">Tiempo real de ejecución</span>
+                      <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs sm:text-sm font-bold text-[#324354]">
+                        <Clock className="w-3.5 h-3.5 text-gray-400" />
+                        {editingCorrectivoForm.tiempo_min ? `${editingCorrectivoForm.tiempo_min} min (${(Number(editingCorrectivoForm.tiempo_min) / 60).toLocaleString('es-CO', { maximumFractionDigits: 2 })} h)` : 'Se pide al cerrar la orden'}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 {/* Acción Correctiva / Observaciones */}
@@ -11509,26 +11688,23 @@ export default function GestionMantenimientoPage() {
                     <FileText className="w-3.5 h-3.5 text-[#324354]" />
                     <span>Acción Correctiva Realizada / Diagnóstico Técnico</span>
                   </label>
-                  <textarea
-                    rows={3}
+                  <TextareaDiferida
+                    rows={2}
                     value={editingCorrectivoForm.accion_tomada}
-                    onChange={(e) => setEditingCorrectivoForm(prev => prev ? ({ ...prev, accion_tomada: e.target.value }) : null)}
+                    onValueChange={(v) => setEditingCorrectivoForm(prev => prev ? ({ ...prev, accion_tomada: v }) : null)}
                     placeholder="Describe los repuestos usados, reparaciones efectuadas, causas raíz identificadas o pruebas realizadas..."
                     className="w-full p-3 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs sm:text-sm text-[#324354] focus:outline-none focus:border-[#324354] resize-y"
                   />
                 </div>
 
                 {/* Evidencia Fotográfica de la Solución / Cierre por el Técnico */}
-                <div className="mt-3 bg-[#F6F3EE] p-4 rounded-2xl border border-[#e2ded5] flex flex-col gap-2.5">
+                <div className="mt-3 bg-[#F6F3EE] px-3 py-2.5 rounded-2xl border border-[#e2ded5] flex flex-col gap-2">
                   <div className="flex items-center justify-between flex-wrap gap-2">
-                    <div>
+                    <div title="Toma foto o adjunta imagen y usa el lápiz rojo para señalar/rayar la solución aplicada.">
                       <span className="text-xs font-black text-[#324354] uppercase tracking-wider flex items-center gap-1.5">
                         <Camera className="w-3.5 h-3.5 text-[#324354]" />
                         <span>Evidencia de la Solución (Fotos del Técnico)</span>
                       </span>
-                      <p className="text-[10.5px] text-gray-500">
-                        Toma foto o adjunta imagen y usa el lápiz rojo para señalar/rayar la solución aplicada.
-                      </p>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -11552,7 +11728,7 @@ export default function GestionMantenimientoPage() {
                       <button
                         type="button"
                         disabled={(editingCorrectivoForm.fotos_solucion || []).length >= 3}
-                        onClick={() => solutionCameraInputRef.current?.click()}
+                        onClick={() => setCamaraFotoDetalle('solucion')}
                         className="flex items-center gap-1 px-3 py-1.5 bg-[#324354] text-white rounded-xl text-xs font-bold hover:bg-[#324354]/90 transition-all cursor-pointer shadow-xs disabled:opacity-40"
                         title="Tomar foto con la cámara y abrir editor para rayar"
                       >
@@ -11575,17 +11751,17 @@ export default function GestionMantenimientoPage() {
 
                   {/* Photos List Preview with Rayar/Marcar Editor Button */}
                   {editingCorrectivoForm.fotos_solucion && editingCorrectivoForm.fotos_solucion.length > 0 ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
+                    <div className="flex items-center gap-3 flex-wrap">
                       {editingCorrectivoForm.fotos_solucion.map((foto, idx) => (
-                        <div key={idx} className="relative group bg-white p-1 rounded-xl border-2 border-emerald-500/40 shadow-xs flex flex-col items-center">
+                        <div key={idx} className="relative group bg-white p-1 rounded-xl border-2 border-emerald-500/40 shadow-xs flex flex-col items-center w-[88px]">
                           <img
                             src={foto}
                             alt={`Solución ${idx + 1}`}
                             onClick={() => setPreviewImage(foto)}
-                            className="w-full h-24 object-cover rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
+                            className="w-20 h-20 object-cover rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
                             title="Clic para ver en grande"
                           />
-                          <div className="absolute top-2 right-2 flex items-center gap-1">
+                          <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5">
                             {/* Button to open red annotation editor */}
                             <button
                               type="button"
@@ -11617,8 +11793,8 @@ export default function GestionMantenimientoPage() {
                       ))}
                     </div>
                   ) : (
-                    <div className="p-3 bg-white/70 rounded-xl border border-dashed border-gray-300 text-center text-xs text-gray-400 font-medium">
-                      Sin fotos de solución adjuntas aún. Puedes tomar foto o subir una imagen de la reparación.
+                    <div className="px-3 py-1.5 bg-white/70 rounded-xl border border-dashed border-gray-300 text-center text-[11px] text-gray-400 font-medium">
+                      Sin fotos de la solución aún.
                     </div>
                   )}
                 </div>
@@ -11673,6 +11849,19 @@ export default function GestionMantenimientoPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* Cámara del dispositivo para las fotos del detalle (la foto pasa al editor para señalar en rojo) */}
+      {camaraFotoDetalle && (
+        <LiveCameraModal
+          isOpen={!!camaraFotoDetalle}
+          onCapture={(dataUrl) => {
+            if (camaraFotoDetalle === 'solucion') setAnnotatingSolutionImage({ src: dataUrl });
+            else setAnnotatingPreventivoImage({ src: dataUrl });
+            setCamaraFotoDetalle(null);
+          }}
+          onClose={() => setCamaraFotoDetalle(null)}
+        />
       )}
 
       {/* Photo Annotation Editor Modal for Solution Photos */}
@@ -11869,9 +12058,17 @@ export default function GestionMantenimientoPage() {
                   </div>
                 </div>
 
-                {/* Tiempo real de ejecución: siempre visible; al marcar Completado se resalta si falta */}
-                <div className="mt-3">
+                {/* Tiempos: estimado (viene del plan PMP, solo lectura) y real (obligatorio al marcar Completado) */}
+                <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div title="El tiempo estimado viene del plan PMP">
+                    <span className="text-xs font-bold text-gray-700 block mb-1.5">Tiempo estimado de ejecución (PMP)</span>
+                    <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 border border-slate-200 text-xs sm:text-sm font-bold text-[#324354]">
+                      <Lock className="w-3.5 h-3.5 text-gray-400" />
+                      {executingPreventivo.durationMinutes ? `${executingPreventivo.durationMinutes} min (${(executingPreventivo.durationMinutes / 60).toLocaleString('es-CO', { maximumFractionDigits: 2 })} h)` : 'Sin definir en el PMP'}
+                    </span>
+                  </div>
                   <TiempoEjecucionInput
+                    etiqueta="Tiempo real de ejecución (min)"
                     value={executingPreventivoForm.tiempoMin || ''}
                     onChange={v => setExecutingPreventivoForm(prev => prev ? ({ ...prev, tiempoMin: v }) : null)}
                     falta={faltaTiempo || executingPreventivoForm.status === 'Completado'}
@@ -11890,10 +12087,10 @@ export default function GestionMantenimientoPage() {
                       <span className="whitespace-pre-wrap">{executingPreventivo.notaSistema}</span>
                     </div>
                   )}
-                  <textarea
+                  <TextareaDiferida
                     rows={3}
                     value={executingPreventivoForm.observations}
-                    onChange={(e) => setExecutingPreventivoForm(prev => prev ? ({ ...prev, observations: e.target.value }) : null)}
+                    onValueChange={(v) => setExecutingPreventivoForm(prev => prev ? ({ ...prev, observations: v }) : null)}
                     placeholder="Detalla las actividades realizadas, ajustes, lubricantes o repuestos aplicados..."
                     className="w-full p-3 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs sm:text-sm text-[#324354] focus:outline-none focus:border-[#324354] resize-y"
                   />
@@ -11925,7 +12122,7 @@ export default function GestionMantenimientoPage() {
                   <div className="flex items-center gap-2 mb-3 flex-wrap">
                     <button
                       type="button"
-                      onClick={() => preventivoCameraInputRef.current?.click()}
+                      onClick={() => setCamaraFotoDetalle('preventivo')}
                       className="px-3 py-1.5 bg-[#324354] text-white font-bold rounded-xl text-xs hover:bg-[#324354]/90 transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
                     >
                       <Camera className="w-3.5 h-3.5 text-amber-400" />
