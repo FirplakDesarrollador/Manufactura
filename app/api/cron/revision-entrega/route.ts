@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
-import { revisarYGuardar } from '@/lib/revisionEntregaGuardar';
+import { repartirExistencia, revisarYGuardar } from '@/lib/revisionEntregaGuardar';
 import { barrerOfCerradasSap } from '@/lib/fibra/cierreSap';
 
 // Cron de cada hora (vercel.json): mantiene al día la revisión de componentes para la entrega de TODAS las plantas.
@@ -37,10 +37,13 @@ export async function GET() {
         let revisadas = 0;
         for (let i = 0; i < pendientes.length && Date.now() - inicio < TOPE_MS; i += LOTE) {
             const lote = pendientes.slice(i, i + LOTE);
-            await revisarYGuardar(lote, null);
+            await revisarYGuardar(lote, null, undefined, { cruce: false });
             revisadas += lote.length;
         }
-        return NextResponse.json({ ok: true, enSeguimiento: data?.length || 0, porRevisar: pendientes.length, revisadas, piezasFvCerradasSap: cerradasSap, segundos: Math.round((Date.now() - inicio) / 1000) });
+        // Existencia compartida: se reparte entre todas las OF en seguimiento (por fecha de liberación)
+        let repartoCambio: number | string = 0;
+        try { repartoCambio = (await repartirExistencia()).size; } catch (e: any) { repartoCambio = e?.message || String(e); }
+        return NextResponse.json({ ok: true, enSeguimiento: data?.length || 0, porRevisar: pendientes.length, revisadas, repartoCambio, piezasFvCerradasSap: cerradasSap, segundos: Math.round((Date.now() - inicio) / 1000) });
     } catch (e: any) {
         return NextResponse.json({ error: e?.message || 'Error en el cron de revisión' }, { status: 500 });
     }

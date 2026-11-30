@@ -139,7 +139,10 @@ function AnalisisEntrega({ of, r, onClose }: { of: string; r: ResultadoEntrega; 
                         <ul className="space-y-0.5">
                             {faltan.map(d => (
                                 <li key={`${d.item}|${d.bodega}`} className="font-semibold text-slate-700">
-                                    <span className="font-black">{d.descripcion}</span> <span className="text-slate-400">({d.item})</span>: se necesitan <b>{num(d.pendiente)}</b>, hay <b>{num(d.existencia)}</b> en {d.bodega} → faltan <b className="text-[#d14747]">{num(Math.max(0, d.pendiente - (d.existencia ?? 0)))}</b>
+                                    <span className="font-black">{d.descripcion}</span> <span className="text-slate-400">({d.item})</span>: se necesitan <b>{num(d.pendiente)}</b>, hay <b>{num(d.existencia)}</b> en {d.bodega}
+                                    {d.cruce
+                                        ? <> pero <b>{num(d.cruce.antes)}</b> los toman {d.cruce.ofs} OF liberada(s) antes → quedan <b>{num(d.cruce.disponible)}</b>, faltan <b className="text-[#d14747]">{num(Math.max(0, d.pendiente - d.cruce.disponible))}</b> <span className="px-1 py-px rounded bg-amber-100 text-amber-800 text-[10px] font-black">Existencia compartida</span></>
+                                        : <> → faltan <b className="text-[#d14747]">{num(Math.max(0, d.pendiente - (d.existencia ?? 0)))}</b></>}
                                 </li>
                             ))}
                         </ul>
@@ -163,20 +166,20 @@ function AnalisisEntrega({ of, r, onClose }: { of: string; r: ResultadoEntrega; 
                         <tbody className="divide-y divide-slate-100">
                             {filas.map(d => (
                                 <tr key={`${d.item}|${d.bodega}`} className={d.estado === 'faltante' ? 'bg-[#d14747]/5' : ''}>
-                                    <td className="px-2 py-1.5"><span className={`px-1.5 py-0.5 rounded text-[10px] font-black whitespace-nowrap ${ESTADO_FILA[d.estado].chip}`}>{ESTADO_FILA[d.estado].label}</span></td>
+                                    <td className="px-2 py-1.5"><span className={`px-1.5 py-0.5 rounded text-[10px] font-black whitespace-nowrap ${ESTADO_FILA[d.estado].chip}`} title={d.cruce ? 'Sola estaría cubierta, pero la existencia la toman OF liberadas antes' : undefined}>{d.cruce ? 'Falta (compartida)' : ESTADO_FILA[d.estado].label}</span></td>
                                     <td className="px-2 py-1.5 font-semibold text-slate-600 whitespace-nowrap">{d.item}</td>
                                     <td className="px-2 py-1.5 font-bold text-[#324354]">{d.descripcion}</td>
                                     <td className="px-2 py-1.5 text-center text-slate-600">{d.bodega || '—'}</td>
                                     <td className="px-2 py-1.5 text-right">{num(d.requerido)}</td>
                                     <td className="px-2 py-1.5 text-right">{num(d.consumido)}</td>
                                     <td className="px-2 py-1.5 text-right font-black">{num(d.pendiente)}</td>
-                                    <td className={`px-2 py-1.5 text-right font-black ${d.estado === 'faltante' ? 'text-[#d14747]' : 'text-[#324354]'}`}>{d.existencia === null ? 'Sin dato' : num(d.existencia)}</td>
+                                    <td className={`px-2 py-1.5 text-right font-black ${d.estado === 'faltante' ? 'text-[#d14747]' : 'text-[#324354]'}`}>{d.existencia === null ? 'Sin dato' : num(d.existencia)}{d.cruce && <div className="text-[9px] font-bold text-amber-700 whitespace-nowrap">quedan {num(d.cruce.disponible)}</div>}</td>
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 </div>
-                <p className="text-[10px] text-slate-400 font-semibold">La existencia es la de toda la bodega en SAP: la comparten las demás OF que usan el mismo componente.</p>
+                <p className="text-[10px] text-slate-400 font-semibold">La existencia es la de toda la bodega en SAP y la comparten las OF abiertas de todas las plantas que usan el mismo componente: se reparte por fecha de liberación en SAP (primero la más antigua). "Falta (compartida)" = sola estaría cubierta, pero lo que hay ya lo toman OF liberadas antes.</p>
             </div>
         </div>
     )

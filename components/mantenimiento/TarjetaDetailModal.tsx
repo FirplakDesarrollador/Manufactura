@@ -29,6 +29,7 @@ import {
 import PhotoAnnotationEditor from './PhotoAnnotationEditor';
 import MachineSearchAutocomplete from './MachineSearchAutocomplete';
 import LiveCameraModal from './LiveCameraModal';
+import { useConfirmarBorrarFoto } from './ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta } from '@/lib/nomenclaturaPlantas';
 
 type TpmColor = 'roja' | 'azul' | 'amarilla' | 'verde';
@@ -90,6 +91,7 @@ export default function TarjetaDetailModal({
 
   // Photo annotation editor state
   const [annotatingImage, setAnnotatingImage] = useState<{ src: string; index?: number } | null>(null);
+  const { pedirBorrarFoto, modalBorrarFoto } = useConfirmarBorrarFoto();
   const [showLiveCamera, setShowLiveCamera] = useState(false);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -637,12 +639,12 @@ export default function TarjetaDetailModal({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
+                          onClick={() => pedirBorrarFoto(foto, () => {
                             setEditData(prev => ({
                               ...prev,
                               fotos: (prev.fotos || []).filter((_, i) => i !== idx)
                             }));
-                          }}
+                          })}
                           className="p-1 bg-red-100 hover:bg-red-200 text-red-700 rounded-lg cursor-pointer"
                           title="Eliminar foto"
                         >
@@ -712,6 +714,7 @@ export default function TarjetaDetailModal({
       />
 
       {/* Embedded Photo Annotation Editor */}
+      {modalBorrarFoto}
       {annotatingImage && (
         <PhotoAnnotationEditor
           imageSrc={annotatingImage.src}
