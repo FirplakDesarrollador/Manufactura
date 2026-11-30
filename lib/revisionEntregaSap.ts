@@ -12,6 +12,10 @@ import { grupoMaterial } from '@/lib/gruposMateriales'
 export type ComponenteEntrega = {
     item: string; descripcion: string; bodega: string; requerido: number; consumido: number; pendiente: number
     existencia: number | null; grupo?: string; estado: 'ok' | 'consumido' | 'faltante' | 'sin_dato'
+    /** Estado de la OF sola (sin repartir la existencia con las demás OF) */
+    propio?: 'ok' | 'consumido' | 'faltante' | 'sin_dato'
+    /** Faltante por existencia compartida: lo que toman las OF liberadas antes y lo que queda para esta */
+    cruce?: { antes: number; ofs: number; disponible: number }
 }
 export type ResultadoEntrega = {
     orden_fabricacion: string
@@ -19,6 +23,8 @@ export type ResultadoEntrega = {
     exigidos: number; cubiertos: number; faltantes: number; sin_dato: number
     detalle: ComponenteEntrega[]
     calculado_at: string
+    fecha_liberacion: string | null
+    estado_sap: string | null
 }
 export type ResultadoBloque = Map<string, ResultadoEntrega | { error: string }>
 
@@ -38,10 +44,11 @@ export async function revisarEnBloque(ofsEntrada: string[], baseUrl = sapBaseUrl
     // 1) Listas de materiales, de a 20 OF por consulta
     type Req = { item: string; descripcion: string; bodega: string; requerido: number; consumido: number }
     const porOf = new Map<string, Map<string, Req>>()
+    const cabecera = new Map<string, { fecha_liberacion: string | null; estado_sap: string | null }>()
     for (let i = 0; i < ofs.length; i += LOTE_OF) {
         const lote = ofs.slice(i, i + LOTE_OF)
         const filtro = lote.map(o => `DocumentNumber eq ${o}`).join(' or ')
-        const r = await fetchSAP(`${baseUrl}/ProductionOrders?$select=DocumentNumber,ProductionOrderLines&$filter=${encodeURIComponent(filtro)}`,
+        const r = await fetchSAP(`${baseUrl}/ProductionOrders?$select=DocumentNumber,ReleaseDate,ProductionOrderStatus,ProductionOrderLines&$filter=${encodeURIComponent(filtro)}`,
             { method: 'GET', headers: { Prefer: `odata.maxpagesize=${LOTE_OF}` } as any })
         if (!r.ok) {
             for (const o of lote) salida.set(o, { error: `SAP no respondió las órdenes (${r.status})` })
@@ -49,6 +56,7 @@ export async function revisarEnBloque(ofsEntrada: string[], baseUrl = sapBaseUrl
         }
         for (const po of (await r.json()).value || []) {
             const of = String(po.DocumentNumber)
+            cabecera.set(of, { fecha_liberacion: po.ReleaseDate ? String(po.ReleaseDate).slice(0, 10) : null, estado_sap: po.ProductionOrderStatus ? String(po.ProductionOrderStatus) : null })
             const lineas: any[] = Array.isArray(po.ProductionOrderLines) ? po.ProductionOrderLines : []
             if (!lineas.length) { salida.set(of, { error: 'SAP no entregó la lista de materiales' }); continue }
             const req = new Map<string, Req>()
@@ -99,6 +107,7 @@ export async function revisarEnBloque(ofsEntrada: string[], baseUrl = sapBaseUrl
             estado: n('faltante') ? 'faltante' : n('sin_dato') ? 'sin_dato' : 'completo',
             exigidos: detalle.length, cubiertos: n('ok') + n('consumido'), faltantes: n('faltante'), sin_dato: n('sin_dato'),
             detalle, calculado_at: ahora,
+            fecha_liberacion: cabecera.get(of)?.fecha_liberacion ?? null, estado_sap: cabecera.get(of)?.estado_sap ?? null,
         })
     }
     return salida
