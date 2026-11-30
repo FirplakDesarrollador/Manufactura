@@ -89,6 +89,7 @@ import * as XLSX from 'xlsx';
 import { descargarHojaDeVidaEquipo } from '@/lib/mantenimiento/hojaDeVidaEquipo';
 import RelacionadosMaquina from '@/components/mantenimiento/RelacionadosMaquina';
 import { getNextConsecutiveCode, isCleanConsecutiveCode } from '@/lib/consecutivos';
+import { useConfirmarBorrarFoto } from '@/components/mantenimiento/ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta, normalizarPlanta, NomenclaturaPlanta, NOMENCLATURA_PLANTAS_DEFAULT, computeNomenclatura, cleanTaskTitle, obtenerCodigosOficialesPlantas, computeSemanasFromFrecuencia, normalizarEjecutor, EJECUTORES, type Ejecutor } from '@/lib/nomenclaturaPlantas';
 
 export interface Empleado {
@@ -484,6 +485,8 @@ export default function GestionMantenimientoPage() {
   const [showCorrectivoLiveCamera, setShowCorrectivoLiveCamera] = useState(false);
   // Cámara en vivo para la foto de la solución (correctivo/TPM) y de la ejecución (preventivo); luego abre el editor
   const [camaraFotoDetalle, setCamaraFotoDetalle] = useState<null | 'solucion' | 'preventivo'>(null);
+  // Confirmación antes de eliminar una foto de evidencia (evita borrar por error)
+  const { pedirBorrarFoto, modalBorrarFoto } = useConfirmarBorrarFoto();
   const [annotatingCorrectivoImage, setAnnotatingCorrectivoImage] = useState<{ src: string; index?: number } | null>(null);
   const correctivoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -6160,6 +6163,63 @@ export default function GestionMantenimientoPage() {
     );
   }, [portalTechCorrectivos, portalSearchQuery]);
 
+  // Completadas de Mis Tareas: las órdenes PREV cerradas por el técnico en los últimos 30 días (las abiertas se cargan
+  // aparte; al cerrar una orden sale de las abiertas y se vuelve a leer esta lista)
+  const [ordenesCompletadasTec, setOrdenesCompletadasTec] = useState<any[]>([]);
+  useEffect(() => {
+    const idTec = currentPortalTech?.id;
+    if (!idTec) { setOrdenesCompletadasTec([]); return; }
+    let vigente = true;
+    const desde = new Date(); desde.setDate(desde.getDate() - 30);
+    supabase.from('mantenimiento_ordenes')
+      .select('id, id_plan_preventivo, codigo, titulo, estado, planta, id_tecnico, fecha_programada, fecha_apertura, fecha_cierre, comentarios_ejecucion, fotos_despues, tiempo_ejecucion_min, duracion_estimada_min')
+      .eq('id_tecnico', idTec).eq('estado', 'Completado').not('id_plan_preventivo', 'is', null).ilike('codigo', 'PREV-%')
+      .gte('fecha_cierre', desde.toISOString().slice(0, 10))
+      .order('fecha_cierre', { ascending: false }).limit(500)
+      .then(({ data, error }) => {
+        if (!vigente) return;
+        if (error) { console.warn('No se pudieron leer las órdenes completadas del técnico:', error); return; }
+        setOrdenesCompletadasTec(data || []);
+      });
+    return () => { vigente = false; };
+  }, [currentPortalTech?.id, ordenesPlanAbiertas]);
+
+  const portalTechCompletadas = useMemo(() => {
+    const porId = new Map(tasks.map(t => [t.id, t]));
+    const lista: MaintenanceTask[] = [];
+    ordenesCompletadasTec.forEach(o => {
+      const t = porId.get(o.id_plan_preventivo);
+      if (!t) return;
+      const sep = separarNotaSistema(o);
+      lista.push({
+        ...t,
+        ordenId: o.id,
+        codigoOT: o.codigo || null,
+        idtecs: o.id_tecnico || t.idtecs,
+        status: 'Completado',
+        observations: sep.obs,
+        notaSistema: sep.nota,
+        fechaApertura: o.fecha_apertura || o.fecha_programada || null,
+        fechaCierre: o.fecha_cierre || null,
+        fechaCompromiso: o.fecha_cierre || o.fecha_programada || null,
+        fotos: Array.isArray(o.fotos_despues) ? o.fotos_despues : [],
+        tiempoEjecucionMin: o.tiempo_ejecucion_min ?? null,
+        planta: o.planta || t.planta,
+        errors: t.errors.filter(e => e !== 'frecuencia_insuficiente'),
+      });
+    });
+    if (!portalSearchQuery.trim()) return lista;
+    const q = normalize(portalSearchQuery);
+    return lista.filter(t =>
+      normalize(t.code || t.csvId || '').includes(q) ||
+      normalize(t.codigoOT || '').includes(q) ||
+      normalize(t.title).includes(q) ||
+      normalize(t.maquina).includes(q) ||
+      normalize(t.detalle || '').includes(q) ||
+      normalize(t.planta).includes(q)
+    );
+  }, [ordenesCompletadasTec, tasks, portalSearchQuery]);
+
   const filteredPortalTechTasks = useMemo(() => {
     if (!portalSearchQuery.trim()) return portalTechTasks;
     const q = normalize(portalSearchQuery);
@@ -6328,6 +6388,7 @@ export default function GestionMantenimientoPage() {
       const cleanCode = codeStr.replace(/^\[+|\]+$/g, '').trim();
 
       const isCompleted = c.estado === 'Resuelta';
+      const cierreCorr = isCompleted ? parseLocalDateWithoutTimezoneShift(c.fecha_cierre || c.fecha_limite || c.fecha_reporte) : null;
       const item: EnrichedPortalItem = {
         id: `corr_${c.codigo || c.id}_${cIdx}`,
         type: 'correctivo',
@@ -6340,7 +6401,7 @@ export default function GestionMantenimientoPage() {
         durationHours: c.duracion_estimada_min ? Math.round((c.duracion_estimada_min / 60) * 10) / 10 : 0.5,
         dateLabel,
         dateStatus,
-        rawTimestamp,
+        rawTimestamp: cierreCorr ? cierreCorr.getTime() : rawTimestamp,
         status: c.estado || 'Abierta',
         prioridad: c.prioridad,
       };
@@ -6391,13 +6452,35 @@ export default function GestionMantenimientoPage() {
       }
     });
 
+    // Órdenes PREV completadas (fecha de cierre)
+    const yaEstan = new Set(completadas.map(i => (i.data as MaintenanceTask).ordenId).filter(Boolean));
+    portalTechCompletadas.forEach((t, tIdx) => {
+      if (yaEstan.has(t.ordenId)) return;
+      const cierre = parseLocalDateWithoutTimezoneShift(t.fechaCierre) || new Date();
+      completadas.push({
+        id: `done_${t.ordenId || t.codigoOT || tIdx}`,
+        type: 'preventivo',
+        data: t,
+        category: 'completadas',
+        cleanCode: (t.codigoOT || t.code || t.csvId || `MP-${t.id}`).replace(/^\[+|\]+$/g, '').trim(),
+        title: t.title,
+        maquina: t.maquina,
+        planta: t.planta,
+        durationHours: t.tiempoEjecucionMin ? Math.round((t.tiempoEjecucionMin / 60) * 10) / 10 : Math.round((t.durationHours || 0.5) * 10) / 10,
+        dateLabel: `${cierre.getDate()} ${cierre.toLocaleDateString('es-ES', { month: 'short' })}`,
+        dateStatus: 'today',
+        rawTimestamp: cierre.getTime(),
+        status: 'Completado',
+      });
+    });
+
     return {
       atrasadas: atrasadas.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
       hoy: hoy.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
       proximas: proximas.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
       completadas: completadas.sort((a, b) => b.rawTimestamp - a.rawTimestamp),
     };
-  }, [currentPortalTech, filteredPortalTechCorrectivos, filteredPortalTechTasks]);
+  }, [currentPortalTech, filteredPortalTechCorrectivos, filteredPortalTechTasks, portalTechCompletadas]);
 
   // Individual Planner Metrics & Analytics for the active technician
   const plannerStats = useMemo(() => {
@@ -6475,14 +6558,14 @@ export default function GestionMantenimientoPage() {
     onDragOver: (e: React.DragEvent) => { if (!arrastreMT) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (diaSobreMT !== iso) setDiaSobreMT(iso); },
     onDrop: (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); void moverFechaMT(arrastreMT, iso); },
   });
-  const gruposPorDiaMT = (items: ItemMisTareas[]) => items.reduce<{ iso: string; fecha: Date; items: ItemMisTareas[]; horas: number }[]>((gs, it) => {
+  const gruposPorDiaMT = (items: ItemMisTareas[], recientesPrimero = false) => items.reduce<{ iso: string; fecha: Date; items: ItemMisTareas[]; horas: number }[]>((gs, it) => {
     const d = new Date(it.rawTimestamp); d.setHours(0, 0, 0, 0);
     const iso = isoDiaMT(d);
     let g = gs.find(x => x.iso === iso);
     if (!g) { g = { iso, fecha: d, items: [], horas: 0 }; gs.push(g); }
     g.items.push(it); g.horas += it.durationHours || 0;
     return gs;
-  }, []).sort((a, b) => a.fecha.getTime() - b.fecha.getTime());
+  }, []).sort((a, b) => recientesPrimero ? b.fecha.getTime() - a.fecha.getTime() : a.fecha.getTime() - b.fecha.getTime());
   const colorCargaMT = (pct: number) => pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-[#324354]';
   const cargaSeccionMT = (items: ItemMisTareas[], dias: number) => {
     const horas = items.reduce((t, it) => t + (it.durationHours || 0), 0);
@@ -7031,8 +7114,17 @@ export default function GestionMantenimientoPage() {
                         <div className="py-12 px-2 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
                           <p className="text-[11px] font-bold text-gray-500">Aún no hay completadas</p>
                         </div>
-                      ) : (
-                        plannerColumns.completadas.slice(0, limiteMT.completadas).map(item => (
+                      ) : gruposPorDiaMT(plannerColumns.completadas.slice(0, limiteMT.completadas), true).map(g => (
+                        <div key={g.iso} className="flex flex-col gap-2">
+                          {/* Separador del día (fecha de cierre) con las horas ejecutadas */}
+                          <div className="flex items-center gap-1.5 pt-1" title={`Completadas el ${g.fecha.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}: ${g.items.length} orden(es) · ${g.horas.toFixed(1)} h`}>
+                            <span className="text-[9.5px] font-black uppercase tracking-wide text-emerald-900 whitespace-nowrap">
+                              {g.iso === hoyIsoMT ? 'Hoy' : `${g.fecha.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')} ${g.fecha.getDate()} ${g.fecha.toLocaleDateString('es-CO', { month: 'short' }).replace('.', '')}`}
+                            </span>
+                            <div className="flex-1 h-px bg-emerald-200 min-w-[30px]" />
+                            <span className="text-[9.5px] font-black whitespace-nowrap text-emerald-700">{g.items.length} · {g.horas.toFixed(1)}h</span>
+                          </div>
+                          {g.items.map(item => (
                           <div
                             key={item.id}
                             onClick={() => {
@@ -7093,8 +7185,9 @@ export default function GestionMantenimientoPage() {
                               </div>
                             </div>
                           </div>
-                        ))
-                      )}
+                          ))}
+                        </div>
+                      ))}
                       {verMasMT('completadas', plannerColumns.completadas.length)}
                     </div>
                   </div>
@@ -11179,12 +11272,12 @@ export default function GestionMantenimientoPage() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => pedirBorrarFoto(foto, () => {
                                 setNewCorrectivoForm(prev => ({
                                   ...prev,
                                   fotos: prev.fotos.filter((_, i) => i !== index)
                                 }));
-                              }}
+                              })}
                               className="absolute top-1 right-1 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full transition-all cursor-pointer shadow-2xs"
                               title="Eliminar foto"
                             >
@@ -11774,12 +11867,12 @@ export default function GestionMantenimientoPage() {
                             {/* Button to delete photo */}
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => pedirBorrarFoto(foto, () => {
                                 setEditingCorrectivoForm(prev => prev ? ({
                                   ...prev,
                                   fotos_solucion: prev.fotos_solucion.filter((_, i) => i !== idx)
                                 }) : null);
-                              }}
+                              })}
                               className="p-1 bg-black/70 hover:bg-black text-white rounded-md shadow-md transition-transform hover:scale-110 cursor-pointer"
                               title="Eliminar foto"
                             >
@@ -11851,6 +11944,7 @@ export default function GestionMantenimientoPage() {
         </div>
       )}
 
+      {modalBorrarFoto}
       {/* Cámara del dispositivo para las fotos del detalle (la foto pasa al editor para señalar en rojo) */}
       {camaraFotoDetalle && (
         <LiveCameraModal
@@ -12155,12 +12249,12 @@ export default function GestionMantenimientoPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => pedirBorrarFoto(foto, () => {
                                 setExecutingPreventivoForm(prev => prev ? ({
                                   ...prev,
                                   fotos: (prev.fotos || []).filter((_, i) => i !== idx)
                                 }) : null);
-                              }}
+                              })}
                               className="p-1 bg-rose-600 text-white rounded-full hover:bg-rose-700 transition-colors shadow-2xs cursor-pointer"
                               title="Eliminar foto"
                             >
