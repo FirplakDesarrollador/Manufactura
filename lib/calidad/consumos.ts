@@ -30,7 +30,7 @@ export const PROCESOS_CONSUMO: ProcesoConsumoConfig[] = [
         soportaCicloDosPiezas: true,
         usaGalgas: true,
         labelMaterial: 'Color / Tipo Gelcoat',
-        tiposMaterial: ['BLANCO', 'NEGRO', 'GRIS', 'NATURAL', 'COLOR'],
+        tiposMaterial: ['BLANCO', 'MARFIL', 'NEGRO', 'GRIS', 'NATURAL'],
         unidad: 'kg'
     },
     {
@@ -42,7 +42,7 @@ export const PROCESOS_CONSUMO: ProcesoConsumoConfig[] = [
         soportaCicloDosPiezas: false,
         usaGalgas: false,
         labelMaterial: 'Tipo de Resina',
-        tiposMaterial: ['ULTRACASTER', 'ADM', 'CARGADA', 'OTRA'],
+        tiposMaterial: ['ULTRACASTER', 'ADM'],
         unidad: 'kg'
     },
     {
@@ -54,7 +54,7 @@ export const PROCESOS_CONSUMO: ProcesoConsumoConfig[] = [
         soportaCicloDosPiezas: false,
         usaGalgas: true,
         labelMaterial: 'Tipo / Color Gelcoat',
-        tiposMaterial: ['BLANCO', 'COLOR', 'NATURAL'],
+        tiposMaterial: ['BLANCO', 'MARFIL'],
         unidad: 'kg'
     },
     {
@@ -66,7 +66,7 @@ export const PROCESOS_CONSUMO: ProcesoConsumoConfig[] = [
         soportaCicloDosPiezas: false,
         usaGalgas: true,
         labelMaterial: 'Tipo de Resina',
-        tiposMaterial: ['VIRGEN', 'CARGADA', 'BLANCO'],
+        tiposMaterial: ['VIRGEN', 'CARGADA'],
         unidad: 'kg'
     },
     {
@@ -77,8 +77,8 @@ export const PROCESOS_CONSUMO: ProcesoConsumoConfig[] = [
         plantaNombre: 'Fibra de Vidrio',
         soportaCicloDosPiezas: false,
         usaGalgas: false,
-        labelMaterial: 'Tipo de Masilla',
-        tiposMaterial: ['MASILLA', 'CARGADA', 'OTRA'],
+        labelMaterial: '',
+        tiposMaterial: [],
         unidad: 'kg'
     }
 ];
