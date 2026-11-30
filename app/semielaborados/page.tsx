@@ -36,7 +36,8 @@ export default function SemielaboradosPage() {
     const [perfil, setPerfil] = useState<any>(null)
     const [abierto, setAbierto] = useState(true)
     const [activo, setActivo] = useState<Modulo>('corte')
-    const [tipo, setTipo] = useState<TipoSemi>('cajas')
+    // Por defecto Kits motobomba FV (30/11/2026); si el usuario no lo puede ver, el primer tipo que sí pueda
+    const [tipo, setTipo] = useState<TipoSemi>('motobombas')
 
     useEffect(() => {
         (async () => {
