@@ -1,19 +1,24 @@
 import type { Metadata } from "next";
-import { Montserrat, Jost } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "sonner";
 import NombresVisibles from "@/components/NombresVisibles";
 
-const montserrat = Montserrat({
+// Fuentes guardadas en el proyecto (app/fonts, de Google Fonts, subconjunto latino: incluye tildes y ñ).
+// Antes se descargaban de Google en cada compilación (next/font/google) y la descarga fallaba a ratos en Vercel
+// ("next/font/google queries have exactly one entry"), tumbando el despliegue.
+const montserrat = localFont({
+  src: "./fonts/montserrat-latin.woff2",
   variable: "--font-montserrat",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600", "700", "900"],
+  weight: "300 900",
+  display: "swap",
 });
 
-const jost = Jost({
+const jost = localFont({
+  src: "./fonts/jost-latin.woff2",
   variable: "--font-jost",
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
+  weight: "300 600",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
