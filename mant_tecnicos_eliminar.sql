@@ -19,8 +19,8 @@ update public.mantenimiento_ordenes set id_tecnico = null, tecnico_nombre = 'Sin
  where id_tecnico = 1 and estado not in ('Completado', 'Resuelta', 'Cerrada', 'cerrada', 'Cancelada');
 update public.mantenimiento_ordenes set tecnico_nombre = 'Sin asignar'
  where id_tecnico is null and tecnico_nombre = 'Anderson David Plata Peña' and estado not in ('Completado', 'Resuelta', 'Cerrada', 'cerrada', 'Cancelada');
-update public.tarjetas_falla_anomalia set tecnico_asignado = 'Sin asignar'
- where tecnico_asignado = 'Anderson David Plata Peña' and coalesce(estado, '') <> 'cerrada';
+update public.tarjetas_falla_anomalia set responsable = 'Sin asignar'
+ where responsable = 'Anderson David Plata Peña' and coalesce(estado, '') <> 'cerrada';
 update public.mantenimiento_ordenes set id_tecnico = null where id_tecnico = 1;   -- cerradas: conservan el nombre
 delete from public.mant_turnos_semana where tecnico_id = 1;
 delete from public.mant_turnos_orden  where tecnico_id = 1;
