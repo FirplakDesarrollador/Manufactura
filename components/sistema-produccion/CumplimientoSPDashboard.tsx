@@ -169,6 +169,8 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     const [empleados, setEmpleados] = useState<Empleado[]>([]);
     const [asistencias, setAsistencias] = useState<AsistenciaRRC[]>([]);
     const [procesoPersonaRRC, setProcesoPersonaRRC] = useState<Map<string, string>>(new Map());
+    // Persona de la RRC → todas las personas de su proceso (regla del equipo: basta que asista una)
+    const [companerosRRC, setCompanerosRRC] = useState<Map<string, string[]>>(new Map());
     const [loading, setLoading] = useState(true);
     const [errores, setErrores] = useState<string[]>([]);
     const [teSemanal, setTeSemanal] = useState<TESemana[]>([]);
@@ -241,6 +243,20 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 if (planta) { pp.set(norm(x.nombre), planta); pp.set(norm(resolveNombreCompleto(x.nombre)), planta); }
             });
             setProcesoPersonaRRC(pp);
+            const porProceso = new Map<string, string[]>();
+            ((cr.data as { nombre: string; proceso_id: string }[]) || []).forEach(x => {
+                if (!x.proceso_id) return;
+                if (!porProceso.has(x.proceso_id)) porProceso.set(x.proceso_id, []);
+                porProceso.get(x.proceso_id)!.push(resolveNombreCompleto(x.nombre));
+            });
+            const comp = new Map<string, string[]>();
+            ((cr.data as { nombre: string; proceso_id: string }[]) || []).forEach(x => {
+                const l = porProceso.get(x.proceso_id) || [];
+                if (!l.length) return;
+                comp.set(norm(x.nombre), l);
+                comp.set(norm(resolveNombreCompleto(x.nombre)), l);
+            });
+            setCompanerosRRC(comp);
             setErrores(errs);
             setLoading(false);
 
@@ -295,23 +311,29 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         });
         ej.push(...dias.values());
         // RRC: cada día con asistencia "Presente" en el módulo RRC es una ejecución; se exige la frecuencia de las reglas
-        // (por ahora solo asistencia; a futuro, robustez de la RRC y cierre de los temas abiertos)
+        // (por ahora solo asistencia; a futuro, robustez de la RRC y cierre de los temas abiertos).
+        // Regla del equipo (01/12/2026): basta que asista una persona del proceso (ej. MS rota entre Dimer, Jakeline y
+        // Osnar); ese día cuenta como asistido para todas las personas del proceso. La asistencia personal se sigue
+        // viendo en los indicadores del módulo RRC.
         const diasRrc = new Set<string>();
         asistencias.forEach(x => {
             if (x.estado !== 'Presente' || !x.fecha) return;
             const completo = resolveNombreCompleto(x.responsable);
             const fecha = x.fecha.slice(0, 10);
-            const k = `${norm(completo)}|${fecha}`;
-            if (diasRrc.has(k)) return;
-            diasRrc.add(k);
-            ej.push({ herr: 'RRC', fecha, quien: completo, planta: procesoPersonaRRC.get(norm(completo)) || procesoPersonaRRC.get(norm(x.responsable)) || null });
+            const grupo = companerosRRC.get(norm(completo)) || companerosRRC.get(norm(x.responsable)) || [completo];
+            grupo.forEach(nombre => {
+                const k = `${norm(nombre)}|${fecha}`;
+                if (diasRrc.has(k)) return;
+                diasRrc.add(k);
+                ej.push({ herr: 'RRC', fecha, quien: nombre, planta: procesoPersonaRRC.get(norm(nombre)) || procesoPersonaRRC.get(norm(completo)) || null });
+            });
         });
         const desde = finHistorico ? new Date(Date.parse(`${finHistorico}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : `${anioActual}-01-01`;
         const vs: VersionReglas[] = versiones.length ? versiones : [{ desde: '2000-01-03', reglas }];
         const { cupos, sinPersona } = calcularCuposVersiones(ej, vs, desde, hoy);
         return { cuposApp: cupos.map(c => ({ ...c, persona: aliasPersonaSP(titulo(c.persona)), rolP: rolTablero(c.rol) })), sinPersona };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [crudo, reglas, versiones, finHistorico, hoy, empPorCorreo, asistencias, procesoPersonaRRC]);
+    }, [crudo, reglas, versiones, finHistorico, hoy, empPorCorreo, asistencias, procesoPersonaRRC, companerosRRC]);
 
     // Trabajo Estandarizado: un % por planta y semana (50 % cobertura + 50 % calidad HDT), según las reglas
     const teApp = useMemo(() => {
@@ -608,7 +630,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     // Barras en el tiempo (mes, semana o día): clic en una columna la elige como filtro
     const graficaTiempo = (cols: ReturnType<typeof columnasDe>, g: Gran) => (
         <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={cols.map(c => ({ ...c, colectivo: true }))} margin={{ top: 22, right: 4, left: 44, bottom: 0 }} style={{ cursor: 'pointer' }}
+            <BarChart data={cols.map(c => ({ ...c, colectivo: true }))} margin={{ top: 22, right: 4, left: 54, bottom: 0 }} style={{ cursor: 'pointer' }}
                 onClick={(e: any) => {
                     const idx = e?.activeIndex != null ? Number(e.activeIndex) : NaN;
                     const col = Number.isInteger(idx) ? cols[idx] : cols.find(c => c.label === String(e?.activeLabel));
@@ -622,9 +644,9 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 <YAxis tick={{ fontSize: 9 }} width={32} domain={[0, 100]} tickFormatter={v => `${v}%`} />
                 <Tooltip content={<TooltipFlotante />} cursor={{ fill: '#f1f5f9' }} wrapperStyle={{ visibility: 'visible' }} />
                 <ReferenceLine y={LIM_SUP} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5}
-                    label={{ value: `Sup. ${LIM_SUP}%`, position: 'left', offset: 36, fill: COLOR_META, fontSize: 9, fontWeight: 800 }} />
+                    label={{ value: `Sup. ${LIM_SUP}%`, position: 'left', offset: 34, fill: COLOR_META, fontSize: 9, fontWeight: 800 }} />
                 <ReferenceLine y={LIM_INF} stroke={COLOR_LIM_INF} strokeDasharray="4 4" strokeWidth={1.5}
-                    label={{ value: `Inf. ${LIM_INF}%`, position: 'left', offset: 36, fill: COLOR_LIM_INF, fontSize: 9, fontWeight: 800 }} />
+                    label={{ value: `Inf. ${LIM_INF}%`, position: 'left', offset: 34, fill: COLOR_LIM_INF, fontSize: 9, fontWeight: 800 }} />
                 <Bar dataKey="valor" radius={[4, 4, 0, 0]} isAnimationActive={false} cursor="pointer" maxBarSize={48}>
                     {cols.map(c => <Cell key={c.key} fill={colorColectivo(c.valor)} fillOpacity={sel && sel.gran === g && sel.key !== c.key ? 0.3 : mesSeg && g === 'mes' && c.key !== mesSeg ? 0.3 : 1} />)}
                     <LabelList dataKey="valor" position="top" content={(p: any) => {
@@ -639,15 +661,17 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     // Barras horizontales de una categoría: clic = filtro cruzado; la elegida queda resaltada
     const barrasCategoria = (datos: any[], sel: string | null, onSel: (k: string | null) => void, anchoEje = 128) => (
         <ResponsiveContainer width="100%" height="100%" debounce={80} style={{ overflow: 'hidden' }}>
-            <BarChart data={datos} layout="vertical" margin={{ top: 4, right: 44, left: 4, bottom: 4 }}>
+            <BarChart data={datos.map(d => ({ ...d, colectivo: true }))} layout="vertical" margin={{ top: 4, right: 44, left: 4, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
                 <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 9 }} tickFormatter={v => `${v}%`} />
                 <YAxis type="category" dataKey="nombre" width={anchoEje} tick={{ fontSize: 10, fill: '#334155' }} interval={0} />
                 <Tooltip content={<TooltipFlotante />} cursor={{ fill: '#f1f5f9' }} wrapperStyle={{ visibility: 'visible' }} />
-                <ReferenceLine x={META_SP} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} />
+                {/* Límites del semáforo, como en las gráficas en el tiempo: verde ≥ superior, amarillo entre límites, rojo < inferior */}
+                <ReferenceLine x={LIM_SUP} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} />
+                <ReferenceLine x={LIM_INF} stroke={COLOR_LIM_INF} strokeDasharray="4 4" strokeWidth={1.5} />
                 <Bar dataKey="valor" radius={[0, 4, 4, 0]} barSize={14} isAnimationActive={false} cursor="pointer"
                     onClick={(d: any) => { const k = d?.payload?.key ?? d?.key; if (k) onSel(sel === k ? null : k); }}>
-                    {datos.map(d => <Cell key={d.key} fill={colorSemaforo(d.valor)} fillOpacity={sel && sel !== d.key ? 0.3 : 1} />)}
+                    {datos.map(d => <Cell key={d.key} fill={colorColectivo(d.valor)} fillOpacity={sel && sel !== d.key ? 0.3 : 1} />)}
                     <LabelList dataKey="valor" position="right" formatter={(v: any) => (v == null ? 'sin dato' : `${Number(v).toFixed(1)}%`)} style={{ fontSize: 10, fontWeight: 800, fill: '#334155' }} />
                 </Bar>
             </BarChart>
