@@ -38,7 +38,7 @@ export interface DatosCalidadMs {
     revisadas: number;
     reparacion: number;
     opacos: number;
-    defectos: DefectoInforme[];        // sin opacos, saldos ni destrucciones
+    defectos: DefectoInforme[];        // todos los que se muestran (sin opacos, saldos, destrucciones ni los ocultos por regla)
     saldos: EventoInforme[];
     destrucciones: EventoInforme[];
     hasta: string;                     // hora hasta la que se tomaron los datos (ISO)
@@ -47,9 +47,13 @@ export interface DatosCalidadMs {
 export interface ManualCalidadMs {
     novedades: string;
     ocultos: string[];                 // nombres de defectos que el supervisor quitó del informe
+    agregados?: DefectoAgregado[];     // piezas que el supervisor suma a mano (ej. una que aún no está en Calidad MS)
 }
 
-export const manualCalidadVacio = (): ManualCalidadMs => ({ novedades: '', ocultos: [] });
+// Defecto sumado a mano: cantidad de piezas y si van a reparación especial (R)
+export interface DefectoAgregado { nombre: string; cantidad: number; reparacion: boolean }
+
+export const manualCalidadVacio = (): ManualCalidadMs => ({ novedades: '', ocultos: [], agregados: [] });
 export const claveDefecto = (d: DefectoInforme) => d.nombre;
 
 const diaSiguiente = (fecha: string) => {
@@ -127,13 +131,7 @@ export async function cargarDatosCalidadMs(client: SupabaseClient, fecha: string
             conteo.set(nombre, x);
         });
     }
-    // Top 3 por piezas (vayan o no a reparación); después los demás que van a reparación especial, sin repetir los del top 3
-    const porCantidad = [...conteo.values()].sort((a, b) => b.cantidad - a.cantidad || b.enReparacion - a.enReparacion || a.nombre.localeCompare(b.nombre));
-    porCantidad.slice(0, 3).forEach(d => { d.top = true; });
-    const defectos = [
-        ...porCantidad.filter(d => d.top),
-        ...porCantidad.filter(d => !d.top && d.enReparacion > 0).sort((a, b) => b.enReparacion - a.enReparacion || a.nombre.localeCompare(b.nombre))
-    ];
+    const defectos = [...conteo.values()];
 
     // Saldos y destrucciones (se leen de todos los defectos del registro, no solo de los 3 primeros)
     const saldos: { referencia: string; causa: string }[] = [];
@@ -160,6 +158,35 @@ export async function cargarDatosCalidadMs(client: SupabaseClient, fecha: string
     };
 }
 
+// Defectos del informe con lo sumado a mano: top 3 por piezas (vayan o no a reparación) y después los demás que van a
+// reparación especial, sin repetir los del top 3. También devuelve las piezas enviadas a reparación con lo sumado.
+export function armarDefectos(a: DatosCalidadMs | null, m: ManualCalidadMs): { defectos: DefectoInforme[]; reparacion: number } {
+    if (!a) return { defectos: [], reparacion: 0 };
+    const mapa = new Map<string, DefectoInforme>(a.defectos.map(d => [d.nombre, { ...d, top: false }]));
+    let reparacion = a.reparacion;
+    for (const x of m.agregados || []) {
+        const nombre = limpiarNombre(x.nombre.replace(/s*(d+)s*$/, ''));
+        const n = Math.max(0, Math.round(Number(x.cantidad) || 0));
+        if (!nombre || !n) continue;
+        const d = mapa.get(nombre) || { nombre, cantidad: 0, enReparacion: 0, top: false };
+        d.cantidad += n;
+        if (x.reparacion) { d.enReparacion += n; reparacion += n; }
+        mapa.set(nombre, d);
+    }
+    const porCantidad = [...mapa.values()].filter(d => !m.ocultos.includes(d.nombre))
+        .sort((x, y) => y.cantidad - x.cantidad || y.enReparacion - x.enReparacion || x.nombre.localeCompare(y.nombre));
+    porCantidad.slice(0, 3).forEach(d => { d.top = true; });
+    const ocultos = [...mapa.values()].filter(d => m.ocultos.includes(d.nombre)); // se listan tachados para poder volver a incluirlos
+    return {
+        defectos: [
+            ...porCantidad.filter(d => d.top),
+            ...[...porCantidad.filter(d => !d.top && d.enReparacion > 0), ...ocultos]
+                .sort((x, y) => y.enReparacion - x.enReparacion || x.nombre.localeCompare(y.nombre))
+        ],
+        reparacion
+    };
+}
+
 // ---------------------------------------------------------------------------
 // Texto del informe (mismo formato que el supervisor enviaba por WhatsApp)
 // ---------------------------------------------------------------------------
@@ -173,10 +200,11 @@ export function construirTextoCalidadMs(fecha: string, corte: CorteCalidadMs, a:
     l.push(fecha.split('-').reverse().join('/'), `*Reporte calidad MS ${label}*`, '');
     l.push(`% calidad: ${a?.calidad == null ? '-' : a.calidad.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
     l.push(`Piezas revisadas: ${a ? a.revisadas : '-'}`);
-    l.push(`Piezas enviadas reparación hasta ${label} - ${a ? a.reparacion : '-'}`, '');
+    const armado = armarDefectos(a, m);
+    l.push(`Piezas enviadas reparación hasta ${label} - ${a ? armado.reparacion : '-'}`, '');
 
     // Top 3 con todas sus piezas (con (R) si alguna va a reparación); los demás solo con las piezas que van a reparación
-    const visibles = (a?.defectos || []).filter(d => !m.ocultos.includes(claveDefecto(d)));
+    const visibles = armado.defectos.filter(d => !m.ocultos.includes(claveDefecto(d)));
     const linea = (d: DefectoInforme) => `- ${d.nombre} ${d.top ? d.cantidad : d.enReparacion}${d.enReparacion > 0 ? ' (R)' : ''}`;
     l.push('*Top 3 defectos más significativos*');
     visibles.filter(d => d.top).forEach(d => l.push(linea(d)));
