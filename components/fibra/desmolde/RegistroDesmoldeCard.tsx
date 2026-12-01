@@ -4,7 +4,7 @@ import { parseDBTimestamp } from '@/lib/utils/date';
 import React, { useState } from 'react'
 import { RegistroTrazabilidad } from '@/types/pintura'
 import { registrarDesmolde } from '@/lib/supabase/queries/fibra_desmolde'
-import { Hash, Layers, Info, CheckCircle, Clock } from 'lucide-react'
+import { Hash, Layers, Info, CheckCircle, Clock, Package } from 'lucide-react'
 
 interface RegistroDesmoldeCardProps {
     registro: RegistroTrazabilidad
@@ -31,7 +31,19 @@ export default function RegistroDesmoldeCard({ registro, usuarioEmail, onRefresh
     return (
         <div className="bg-white border-2 border-slate-100 rounded-3xl p-4 shadow-sm hover:shadow-md transition-all">
             <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-8">
-                <div className="flex-1 space-y-2">
+                <div className="flex-1 space-y-3 min-w-0">
+                    {/* Producto: descripción completa de la pieza */}
+                    <div className="flex items-start gap-3">
+                        <div className="bg-indigo-50 p-2 rounded-xl text-indigo-600 shrink-0">
+                            <Package size={20} />
+                        </div>
+                        <div className="min-w-0">
+                            <p className="text-xs text-slate-400 uppercase font-black tracking-widest">Producto</p>
+                            <h3 className="text-lg font-black text-slate-900 leading-tight break-words">
+                                {(registro.producto_descripcion || 'Sin descripción').toUpperCase()}
+                            </h3>
+                        </div>
+                    </div>
 
                     {/* Info Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -59,7 +71,7 @@ export default function RegistroDesmoldeCard({ registro, usuarioEmail, onRefresh
                             </div>
                             <div>
                                 <p className="text-xs text-slate-400 uppercase font-black tracking-tighter">Molde Desc.</p>
-                                <p className="text-lg font-bold text-slate-900 truncate max-w-[200px]" title={registro.molde_descripcion}>
+                                <p className="text-base font-bold text-slate-900 leading-tight break-words" title={registro.molde_descripcion}>
                                     {registro.molde_descripcion}
                                 </p>
                             </div>
