@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { createExternalClient, isExternalConfigured } from '@/lib/supabase/external';
 import {
     PROCESOS_CONSUMO,
     ProcesoConsumoKey,
@@ -30,7 +31,9 @@ import {
     Trash2,
     X,
     Sparkles,
-    ArrowRightLeft
+    ArrowRightLeft,
+    User,
+    Lock
 } from 'lucide-react';
 
 interface ConsumosModuleProps {
@@ -94,6 +97,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
     const [galgaPared, setGalgaPared] = useState<string>('');
     const [galgaPiso, setGalgaPiso] = useState<string>('');
     const [operario, setOperario] = useState<string>('');
+    const [operarioFijado, setOperarioFijado] = useState<boolean>(false);
+    const [operariosLista, setOperariosLista] = useState<{ nombre: string; planta: string }[]>([]);
     const [observaciones, setObservaciones] = useState<string>('');
 
     const [submitting, setSubmitting] = useState(false);
@@ -125,7 +130,70 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         fetchAll();
     }, [fetchAll]);
 
-    // Al cambiar de proceso (si no estamos editando), ajustar tipo de material por defecto y ciclo
+    // Cargar lista de operarios activos desde Talento Humano (sugiere primero los de MS o FV)
+    useEffect(() => {
+        const cargarOperarios = async () => {
+            const lista: { nombre: string; planta: string }[] = [];
+            const vistos = new Set<string>();
+            const limpiar = (n: string) => String(n || '').replace(/\s+/g, ' ').trim();
+            const norm = (s: string) =>
+                String(s || '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toLowerCase()
+                    .trim();
+
+            if (isExternalConfigured()) {
+                try {
+                    const ext = createExternalClient();
+                    const { data } = await ext
+                        .from('empleados')
+                        .select('nombreCompleto, planta')
+                        .eq('activo', true)
+                        .order('nombreCompleto', { ascending: true });
+                    if (data) {
+                        for (const d of data as any[]) {
+                            const nom = limpiar(d.nombreCompleto);
+                            if (nom && !vistos.has(nom.toLowerCase())) {
+                                vistos.add(nom.toLowerCase());
+                                lista.push({ nombre: nom, planta: norm(d.planta) });
+                            }
+                        }
+                    }
+                } catch (err) {
+                    console.warn('No se pudo cargar lista de empleados de Talento Humano:', err);
+                }
+            }
+            setOperariosLista(lista);
+        };
+        cargarOperarios();
+    }, []);
+
+    // Operarios ordenados: primero los de la planta activa (MS o FV), luego los demás + previos de consumos
+    const operariosSugeridos = useMemo(() => {
+        const keywords = procesoConfig.planta === 'MS' ? ['marmol'] : ['fibra'];
+        const dePlanta: string[] = [];
+        const otros: string[] = [];
+        const vistos = new Set<string>();
+
+        for (const e of operariosLista) {
+            const k = e.nombre.toLowerCase();
+            if (vistos.has(k)) continue;
+            vistos.add(k);
+            if (keywords.some((kw) => e.planta.includes(kw))) dePlanta.push(e.nombre);
+            else otros.push(e.nombre);
+        }
+        for (const r of registros) {
+            const nom = (r.operario || '').trim();
+            if (nom && !vistos.has(nom.toLowerCase())) {
+                vistos.add(nom.toLowerCase());
+                dePlanta.push(nom);
+            }
+        }
+        return [...dePlanta, ...otros];
+    }, [operariosLista, registros, procesoConfig.planta]);
+
+    // Al cambiar de proceso (si no estamos editando), ajustar tipo de material por defecto y reiniciar operario
     const handleSelectProceso = (key: ProcesoConsumoKey) => {
         const cfg = PROCESOS_CONSUMO.find((p) => p.key === key)!;
         setProcesoActivo(key);
@@ -134,6 +202,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         if (!cfg.soportaCicloDosPiezas) {
             setEsCicloDosPiezas(false);
         }
+        setOperario('');
+        setOperarioFijado(false);
         setReferencia('');
         setPesoSap('');
         setPesoReal('');
@@ -334,6 +404,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         setGalgaPared(reg.galga_pared != null ? String(reg.galga_pared) : '');
         setGalgaPiso(reg.galga_piso != null ? String(reg.galga_piso) : '');
         setOperario(reg.operario || '');
+        setOperarioFijado(Boolean(reg.operario));
         setObservaciones(reg.observaciones || '');
         setErrorMsg(null);
         setSuccessMsg(null);
@@ -632,6 +703,52 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                         </div>
 
                         <div className="p-5 sm:p-6 space-y-6">
+                            {/* FILA 0: Operario (antes del color; queda fijo hasta cerrar o cambiar de proceso) */}
+                            <div className="pb-4 border-b border-slate-100">
+                                <label className="text-[11px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-1.5">
+                                    <User size={12} className="text-[#0099e5]" />
+                                    <span>Operario</span>
+                                </label>
+                                <datalist id="consumos-operarios-list">
+                                    {operariosSugeridos.map((nom) => (
+                                        <option key={nom} value={nom} />
+                                    ))}
+                                </datalist>
+                                {operarioFijado && operario.trim() ? (
+                                    <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 text-[#324354]">
+                                        <Lock size={13} className="text-[#0099e5] shrink-0" />
+                                        <span className="text-sm font-extrabold">{operario}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setOperarioFijado(false)}
+                                            className="ml-1 px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-sky-200 text-[11px] font-bold text-[#0099e5] transition cursor-pointer"
+                                        >
+                                            Cambiar
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div className="flex items-center gap-2 max-w-md">
+                                        <input
+                                            type="text"
+                                            list="consumos-operarios-list"
+                                            value={operario}
+                                            onChange={(e) => {
+                                                const v = e.target.value;
+                                                setOperario(v);
+                                                if (operariosSugeridos.includes(v)) {
+                                                    setOperarioFijado(true);
+                                                }
+                                            }}
+                                            onBlur={() => {
+                                                if (operario.trim()) setOperarioFijado(true);
+                                            }}
+                                            placeholder="Selecciona o escribe el operario..."
+                                            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#0099e5] focus:bg-white transition"
+                                        />
+                                    </div>
+                                )}
+                            </div>
+
                             {/* FILA 1: Tipo de Material (solo si el proceso tiene opciones) */}
                             {procesoConfig.tiposMaterial.length > 0 && (
                                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
@@ -938,8 +1055,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                 </div>
                             </div>
 
-                            {/* FILA 3: Galgas (si aplica) + Operario + Observaciones */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                            {/* FILA 3: Galgas (si aplica) + Observaciones */}
+                            <div className={`grid grid-cols-1 gap-3.5 ${procesoConfig.usaGalgas ? 'sm:grid-cols-3' : 'sm:grid-cols-1'}`}>
                                 {procesoConfig.usaGalgas && (
                                     <>
                                         <div className="space-y-1">
@@ -971,18 +1088,6 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                     </>
                                 )}
                                 <div className="space-y-1">
-                                    <label className="text-[11px] font-bold text-slate-600 uppercase">
-                                        Operario (opcional)
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={operario}
-                                        onChange={(e) => setOperario(e.target.value)}
-                                        placeholder="Nombre del operario"
-                                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099e5] focus:bg-white"
-                                    />
-                                </div>
-                                <div className={`space-y-1 ${procesoConfig.usaGalgas ? '' : 'lg:col-span-3'}`}>
                                     <label className="text-[11px] font-bold text-slate-600 uppercase">
                                         Observaciones (opcional)
                                     </label>
