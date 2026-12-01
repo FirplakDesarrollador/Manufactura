@@ -8,7 +8,7 @@ import { imprimirOrdenes } from '@/lib/imprimirOrdenes';
 
 // Control de Piso FV → Imprimir órdenes: el supervisor imprime de una vez todas las órdenes de la liberación de un día
 // (misma hoja de la OF de SAP con sus 3 etiquetas). La orden puntual se sigue imprimiendo desde SAP → Consulta de órdenes.
-// La fecha de liberación es fecha_ideal_produccion de ordenes_fabricacion_fv (fecha real de liberación de SAP).
+// La fecha de liberación es la de SAP (ReleaseDate de la orden de producción): api/sap/liberacion-fv.
 
 interface OrdenLiberada {
     orden_fabricacion: string;
@@ -19,11 +19,6 @@ interface OrdenLiberada {
 }
 
 const hoyBogota = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
-const diaSiguiente = (f: string) => {
-    const d = new Date(`${f}T12:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + 1);
-    return d.toISOString().slice(0, 10);
-};
 const fechaLarga = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 export default function ImprimirOrdenesFibraModule() {
@@ -40,17 +35,30 @@ export default function ImprimirOrdenesFibraModule() {
         setCargando(true);
         setError(null);
         setMensaje(null);
-        const { data, error: e } = await supabase
-            .from('ordenes_fabricacion_fv')
-            .select('orden_fabricacion, numero_pedido, cliente, producto_descripcion, cantidad')
-            .gte('fecha_ideal_produccion', f)
-            .lt('fecha_ideal_produccion', diaSiguiente(f))
-            .order('orden_fabricacion', { ascending: true });
+        // Órdenes de FV liberadas ese día en SAP (ReleaseDate, la misma de la programación); el cliente se toma de
+        // ordenes_fabricacion_fv cuando la orden ya está allí
+        let lista: OrdenLiberada[] = [];
+        let e: string | null = null;
+        try {
+            const r = await fetch(`/api/sap/liberacion-fv?fecha=${f}`, { cache: 'no-store' });
+            const j = await r.json();
+            if (!r.ok || j.error) throw new Error(j.error || `SAP respondió ${r.status}`);
+            lista = (j.ordenes || []) as OrdenLiberada[];
+            if (lista.length) {
+                const { data } = await supabase
+                    .from('ordenes_fabricacion_fv')
+                    .select('orden_fabricacion, numero_pedido, cliente')
+                    .in('orden_fabricacion', lista.map(o => o.orden_fabricacion));
+                const app = new Map((data || []).map((x: { orden_fabricacion: string | number; numero_pedido: string | null; cliente: string | null }) => [String(x.orden_fabricacion), x]));
+                lista = lista.map(o => ({ ...o, cliente: app.get(o.orden_fabricacion)?.cliente || null, numero_pedido: app.get(o.orden_fabricacion)?.numero_pedido || o.numero_pedido }));
+            }
+        } catch (x: any) {
+            e = x?.message || 'Error consultando SAP';
+        }
         if (e) {
-            setError(`No se pudieron leer las órdenes: ${e.message}`);
+            setError(`No se pudieron leer las órdenes: ${e}`);
             setOrdenes([]);
         } else {
-            const lista = ((data || []) as OrdenLiberada[]).map(o => ({ ...o, orden_fabricacion: String(o.orden_fabricacion) }));
             setOrdenes(lista);
             // Por defecto todas, menos los kits de reparación (no se pegan en una bañera)
             setMarcadas(new Set(lista.filter(o => !esKitReparacion(o.producto_descripcion)).map(o => o.orden_fabricacion)));
