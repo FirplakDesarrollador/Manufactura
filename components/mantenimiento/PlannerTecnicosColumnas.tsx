@@ -1305,11 +1305,11 @@ export default function PlannerTecnicosColumnas({
                           />
                         </div>
                         <div>
-                          <label className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Fecha de Cierre</label>
-                          <input type="datetime-local" value={prevEditForm.fechaCierre || ''}
-                            onChange={(e) => setPrevEditForm(f => ({ ...f, fechaCierre: e.target.value }))}
-                            className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-sm text-[#324354] focus:outline-none focus:border-[#324354] transition-all"
-                          />
+                          <label className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Fecha de Cierre (real)</label>
+                          {/* No se escoge: se pone sola en el momento de completar */}
+                          <div className="w-full px-3.5 py-2.5 bg-slate-100 rounded-xl border border-gray-200 text-sm text-[#324354]" title="La fecha real de cierre se pone sola al completar; no se puede escoger">
+                            {prevEditForm.status === 'Completado' ? (prevEditForm.fechaCierre ? String(prevEditForm.fechaCierre).replace('T', ' ').slice(0, 16) : 'Ahora, al guardar') : 'Se pone sola al completar'}
+                          </div>
                         </div>
                       </div>
                       <div>
@@ -1431,11 +1431,11 @@ export default function PlannerTecnicosColumnas({
                           />
                         </div>
                         <div>
-                          <label className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Fecha de Cierre / Resolución</label>
-                          <input type="date" value={corrEditForm.fecha_cierre || ''}
-                            onChange={(e) => setCorrEditForm(f => ({ ...f, fecha_cierre: e.target.value }))}
-                            className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-sm text-[#324354] focus:outline-none focus:border-[#324354] transition-all"
-                          />
+                          <label className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Fecha de Cierre / Resolución (real)</label>
+                          {/* No se escoge: se pone sola en el momento de resolver */}
+                          <div className="w-full px-3.5 py-2.5 bg-slate-100 rounded-xl border border-gray-200 text-sm text-[#324354]" title="La fecha real de cierre se pone sola al resolver; no se puede escoger">
+                            {corrEditForm.estado === 'Resuelta' ? (corrEditForm.fecha_cierre ? String(corrEditForm.fecha_cierre).replace('T', ' ').slice(0, 16) : 'Ahora, al guardar') : 'Se pone sola al resolver'}
+                          </div>
                         </div>
                       </div>
                       <div>

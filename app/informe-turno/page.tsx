@@ -2,19 +2,22 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Hammer, Factory } from 'lucide-react';
+import { Hammer, Factory, ClipboardCheck } from 'lucide-react';
 import Header from '@/components/opt-sistemica/Header';
 import CarruselPestanas from '@/components/ui/CarruselPestanas';
 import FormularioRmold from '@/components/informe-turno/FormularioRmold';
 import FormularioMs from '@/components/informe-turno/FormularioMs';
+import FormularioFv from '@/components/informe-turno/FormularioFv';
+import FormularioCalidadMs from '@/components/informe-turno/FormularioCalidadMs';
 import { supabase } from '@/lib/supabase';
 
 // Plantas del Informe de Turno: Reparación de Moldes y Mármol Sintético activas; las demás vendrán después.
-type PlantaInforme = 'RMOLD' | 'MS' | 'FV' | 'MBL' | 'CEFI' | 'QZ';
+type PlantaInforme = 'RMOLD' | 'MS' | 'CALMS' | 'FV' | 'MBL' | 'CEFI' | 'QZ';
 const PLANTAS: { id: PlantaInforme; label: string; nombre: string; activa: boolean }[] = [
     { id: 'RMOLD', label: 'RMOLD', nombre: 'Reparación de Moldes', activa: true },
     { id: 'MS', label: 'MS', nombre: 'Mármol Sintético', activa: true },
-    { id: 'FV', label: 'FV', nombre: 'Fibra de Vidrio', activa: false },
+    { id: 'CALMS', label: 'Calidad MS', nombre: 'Reporte de calidad MS hora a hora', activa: true },
+    { id: 'FV', label: 'FV', nombre: 'Fibra de Vidrio', activa: true },
     { id: 'MBL', label: 'MBL', nombre: 'Muebles', activa: false },
     { id: 'CEFI', label: 'CEFI', nombre: 'CEFI', activa: false },
     { id: 'QZ', label: 'QZ', nombre: 'Cuarzo', activa: false }
@@ -63,7 +66,7 @@ export default function InformeTurnoPage() {
                                     : p.activa ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer' : 'bg-slate-50 text-slate-400 cursor-not-allowed'
                             }`}
                         >
-                            {p.id === 'RMOLD' ? <Hammer size={14} /> : <Factory size={14} />}
+                            {p.id === 'RMOLD' ? <Hammer size={14} /> : p.id === 'CALMS' ? <ClipboardCheck size={14} /> : <Factory size={14} />}
                             <span>{p.label}</span>
                             {!p.activa && <span className="text-[9px] font-bold">· pronto</span>}
                         </button>
@@ -74,6 +77,8 @@ export default function InformeTurnoPage() {
             <main className="flex-1 w-full max-w-[1500px] mx-auto p-2 sm:p-4 pb-8 animate-in fade-in duration-300">
                 {actual.id === 'RMOLD' && <FormularioRmold />}
                 {actual.id === 'MS' && <FormularioMs />}
+                {actual.id === 'CALMS' && <FormularioCalidadMs />}
+                {actual.id === 'FV' && <FormularioFv />}
             </main>
         </div>
     );

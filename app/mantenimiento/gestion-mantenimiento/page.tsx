@@ -85,10 +85,12 @@ import TextareaDiferida from '@/components/ui/TextareaDiferida';
 import MatrizHorariosTurnos from '@/components/mantenimiento/MatrizHorariosTurnos';
 import TurnosSemanales, { type PrevistaSemana } from '@/components/mantenimiento/TurnosSemanales';
 import EspecialidadesTecnicos from '@/components/mantenimiento/EspecialidadesTecnicos';
+import TecnicosMantenimientoPanel from '@/components/mantenimiento/TecnicosMantenimientoPanel';
 import * as XLSX from 'xlsx';
 import { descargarHojaDeVidaEquipo } from '@/lib/mantenimiento/hojaDeVidaEquipo';
 import RelacionadosMaquina from '@/components/mantenimiento/RelacionadosMaquina';
 import { getNextConsecutiveCode, isCleanConsecutiveCode } from '@/lib/consecutivos';
+import { useConfirmarBorrarFoto } from '@/components/mantenimiento/ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta, normalizarPlanta, NomenclaturaPlanta, NOMENCLATURA_PLANTAS_DEFAULT, computeNomenclatura, cleanTaskTitle, obtenerCodigosOficialesPlantas, computeSemanasFromFrecuencia, normalizarEjecutor, EJECUTORES, type Ejecutor } from '@/lib/nomenclaturaPlantas';
 
 export interface Empleado {
@@ -351,7 +353,11 @@ export default function GestionMantenimientoPage() {
   }, [pestanasPermitidas, activeTab]);
 
   // Core Data State
-  const [technicians, setTechnicians] = useState<Technician[]>([]);
+  // Técnicos: en todo Mantenimiento se muestran por abecedario (listas, reasignar, filtros, columnas); el "Super técnico"
+  // (9999) al final. Turnos y Horarios reciben la lista en su orden original (tecnicosOrdenOriginal).
+  const [tecnicosOrdenOriginal, setTechnicians] = useState<Technician[]>([]);
+  const technicians = useMemo(() => [...tecnicosOrdenOriginal].sort((a, b) =>
+    Number(a.id === 9999) - Number(b.id === 9999) || a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })), [tecnicosOrdenOriginal]);
   const [tasks, setTasks] = useState<MaintenanceTask[]>([]);
   // Órdenes PREV abiertas de los planes (todas, también las acumuladas): una tarjeta por orden en el Planificador
   const [ordenesPlanAbiertas, setOrdenesPlanAbiertas] = useState<any[]>([]);
@@ -484,6 +490,8 @@ export default function GestionMantenimientoPage() {
   const [showCorrectivoLiveCamera, setShowCorrectivoLiveCamera] = useState(false);
   // Cámara en vivo para la foto de la solución (correctivo/TPM) y de la ejecución (preventivo); luego abre el editor
   const [camaraFotoDetalle, setCamaraFotoDetalle] = useState<null | 'solucion' | 'preventivo'>(null);
+  // Confirmación antes de eliminar una foto de evidencia (evita borrar por error)
+  const { pedirBorrarFoto, modalBorrarFoto } = useConfirmarBorrarFoto();
   const [annotatingCorrectivoImage, setAnnotatingCorrectivoImage] = useState<{ src: string; index?: number } | null>(null);
   const correctivoFileInputRef = useRef<HTMLInputElement | null>(null);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
@@ -1601,14 +1609,16 @@ export default function GestionMantenimientoPage() {
               parsedCorr.forEach((c: any) => {
                 if (c && c.codigo && recordsMap.has(c.codigo)) {
                   const current = recordsMap.get(c.codigo)!;
+                  // La base manda: la copia del navegador solo completa lo que falte (antes pisaba el estado y una
+                  // copia vieja dejaba "Abierta" una orden ya Resuelta en la base)
+                  const vacio = (v: any) => v === null || v === undefined || v === '' || v === 'Sin asignar' || (Array.isArray(v) && v.length === 0);
                   recordsMap.set(c.codigo, {
                     ...current,
-                    tecnico_asignado: c.tecnico_asignado || current.tecnico_asignado,
-                    estado: c.estado || current.estado,
-                    prioridad: c.prioridad || current.prioridad,
-                    fecha_limite: c.fecha_limite !== undefined ? c.fecha_limite : current.fecha_limite,
-                    accion_tomada: c.accion_tomada || current.accion_tomada,
-                    fotos_solucion: c.fotos_solucion || current.fotos_solucion || []
+                    tecnico_asignado: vacio(current.tecnico_asignado) ? (c.tecnico_asignado || current.tecnico_asignado) : current.tecnico_asignado,
+                    prioridad: current.prioridad || c.prioridad,
+                    fecha_limite: vacio(current.fecha_limite) && c.fecha_limite !== undefined ? c.fecha_limite : current.fecha_limite,
+                    accion_tomada: current.accion_tomada || c.accion_tomada || '',
+                    fotos_solucion: vacio(current.fotos_solucion) ? (c.fotos_solucion || []) : current.fotos_solucion
                   });
                 } else if (c && c.codigo) {
                   recordsMap.set(c.codigo, c);
@@ -2536,7 +2546,15 @@ export default function GestionMantenimientoPage() {
       if (updates.status !== undefined) payload.status = updates.status;
       if (updates.observations !== undefined) payload.observations = updates.observations;
       if (updates.fechaApertura !== undefined) payload.fecha_apertura = updates.fechaApertura || null;
-      if (updates.fechaCierre !== undefined) payload.fecha_cierre = updates.fechaCierre || null;
+      // Fecha real de cierre: no se escoge. Al pasar a Completado = ahora; si ya estaba cerrada se conserva; si se reabre, vacía.
+      if (updates.status !== undefined) {
+        const { data: actual } = await supabase.from('mantenimiento_ordenes').select('estado, fecha_cierre').eq('id', taskId).maybeSingle();
+        const yaCerrada = actual?.estado === 'Completado' && !!actual?.fecha_cierre;
+        payload.fecha_cierre = updates.status === 'Completado' ? (yaCerrada ? actual!.fecha_cierre : formatDateForSupabase(getLocalDatetimeString())) : null;
+        updates = { ...updates, fechaCierre: (payload.fecha_cierre as string | null) ?? undefined };
+      } else {
+        updates = { ...updates, fechaCierre: undefined };
+      }
       if (updates.idtecs !== undefined) payload.idtecs = updates.idtecs === 9999 ? null : updates.idtecs;
       if (updates.maquina !== undefined) payload.maquina = updates.maquina;
       if (updates.planta !== undefined) payload.planta = obtenerCodigoPlanta(updates.planta, plantasNomenclatura);
@@ -2606,7 +2624,15 @@ export default function GestionMantenimientoPage() {
       if (updates.estado !== undefined) payload.estado = updates.estado;
       if (updates.tecnico_asignado !== undefined) payload.tecnico_asignado = updates.tecnico_asignado;
       if (updates.fecha_limite !== undefined) payload.fecha_limite = updates.fecha_limite || null;
-      if (updates.fecha_cierre !== undefined) payload.fecha_cierre = updates.fecha_cierre || null;
+      // Fecha real de cierre: no se escoge. Al resolver = ahora; si ya estaba resuelta se conserva; si se reabre, vacía.
+      {
+        const previo = correctiveRecords.find(c => c.id === corrId);
+        const estadoNuevo = updates.estado ?? previo?.estado;
+        const yaResuelta = previo?.estado === 'Resuelta' && !!previo?.fecha_cierre;
+        const cierre = estadoNuevo === 'Resuelta' ? (yaResuelta ? previo!.fecha_cierre! : getLocalDatetimeString().replace('T', ' ')) : null;
+        if (updates.estado !== undefined || updates.fecha_cierre !== undefined) payload.fecha_cierre = cierre;
+        updates = { ...updates, fecha_cierre: cierre };
+      }
       if (updates.accion_tomada !== undefined) payload.accion_tomada = updates.accion_tomada;
 
       await Promise.allSettled([
@@ -3650,7 +3676,10 @@ export default function GestionMantenimientoPage() {
     setViewingCorrectivo(updatedRecord);
 
     const dbTpmStatus = form.estado === 'Resuelta' ? 'cerrada' : form.estado === 'En Proceso' ? 'en_proceso' : 'abierta';
-    const fechaCierreVal = form.estado === 'Resuelta' ? getLocalDatetimeString().replace('T', ' ') : null;
+    // Fecha real de cierre: el momento de resolver (no se escoge); si ya estaba resuelta se conserva la suya
+    const fechaCierreVal = form.estado === 'Resuelta'
+      ? (viewingCorrectivo.estado === 'Resuelta' && viewingCorrectivo.fecha_cierre ? viewingCorrectivo.fecha_cierre : getLocalDatetimeString().replace('T', ' '))
+      : null;
 
     // Update historyRows in real time so the Órdenes de Trabajo table updates immediately
     setHistoryRows(prev => prev.map(h => {
@@ -3881,11 +3910,10 @@ export default function GestionMantenimientoPage() {
     const form = executingPreventivoForm;
     const isCompleted = form.status === 'Completado';
     const nowStr = getLocalDatetimeString();
-    // Al cerrar ahora: la hora exacta del cierre (nunca anterior a este momento). Si ya estaba cerrada, la suya.
+    // Fecha real de cierre (30/11/2026): SIEMPRE la fecha y hora del momento en que se cierra; no se puede escoger.
+    // Si la orden ya estaba cerrada se conserva su cierre.
     const yaCerrada = executingPreventivo.status === 'Completado' && !!executingPreventivo.fechaCierre;
-    const finalFechaCierre = !isCompleted ? null
-      : yaCerrada ? (form.fechaCierre || executingPreventivo.fechaCierre || nowStr)
-      : (form.fechaCierre && form.fechaCierre.slice(0, 16) > nowStr.slice(0, 16) ? form.fechaCierre : nowStr);
+    const finalFechaCierre = !isCompleted ? null : yaCerrada ? (executingPreventivo.fechaCierre || nowStr) : nowStr;
     const finalFechaApertura = form.fechaApertura ? form.fechaApertura : nowStr;
 
     const updatedTask: MaintenanceTask = {
@@ -4010,7 +4038,10 @@ export default function GestionMantenimientoPage() {
     const found = updated.find(c => c.id === correctivoId);
     if (found) {
       const dbStatus = newStatus === 'Resuelta' ? 'cerrada' : newStatus === 'En Proceso' ? 'en_proceso' : 'abierta';
-      const fechaCierreVal = newStatus === 'Resuelta' ? getLocalDatetimeString().replace('T', ' ') : null;
+      const previoCorr = correctiveRecords.find(c => c.id === correctivoId);
+      const fechaCierreVal = newStatus === 'Resuelta'
+        ? (previoCorr?.estado === 'Resuelta' && previoCorr.fecha_cierre ? previoCorr.fecha_cierre : getLocalDatetimeString().replace('T', ' '))
+        : null;
 
       // Update LocalStorage
       if (typeof window !== 'undefined') {
@@ -6160,6 +6191,65 @@ export default function GestionMantenimientoPage() {
     );
   }, [portalTechCorrectivos, portalSearchQuery]);
 
+  // Completadas de Mis Tareas: las órdenes PREV cerradas por el técnico en los últimos 30 días (las abiertas se cargan
+  // aparte; al cerrar una orden sale de las abiertas y se vuelve a leer esta lista)
+  const [ordenesCompletadasTec, setOrdenesCompletadasTec] = useState<any[]>([]);
+  // Técnico vigente: una respuesta solo se descarta si llegó para otro técnico (no por recargas de las órdenes abiertas)
+  const tecCompletadasRef = useRef<number | null>(null);
+  const recargaCompletadas = ordenesPlanAbiertas.filter(o => o.id_tecnico === currentPortalTech?.id).length;
+  useEffect(() => {
+    const idTec = currentPortalTech?.id;
+    tecCompletadasRef.current = idTec ?? null;
+    if (!idTec) { setOrdenesCompletadasTec([]); return; }
+    const desde = new Date(); desde.setDate(desde.getDate() - 30);
+    supabase.from('mantenimiento_ordenes')
+      .select('id, id_plan_preventivo, codigo, titulo, estado, planta, id_tecnico, fecha_programada, fecha_apertura, fecha_cierre, comentarios_ejecucion, fotos_despues, tiempo_ejecucion_min, duracion_estimada_min')
+      .eq('id_tecnico', idTec).eq('estado', 'Completado').not('id_plan_preventivo', 'is', null).ilike('codigo', 'PREV-%')
+      .gte('fecha_cierre', desde.toISOString().slice(0, 10))
+      .order('fecha_cierre', { ascending: false }).limit(500)
+      .then(({ data, error }) => {
+        if (tecCompletadasRef.current !== idTec) return;
+        if (error) { console.warn('No se pudieron leer las órdenes completadas del técnico:', error); return; }
+        setOrdenesCompletadasTec(data || []);
+      });
+  }, [currentPortalTech?.id, recargaCompletadas]);
+
+  const portalTechCompletadas = useMemo(() => {
+    const porId = new Map(tasks.map(t => [t.id, t]));
+    const lista: MaintenanceTask[] = [];
+    ordenesCompletadasTec.forEach(o => {
+      const t = porId.get(o.id_plan_preventivo);
+      if (!t) return;
+      const sep = separarNotaSistema(o);
+      lista.push({
+        ...t,
+        ordenId: o.id,
+        codigoOT: o.codigo || null,
+        idtecs: o.id_tecnico || t.idtecs,
+        status: 'Completado',
+        observations: sep.obs,
+        notaSistema: sep.nota,
+        fechaApertura: o.fecha_apertura || o.fecha_programada || null,
+        fechaCierre: o.fecha_cierre || null,
+        fechaCompromiso: o.fecha_cierre || o.fecha_programada || null,
+        fotos: Array.isArray(o.fotos_despues) ? o.fotos_despues : [],
+        tiempoEjecucionMin: o.tiempo_ejecucion_min ?? null,
+        planta: o.planta || t.planta,
+        errors: t.errors.filter(e => e !== 'frecuencia_insuficiente'),
+      });
+    });
+    if (!portalSearchQuery.trim()) return lista;
+    const q = normalize(portalSearchQuery);
+    return lista.filter(t =>
+      normalize(t.code || t.csvId || '').includes(q) ||
+      normalize(t.codigoOT || '').includes(q) ||
+      normalize(t.title).includes(q) ||
+      normalize(t.maquina).includes(q) ||
+      normalize(t.detalle || '').includes(q) ||
+      normalize(t.planta).includes(q)
+    );
+  }, [ordenesCompletadasTec, tasks, portalSearchQuery]);
+
   const filteredPortalTechTasks = useMemo(() => {
     if (!portalSearchQuery.trim()) return portalTechTasks;
     const q = normalize(portalSearchQuery);
@@ -6328,6 +6418,7 @@ export default function GestionMantenimientoPage() {
       const cleanCode = codeStr.replace(/^\[+|\]+$/g, '').trim();
 
       const isCompleted = c.estado === 'Resuelta';
+      const cierreCorr = isCompleted ? parseLocalDateWithoutTimezoneShift(c.fecha_cierre || c.fecha_limite || c.fecha_reporte) : null;
       const item: EnrichedPortalItem = {
         id: `corr_${c.codigo || c.id}_${cIdx}`,
         type: 'correctivo',
@@ -6340,7 +6431,7 @@ export default function GestionMantenimientoPage() {
         durationHours: c.duracion_estimada_min ? Math.round((c.duracion_estimada_min / 60) * 10) / 10 : 0.5,
         dateLabel,
         dateStatus,
-        rawTimestamp,
+        rawTimestamp: cierreCorr ? cierreCorr.getTime() : rawTimestamp,
         status: c.estado || 'Abierta',
         prioridad: c.prioridad,
       };
@@ -6391,13 +6482,35 @@ export default function GestionMantenimientoPage() {
       }
     });
 
+    // Órdenes PREV completadas (fecha de cierre)
+    const yaEstan = new Set(completadas.map(i => (i.data as MaintenanceTask).ordenId).filter(Boolean));
+    portalTechCompletadas.forEach((t, tIdx) => {
+      if (yaEstan.has(t.ordenId)) return;
+      const cierre = parseLocalDateWithoutTimezoneShift(t.fechaCierre) || new Date();
+      completadas.push({
+        id: `done_${t.ordenId || t.codigoOT || tIdx}`,
+        type: 'preventivo',
+        data: t,
+        category: 'completadas',
+        cleanCode: (t.codigoOT || t.code || t.csvId || `MP-${t.id}`).replace(/^\[+|\]+$/g, '').trim(),
+        title: t.title,
+        maquina: t.maquina,
+        planta: t.planta,
+        durationHours: t.tiempoEjecucionMin ? Math.round((t.tiempoEjecucionMin / 60) * 10) / 10 : Math.round((t.durationHours || 0.5) * 10) / 10,
+        dateLabel: `${cierre.getDate()} ${cierre.toLocaleDateString('es-ES', { month: 'short' })}`,
+        dateStatus: 'today',
+        rawTimestamp: cierre.getTime(),
+        status: 'Completado',
+      });
+    });
+
     return {
       atrasadas: atrasadas.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
       hoy: hoy.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
       proximas: proximas.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
       completadas: completadas.sort((a, b) => b.rawTimestamp - a.rawTimestamp),
     };
-  }, [currentPortalTech, filteredPortalTechCorrectivos, filteredPortalTechTasks]);
+  }, [currentPortalTech, filteredPortalTechCorrectivos, filteredPortalTechTasks, portalTechCompletadas]);
 
   // Individual Planner Metrics & Analytics for the active technician
   const plannerStats = useMemo(() => {
@@ -6475,14 +6588,14 @@ export default function GestionMantenimientoPage() {
     onDragOver: (e: React.DragEvent) => { if (!arrastreMT) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (diaSobreMT !== iso) setDiaSobreMT(iso); },
     onDrop: (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); void moverFechaMT(arrastreMT, iso); },
   });
-  const gruposPorDiaMT = (items: ItemMisTareas[]) => items.reduce<{ iso: string; fecha: Date; items: ItemMisTareas[]; horas: number }[]>((gs, it) => {
+  const gruposPorDiaMT = (items: ItemMisTareas[], recientesPrimero = false) => items.reduce<{ iso: string; fecha: Date; items: ItemMisTareas[]; horas: number }[]>((gs, it) => {
     const d = new Date(it.rawTimestamp); d.setHours(0, 0, 0, 0);
     const iso = isoDiaMT(d);
     let g = gs.find(x => x.iso === iso);
     if (!g) { g = { iso, fecha: d, items: [], horas: 0 }; gs.push(g); }
     g.items.push(it); g.horas += it.durationHours || 0;
     return gs;
-  }, []).sort((a, b) => a.fecha.getTime() - b.fecha.getTime());
+  }, []).sort((a, b) => recientesPrimero ? b.fecha.getTime() - a.fecha.getTime() : a.fecha.getTime() - b.fecha.getTime());
   const colorCargaMT = (pct: number) => pct > 100 ? 'text-rose-700' : pct >= 85 ? 'text-amber-700' : 'text-[#324354]';
   const cargaSeccionMT = (items: ItemMisTareas[], dias: number) => {
     const horas = items.reduce((t, it) => t + (it.durationHours || 0), 0);
@@ -7031,8 +7144,17 @@ export default function GestionMantenimientoPage() {
                         <div className="py-12 px-2 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
                           <p className="text-[11px] font-bold text-gray-500">Aún no hay completadas</p>
                         </div>
-                      ) : (
-                        plannerColumns.completadas.slice(0, limiteMT.completadas).map(item => (
+                      ) : gruposPorDiaMT(plannerColumns.completadas.slice(0, limiteMT.completadas), true).map(g => (
+                        <div key={g.iso} className="flex flex-col gap-2">
+                          {/* Separador del día (fecha de cierre) con las horas ejecutadas */}
+                          <div className="flex items-center gap-1.5 pt-1" title={`Completadas el ${g.fecha.toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' })}: ${g.items.length} orden(es) · ${g.horas.toFixed(1)} h`}>
+                            <span className="text-[9.5px] font-black uppercase tracking-wide text-emerald-900 whitespace-nowrap">
+                              {g.iso === hoyIsoMT ? 'Hoy' : `${g.fecha.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')} ${g.fecha.getDate()} ${g.fecha.toLocaleDateString('es-CO', { month: 'short' }).replace('.', '')}`}
+                            </span>
+                            <div className="flex-1 h-px bg-emerald-200 min-w-[30px]" />
+                            <span className="text-[9.5px] font-black whitespace-nowrap text-emerald-700">{g.items.length} · {g.horas.toFixed(1)}h</span>
+                          </div>
+                          {g.items.map(item => (
                           <div
                             key={item.id}
                             onClick={() => {
@@ -7093,8 +7215,9 @@ export default function GestionMantenimientoPage() {
                               </div>
                             </div>
                           </div>
-                        ))
-                      )}
+                          ))}
+                        </div>
+                      ))}
                       {verMasMT('completadas', plannerColumns.completadas.length)}
                     </div>
                   </div>
@@ -8507,8 +8630,10 @@ export default function GestionMantenimientoPage() {
         {/* ========================================================================= */}
         {/* Configuración: primero los turnos de la semana (actual y próxima), después la cuadrilla y lo demás */}
         {activeTab === 'configuracion' && (
-          <div className="w-full mb-4 animate-in fade-in duration-300">
-            <TurnosSemanales technicians={technicians} userEmail={userEmail} onTechsUpdated={fetchData} onDistribucion={setPctProduccionHoy} onPrevista={setPrevistaSemana} semana={semanaConfig} onSemana={setSemanaConfig} />
+          <div className="w-full mb-4 animate-in fade-in duration-300 flex flex-col gap-4">
+            {/* Una sola lista de técnicos: agregar (del listado de empleados) o eliminar aplica a todas las secciones */}
+            <TecnicosMantenimientoPanel technicians={tecnicosOrdenOriginal} empleados={empleadosList} onCambio={() => { fetchData(); }} />
+            <TurnosSemanales technicians={tecnicosOrdenOriginal} userEmail={userEmail} onTechsUpdated={fetchData} onDistribucion={setPctProduccionHoy} onPrevista={setPrevistaSemana} semana={semanaConfig} onSemana={setSemanaConfig} />
           </div>
         )}
 
@@ -8518,7 +8643,7 @@ export default function GestionMantenimientoPage() {
             {/* ========================================================================= */}
             {/* SECCIÓN 1: PLANIFICACIÓN DE CUADRILLA, HORARIOS Y TURNOS (FUSIÓN TOTAL)   */}
             {/* ========================================================================= */}
-            <MatrizHorariosTurnos technicians={technicians} onTechsUpdated={fetchData} pctProduccion={pctProduccionHoy} prevista={previstaSemana} semana={semanaConfig} onSemana={setSemanaConfig} />
+            <MatrizHorariosTurnos technicians={tecnicosOrdenOriginal} onTechsUpdated={fetchData} pctProduccion={pctProduccionHoy} prevista={previstaSemana} semana={semanaConfig} onSemana={setSemanaConfig} />
 
             {/* Especialidades de cada técnico (varias), aparte de la cuadrilla */}
             <EspecialidadesTecnicos technicians={technicians} plantas={plantasNomenclatura} onTechsUpdated={fetchData} />
@@ -11179,12 +11304,12 @@ export default function GestionMantenimientoPage() {
                             </span>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => pedirBorrarFoto(foto, () => {
                                 setNewCorrectivoForm(prev => ({
                                   ...prev,
                                   fotos: prev.fotos.filter((_, i) => i !== index)
                                 }));
-                              }}
+                              })}
                               className="absolute top-1 right-1 p-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full transition-all cursor-pointer shadow-2xs"
                               title="Eliminar foto"
                             >
@@ -11774,12 +11899,12 @@ export default function GestionMantenimientoPage() {
                             {/* Button to delete photo */}
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => pedirBorrarFoto(foto, () => {
                                 setEditingCorrectivoForm(prev => prev ? ({
                                   ...prev,
                                   fotos_solucion: prev.fotos_solucion.filter((_, i) => i !== idx)
                                 }) : null);
-                              }}
+                              })}
                               className="p-1 bg-black/70 hover:bg-black text-white rounded-md shadow-md transition-transform hover:scale-110 cursor-pointer"
                               title="Eliminar foto"
                             >
@@ -11851,6 +11976,7 @@ export default function GestionMantenimientoPage() {
         </div>
       )}
 
+      {modalBorrarFoto}
       {/* Cámara del dispositivo para las fotos del detalle (la foto pasa al editor para señalar en rojo) */}
       {camaraFotoDetalle && (
         <LiveCameraModal
@@ -12041,13 +12167,23 @@ export default function GestionMantenimientoPage() {
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1.5 flex items-center gap-1.5">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Fecha / Hora de Cierre</span>
+                      <span>{executingPreventivoForm.status === 'Completado' ? 'Fecha / Hora de Cierre (real)' : 'Fecha prevista de cierre'}</span>
                     </label>
+                    {executingPreventivoForm.status === 'Completado' ? (
+                      // Fecha real de cierre: automática (el momento de guardar), no se puede escoger
+                      <div className="w-full px-3 py-2 bg-slate-100 rounded-xl border border-slate-200 text-xs sm:text-sm font-semibold text-[#324354] flex items-center gap-1.5"
+                        title="La fecha real de cierre es la del momento en que se guarda; no se puede escoger">
+                        <Lock className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                        {executingPreventivo.status === 'Completado' && executingPreventivo.fechaCierre
+                          ? new Date(executingPreventivo.fechaCierre.replace(' ', 'T')).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' })
+                          : <span>Ahora, al guardar <span className="text-gray-400 font-medium">({new Date().toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit' })})</span></span>}
+                      </div>
+                    ) : (
                     <input
                       type="datetime-local"
                       value={executingPreventivoForm.fechaCierre}
                       min={executingPreventivoForm.cierreMin}
-                      title="Por defecto, la fecha y hora del cierre. No se puede poner hacia atrás."
+                      title="Fecha prevista de cierre (programación). La fecha real de cierre se pone sola al completar."
                       onChange={(e) => {
                         const v = e.target.value;
                         // No se deja poner hacia atrás: si es anterior al mínimo, queda el mínimo
@@ -12055,6 +12191,7 @@ export default function GestionMantenimientoPage() {
                       }}
                       className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs sm:text-sm font-semibold text-[#324354] focus:outline-none focus:border-[#324354]"
                     />
+                    )}
                   </div>
                 </div>
 
@@ -12155,12 +12292,12 @@ export default function GestionMantenimientoPage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={() => pedirBorrarFoto(foto, () => {
                                 setExecutingPreventivoForm(prev => prev ? ({
                                   ...prev,
                                   fotos: (prev.fotos || []).filter((_, i) => i !== idx)
                                 }) : null);
-                              }}
+                              })}
                               className="p-1 bg-rose-600 text-white rounded-full hover:bg-rose-700 transition-colors shadow-2xs cursor-pointer"
                               title="Eliminar foto"
                             >

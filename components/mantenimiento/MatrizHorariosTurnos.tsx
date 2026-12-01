@@ -529,13 +529,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
             <span className="text-amber-800">NPPR: {capacityStats.npprTotalHours}h</span>
           </div>
 
-          <button
-            onClick={handleOpenNewTech}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#324354] text-white text-xs font-bold rounded-xl hover:bg-[#324354]/90 transition-all cursor-pointer shadow-xs active:scale-95"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Nuevo Técnico</span>
-          </button>
+          {/* Los técnicos se agregan o eliminan en "Técnicos de Mantenimiento" (arriba): aplica a todas las secciones */}
         </div>
       </div>
 

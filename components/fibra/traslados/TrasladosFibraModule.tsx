@@ -1,11 +1,12 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowRightLeft, ChevronDown, ChevronUp, FileText, Loader2, Plus, RefreshCw, Search, Settings2, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowRightLeft, CalendarDays, ChevronDown, ChevronUp, FileText, Loader2, Plus, RefreshCw, Search, Settings2, Trash2, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import DetalleOrdenSapModal from '@/components/administracion/DetalleOrdenSapModal'
 import { useFechasSemaforoFv } from '@/lib/fibra/fechasSemaforo'
 import { useFechasSemaforoMuebles } from '@/lib/muebles/fechasSemaforo'
+import TrasladosDiarios from './TrasladosDiarios'
 
 // Módulo Traslados (FV): cada OF liberada pendiente con su traslado comparado contra la lista de materiales.
 // Se exigen solo los Accesorios y Equipos que no son consumibles de uso común. La revisión la hace
@@ -57,6 +58,8 @@ export default function TrasladosFibraModule({ planta = 'fv' }: { planta?: 'fv' 
     const [abiertas, setAbiertas] = useState<Set<string>>(new Set())
     const [detalleOf, setDetalleOf] = useState<string | null>(null)
     const [verConsumibles, setVerConsumibles] = useState(false)
+    // Muebles / CEFI: pestañas "Traslados vs orden" (revisión por OF) y "Traslados diarios" (por fecha, desde SAP)
+    const [vista, setVista] = useState<'orden' | 'diarios'>('orden')
 
     const cargar = useCallback(async () => {
         const { data, error: e } = await supabase.from(tablaTraslados).select('*')
@@ -106,6 +109,18 @@ export default function TrasladosFibraModule({ planta = 'fv' }: { planta?: 'fv' 
 
     return (
         <div className="h-full flex flex-col bg-slate-50/30">
+            {/* Pestañas (Muebles / CEFI) */}
+            {esMuebles && (
+                <div className="px-2 sm:px-4 h-10 bg-white border-b border-[#e2ded5] flex items-center justify-center gap-2 shrink-0">
+                    {([['orden', 'Traslados vs orden', ArrowRightLeft], ['diarios', 'Traslados diarios', CalendarDays]] as const).map(([id, label, Icono]) => (
+                        <button key={id} onClick={() => setVista(id)}
+                            className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap shrink-0 ${vista === id ? 'bg-[#324354] text-white shadow-md' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
+                            <Icono size={14} /> {label}
+                        </button>
+                    ))}
+                </div>
+            )}
+            {esMuebles && vista === 'diarios' ? <TrasladosDiarios planta={planta as 'mbl' | 'cefi'} revisiones={datos || []} /> : <>
             {/* Indicadores: clic filtra por estado */}
             <div className="px-2 sm:px-4 py-2 bg-white border-b border-slate-200">
                 <div className="flex flex-nowrap gap-1.5 overflow-x-auto no-scrollbar">
@@ -302,6 +317,8 @@ export default function TrasladosFibraModule({ planta = 'fv' }: { planta?: 'fv' 
                     })}
                 </div>
             </div>
+
+            </>}
 
             {verConsumibles && <ParametrosModal datos={datos || []} onClose={() => setVerConsumibles(false)} onRevisar={() => revisar()} />}
             {detalleOf && <DetalleOrdenSapModal ordenFabricacion={detalleOf} onClose={() => setDetalleOf(null)} />}
