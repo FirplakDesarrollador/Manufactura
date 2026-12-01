@@ -3,7 +3,8 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
-import { Trash2, AlertTriangle, PackageX, Plus, X, Search, Filter, Pencil, Settings, Download, Maximize2 } from 'lucide-react'
+import { Trash2, AlertTriangle, PackageX, Plus, X, Search, Filter, Pencil, Settings, Download, Maximize2, Truck } from 'lucide-react'
+import { cargarCatalogoSkuMs, costoSaldo, type CatalogoSkuMs } from '@/lib/calidad/skuSapMs'
 import { SearchableSelect } from '@/components/ui/searchable-select'
 import { SaldosDefectsSettingsModal, DefectoSaldoDestruccion } from '@/components/calidad/SaldosDefectsSettingsModal'
 import { BrokenSinkIcon } from '@/components/icons/BrokenSinkIcon'
@@ -28,6 +29,9 @@ interface ReporteSaldo {
     fotoUrl?: string
     Molde?: string
     molde?: string
+    sku?: string | null
+    sku_descripcion?: string | null
+    costo_unitario?: number | null
 }
 
 export default function SaldosYDestruccionesPage() {
@@ -56,6 +60,9 @@ export default function SaldosYDestruccionesPage() {
     const moldeRefForUpload = useRef<string | undefined>(undefined)
 
     const [saldosProduct, setSaldosProduct] = useState<string>('')
+    // SKU de SAP del saldo/destrucción (la referencia tradicional se toma sola del SKU, para indicadores y costo)
+    const [saldosSku, setSaldosSku] = useState<string>('')
+    const [catalogoSku, setCatalogoSku] = useState<CatalogoSkuMs | null>(null)
     const [saldosType, setSaldosType] = useState<'Saldo' | 'Destrucción'>('Saldo')
     const [selectedDefect, setSelectedDefect] = useState<string>('')
     const [isUploading, setIsUploading] = useState(false)
@@ -184,7 +191,11 @@ export default function SaldosYDestruccionesPage() {
                 supabase.from('ms_lista_saldos_destrucciones').select('*').order('defecto')
             ])
             
-            if (productsRes.data) setProducts(productsRes.data)
+            if (productsRes.data) {
+                setProducts(productsRes.data)
+                cargarCatalogoSkuMs(supabase, productsRes.data).then(setCatalogoSku)
+                    .catch(e => setCatalogoSku({ skus: [], refPorSku: new Map(), skusPorRef: new Map(), costos: [], error: e?.message || 'No se pudo cargar la lista de SAP' }))
+            }
             if (defectsRes.data) {
                 let localConfig: { molde?: number[], noFoto?: number[] } = {}
                 try {
@@ -309,9 +320,26 @@ export default function SaldosYDestruccionesPage() {
         d.defecto === selectedDefect && d.saldo_o_destruccion === saldosType
     ) || defectOptions.find(d => d.defecto === selectedDefect)
 
+    // Con la lista de SAP cargada, el saldo/destrucción se registra con el SKU (los registros anteriores sin SKU se pueden editar sin él)
+    const usaSku = !!catalogoSku && catalogoSku.skus.length > 0
+    const skuElegido = usaSku ? catalogoSku!.skus.find(x => x.sku === saldosSku) || null : null
+    const editandoSinSku = !!editingReportId && !reports.find(r => r.id === editingReportId)?.sku
+    // Las operarias ven solo la descripción de SAP (no se repiten); el SKU se muestra en Entregas
+    const etiquetaSku = (x: { sku: string; descripcion: string }) => x.descripcion
+    const datosSku = (): Record<string, string | number | null> => {
+        if (!skuElegido) return {}
+        const ref = products.find(p => p.id.toString() === saldosProduct)
+        const { costo, origen } = costoSaldo(skuElegido, ref?.Referencia || null, catalogoSku!.costos, ref ? catalogoSku!.skusPorRef.get(ref.id) || [] : [])
+        return { sku: skuElegido.sku, sku_descripcion: skuElegido.descripcion, costo_unitario: costo, costo_origen: origen }
+    }
+
     const handleSaldosSubmit = async () => {
+        if (usaSku && !saldosSku && !editandoSinSku) {
+            alert('Por favor selecciona el SKU de SAP')
+            return
+        }
         if (!saldosProduct) {
-            alert('Por favor selecciona un producto')
+            alert(usaSku ? 'Este SKU no tiene referencia tradicional: selecciona la referencia para los indicadores' : 'Por favor selecciona un producto')
             return
         }
         if (!selectedDefect) {
@@ -337,7 +365,8 @@ export default function SaldosYDestruccionesPage() {
                     ...(currentSelectedDefectObj?.id ? { id: currentSelectedDefectObj.id } : {}), 
                     defecto: `${saldosType} - ${selectedDefect}` 
                 }],
-                ...(moldeRef ? { Molde: moldeRef } : { Molde: null })
+                ...(moldeRef ? { Molde: moldeRef } : { Molde: null }),
+                ...datosSku()
             }
             const { error } = await supabase.from('ms_reporte_defectos').update(reportData).eq('id', editingReportId)
             setIsUploading(false)
@@ -347,6 +376,7 @@ export default function SaldosYDestruccionesPage() {
             } else {
                 alert('Registro actualizado exitosamente')
                 setSaldosProduct('')
+                setSaldosSku('')
                 setSelectedDefect('')
                 setMoldeInputValue('')
                 setIsModalOpen(false)
@@ -408,6 +438,7 @@ export default function SaldosYDestruccionesPage() {
             }],
             ...(photoUrl ? { fotoUrl: photoUrl } : {}),
             ...(finalMolde ? { Molde: finalMolde } : {}),
+            ...datosSku(),
             created_at: new Date().toISOString()
         }
 
@@ -420,6 +451,7 @@ export default function SaldosYDestruccionesPage() {
         } else {
             alert('Registro guardado exitosamente')
             setSaldosProduct('')
+            setSaldosSku('')
             setSelectedDefect('')
             setMoldeInputValue('')
             setIsModalOpen(false)
@@ -430,7 +462,8 @@ export default function SaldosYDestruccionesPage() {
     const handleEditReport = (report: ReporteSaldo, e: React.MouseEvent) => {
         e.stopPropagation()
         setEditingReportId(report.id)
-        setSaldosProduct(report.producto_id.toString())
+        setSaldosProduct(report.producto_id?.toString() || '')
+        setSaldosSku(report.sku || '')
         const defects = Array.isArray(report.defecto) ? report.defecto : []
         const defectName = defects.map(d => typeof d === 'string' ? d : (d.defecto || d.Defecto || d.nombre || d.Nombre)).join(' ')
         const isDest = defectName.includes('Destrucción')
@@ -470,7 +503,7 @@ export default function SaldosYDestruccionesPage() {
         const searchLower = searchTerm.toLowerCase()
         if (!searchTerm) return true
         
-        const productName = (r.producto?.Referencia || '').toLowerCase()
+        const productName = `${r.producto?.Referencia || ''} ${r.sku || ''} ${r.sku_descripcion || ''}`.toLowerCase()
         
         const defects = Array.isArray(r.defecto) ? r.defecto : []
         const defectName = defects.map(d => typeof d === 'string' ? d : (d.defecto || d.Defecto || d.nombre || d.Nombre)).join(' ').toLowerCase()
@@ -493,7 +526,7 @@ export default function SaldosYDestruccionesPage() {
                 return { fecha: `${p.day}/${p.month}/${p.year}`, hora: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` }
             }
             // Columnas propias de la tabla; cualquier otro campo del registro se agrega al final tal como viene de la base
-            const conocidas = new Set(['id', 'created_at', 'create_by', 'defecto', 'producto', 'producto_id', 'usuario', 'fotoUrl', 'Molde', 'molde'])
+            const conocidas = new Set(['id', 'created_at', 'create_by', 'defecto', 'producto', 'producto_id', 'usuario', 'fotoUrl', 'Molde', 'molde', 'sku', 'sku_descripcion', 'costo_unitario'])
             const extras = [...new Set(displayedReports.flatMap(r => Object.keys(r).filter(k => !conocidas.has(k))))]
             const filas = displayedReports.map(r => {
                 const defects = Array.isArray(r.defecto) ? r.defecto : (r.defecto ? [r.defecto] : [])
@@ -504,7 +537,10 @@ export default function SaldosYDestruccionesPage() {
                     'Fecha': fecha,
                     'Hora': hora,
                     'Tipo': defectName.includes('Destrucción') ? 'Destrucción' : 'Saldo',
+                    'SKU': r.sku || '',
+                    'Descripción SAP': r.sku_descripcion || '',
                     'Referencia': r.producto?.Referencia || '',
+                    'Costo unitario': r.costo_unitario ?? '',
                     'Defecto causante': defectName.split(' - ')[1] || defectName,
                     'Defecto (completo)': defectName,
                     'Molde': r.Molde || r.molde || '',
@@ -597,6 +633,15 @@ export default function SaldosYDestruccionesPage() {
                         </div>
 
                         <button
+                            onClick={() => router.push('/calidad/ms/entregas')}
+                            title="Entregas de saldos (traslado MP-10 → MP-06) y destrucciones (salida de bodega)"
+                            className="h-7 bg-white border border-[#254153] text-[#254153] hover:bg-[#F6F3EE] px-2.5 rounded font-black text-[10px] uppercase tracking-wider flex items-center gap-1.5 transition-all"
+                        >
+                            <Truck className="w-3.5 h-3.5" />
+                            <span>Entregas</span>
+                        </button>
+
+                        <button
                             onClick={exportarExcel}
                             disabled={!displayedReports.length || exportando}
                             title="Descargar en Excel los registros que se ven (rango de fechas y búsqueda), con todos sus datos"
@@ -610,6 +655,7 @@ export default function SaldosYDestruccionesPage() {
                             onClick={() => {
                                 setEditingReportId(null)
                                 setSaldosProduct('')
+                                setSaldosSku('')
                                 setSelectedDefect('')
                                 setMoldeInputValue('')
                                 setIsModalOpen(true)
@@ -685,8 +731,13 @@ export default function SaldosYDestruccionesPage() {
                                                     {tipo}
                                                 </span>
                                             </td>
-                                            <td className="px-6 py-4 whitespace-nowrap text-xs font-black text-[#254153]">
-                                                {report.producto?.Referencia || 'Sin Referencia'}
+                                            <td className="px-6 py-4 text-xs font-black text-[#254153]">
+                                                {report.sku ? (
+                                                    <>
+                                                        {report.sku_descripcion}
+                                                        <span className="block text-[10px] font-bold text-gray-400">{report.producto?.Referencia || 'Sin referencia'}</span>
+                                                    </>
+                                                ) : (report.producto?.Referencia || 'Sin Referencia')}
                                             </td>
                                             <td className="px-6 py-4 text-xs font-bold text-gray-700">
                                                 {causante}
@@ -759,20 +810,54 @@ export default function SaldosYDestruccionesPage() {
                         </div>
                         
                         <div className="p-8 flex flex-col gap-6 rounded-b-lg">
-                            <div className="relative z-30">
-                                <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Referencia de Producto</label>
-                                <SearchableSelect
-                                    name="saldos_producto"
-                                    options={products.map((p) => p.Referencia)}
-                                    placeholder="-- BUSCAR REFERENCIA --"
-                                    defaultValue={products.find(p => p.id.toString() === saldosProduct)?.Referencia || ''}
-                                    onValueChange={(val) => {
-                                        const product = products.find(p => p.Referencia === val)
-                                        setSaldosProduct(product ? product.id.toString() : '')
-                                    }}
-                                    className="w-full bg-gray-50 border border-gray-300 rounded px-4 py-3 text-[#254153] font-bold text-sm focus:border-[#254153] focus:bg-white outline-none transition-all shadow-inner"
-                                />
-                            </div>
+                            {usaSku && (
+                                <div className="relative z-40">
+                                    <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Producto (descripción de SAP)</label>
+                                    <SearchableSelect
+                                        name="saldos_sku"
+                                        options={catalogoSku!.skus.map(etiquetaSku)}
+                                        placeholder="-- BUSCAR DESCRIPCIÓN --"
+                                        value={skuElegido ? etiquetaSku(skuElegido) : ''}
+                                        onValueChange={(val) => {
+                                            const it = catalogoSku!.skus.find(x => etiquetaSku(x) === val)
+                                            setSaldosSku(it?.sku || '')
+                                            // Referencia tradicional del SKU (indicadores y costo); si no tiene, se elige abajo
+                                            const ref = it ? catalogoSku!.refPorSku.get(it.sku) : undefined
+                                            setSaldosProduct(ref ? ref.id.toString() : '')
+                                        }}
+                                        className="w-full bg-gray-50 border border-gray-300 rounded px-4 py-3 text-[#254153] font-bold text-sm focus:border-[#254153] focus:bg-white outline-none transition-all shadow-inner"
+                                    />
+                                    {skuElegido && catalogoSku!.refPorSku.get(skuElegido.sku) && (
+                                        <p className="text-[11px] text-gray-500 mt-1 font-semibold">Referencia tradicional: <b className="text-[#254153]">{catalogoSku!.refPorSku.get(skuElegido.sku)!.Referencia}</b></p>
+                                    )}
+                                    {editandoSinSku && !saldosSku && (
+                                        <p className="text-[11px] text-amber-700 mt-1 font-semibold">Registro anterior sin SKU: puede dejarlo así o elegir el SKU.</p>
+                                    )}
+                                </div>
+                            )}
+                            {catalogoSku?.error && (
+                                <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2 -mt-2">Lista de SAP no disponible ({catalogoSku.error}). Se registra con la referencia tradicional.</p>
+                            )}
+                            {/* Referencia tradicional: sin lista de SAP, o cuando el SKU elegido no tiene una relacionada */}
+                            {(!usaSku || (skuElegido && !catalogoSku!.refPorSku.get(skuElegido.sku)) || (editandoSinSku && !saldosSku)) && (
+                                <div className="relative z-30">
+                                    <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">
+                                        {usaSku && skuElegido ? 'Referencia tradicional (para indicadores y costo)' : 'Referencia de Producto'}
+                                    </label>
+                                    <SearchableSelect
+                                        name="saldos_producto"
+                                        options={products.map((p) => p.Referencia)}
+                                        placeholder="-- BUSCAR REFERENCIA --"
+                                        value={products.find(p => p.id.toString() === saldosProduct)?.Referencia || ''}
+                                        onValueChange={(val) => {
+                                            const product = products.find(p => p.Referencia === val)
+                                            setSaldosProduct(product ? product.id.toString() : '')
+                                        }}
+                                        className="w-full bg-gray-50 border border-gray-300 rounded px-4 py-3 text-[#254153] font-bold text-sm focus:border-[#254153] focus:bg-white outline-none transition-all shadow-inner"
+                                    />
+                                    {usaSku && skuElegido && <p className="text-[11px] text-amber-700 mt-1 font-semibold">Este SKU no se relacionó solo con una referencia tradicional: elíjala.</p>}
+                                </div>
+                            )}
                             
                             <div className="relative z-20">
                                 <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">Tipo de Registro</label>
@@ -857,6 +942,7 @@ export default function SaldosYDestruccionesPage() {
                                         setIsModalOpen(false)
                                         setEditingReportId(null)
                                         setSaldosProduct('')
+                                        setSaldosSku('')
                                         setSelectedDefect('')
                                         setMoldeInputValue('')
                                     }}
@@ -988,7 +1074,8 @@ export default function SaldosYDestruccionesPage() {
                             <div className="space-y-3 bg-white p-4 rounded shadow-sm border border-gray-100">
                                 <div>
                                     <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">Referencia</p>
-                                    <p className="text-sm font-bold text-[#254153]">{selectedReport.producto?.Referencia || 'Sin Referencia'}</p>
+                                    <p className="text-sm font-bold text-[#254153]">{selectedReport.sku ? selectedReport.sku_descripcion : (selectedReport.producto?.Referencia || 'Sin Referencia')}</p>
+                                    {selectedReport.sku && <p className="text-[11px] font-bold text-gray-400">Referencia tradicional: {selectedReport.producto?.Referencia || '—'}</p>}
                                 </div>
                                 <div>
                                     <p className="text-[10px] text-gray-400 font-black uppercase tracking-widest">Defecto / Causante</p>

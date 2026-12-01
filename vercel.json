@@ -43,6 +43,10 @@
     {
       "path": "/api/sap/traslados-fv?planta=ms",
       "schedule": "0 10,17,22 * * 1-6"
+    },
+    {
+      "path": "/api/cron/sku-sap-ms",
+      "schedule": "0 12 * * 1"
     }
   ]
 }

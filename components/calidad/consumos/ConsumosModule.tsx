@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { createExternalClient, isExternalConfigured } from '@/lib/supabase/external';
 import {
     PROCESOS_CONSUMO,
     ProcesoConsumoKey,
@@ -13,10 +14,12 @@ import {
 } from '@/lib/calidad/consumos';
 import FiltroPbi, { semanaIso } from '@/components/calidad/FiltroPbi';
 import SelectorReferenciaSap from '@/components/calidad/consumos/SelectorReferenciaSap';
+import IndicadoresConsumosView from '@/components/calidad/consumos/IndicadoresConsumosView';
 import {
     Scale,
     Plus,
     History,
+    BarChart3,
     CheckCircle2,
     AlertTriangle,
     Layers,
@@ -28,7 +31,9 @@ import {
     Trash2,
     X,
     Sparkles,
-    ArrowRightLeft
+    ArrowRightLeft,
+    User,
+    Lock
 } from 'lucide-react';
 
 interface ConsumosModuleProps {
@@ -58,8 +63,8 @@ function getEstadoVariacion(pct: number | null): 'ok' | 'alerta' | 'critico' {
 }
 
 export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
-    // Navegación principal: Registrar rápido vs Historial
-    const [vista, setVista] = useState<'registrar' | 'historial'>('registrar');
+    // Navegación principal: Registrar rápido vs Indicadores vs Historial
+    const [vista, setVista] = useState<'registrar' | 'indicadores' | 'historial'>('registrar');
     const [procesoActivo, setProcesoActivo] = useState<ProcesoConsumoKey>('pintura_ms');
 
     // Datos cargados
@@ -92,6 +97,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
     const [galgaPared, setGalgaPared] = useState<string>('');
     const [galgaPiso, setGalgaPiso] = useState<string>('');
     const [operario, setOperario] = useState<string>('');
+    const [operarioFijado, setOperarioFijado] = useState<boolean>(false);
+    const [operariosLista, setOperariosLista] = useState<{ nombre: string; planta: string }[]>([]);
     const [observaciones, setObservaciones] = useState<string>('');
 
     const [submitting, setSubmitting] = useState(false);
@@ -123,7 +130,70 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         fetchAll();
     }, [fetchAll]);
 
-    // Al cambiar de proceso (si no estamos editando), ajustar tipo de material por defecto y ciclo
+    // Cargar lista de operarios activos desde Talento Humano (sugiere primero los de MS o FV)
+    useEffect(() => {
+        const cargarOperarios = async () => {
+            const lista: { nombre: string; planta: string }[] = [];
+            const vistos = new Set<string>();
+            const limpiar = (n: string) => String(n || '').replace(/\s+/g, ' ').trim();
+            const norm = (s: string) =>
+                String(s || '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toLowerCase()
+                    .trim();
+
+            if (isExternalConfigured()) {
+                try {
+                    const ext = createExternalClient();
+                    const { data } = await ext
+                        .from('empleados')
+                        .select('nombreCompleto, planta')
+                        .eq('activo', true)
+                        .order('nombreCompleto', { ascending: true });
+                    if (data) {
+                        for (const d of data as any[]) {
+                            const nom = limpiar(d.nombreCompleto);
+                            if (nom && !vistos.has(nom.toLowerCase())) {
+                                vistos.add(nom.toLowerCase());
+                                lista.push({ nombre: nom, planta: norm(d.planta) });
+                            }
+                        }
+                    }
+                } catch (err) {
+                    console.warn('No se pudo cargar lista de empleados de Talento Humano:', err);
+                }
+            }
+            setOperariosLista(lista);
+        };
+        cargarOperarios();
+    }, []);
+
+    // Operarios ordenados: primero los de la planta activa (MS o FV), luego los demás + previos de consumos
+    const operariosSugeridos = useMemo(() => {
+        const keywords = procesoConfig.planta === 'MS' ? ['marmol'] : ['fibra'];
+        const dePlanta: string[] = [];
+        const otros: string[] = [];
+        const vistos = new Set<string>();
+
+        for (const e of operariosLista) {
+            const k = e.nombre.toLowerCase();
+            if (vistos.has(k)) continue;
+            vistos.add(k);
+            if (keywords.some((kw) => e.planta.includes(kw))) dePlanta.push(e.nombre);
+            else otros.push(e.nombre);
+        }
+        for (const r of registros) {
+            const nom = (r.operario || '').trim();
+            if (nom && !vistos.has(nom.toLowerCase())) {
+                vistos.add(nom.toLowerCase());
+                dePlanta.push(nom);
+            }
+        }
+        return [...dePlanta, ...otros];
+    }, [operariosLista, registros, procesoConfig.planta]);
+
+    // Al cambiar de proceso (si no estamos editando), ajustar tipo de material por defecto y reiniciar operario
     const handleSelectProceso = (key: ProcesoConsumoKey) => {
         const cfg = PROCESOS_CONSUMO.find((p) => p.key === key)!;
         setProcesoActivo(key);
@@ -132,6 +202,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         if (!cfg.soportaCicloDosPiezas) {
             setEsCicloDosPiezas(false);
         }
+        setOperario('');
+        setOperarioFijado(false);
         setReferencia('');
         setPesoSap('');
         setPesoReal('');
@@ -170,17 +242,21 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         }
     };
 
-    // Cálculos en tiempo real (1 pieza o Ciclo de 2 piezas)
+    // Cálculos en tiempo real (1 pieza o Ciclo de 2 piezas en Pintura MS)
+    const usaLayoutDosPiezas = procesoConfig.soportaCicloDosPiezas;
+    const tienePieza2Activa =
+        usaLayoutDosPiezas && (referencia2.trim() !== '' || (parseNum(pesoSap2) ?? 0) > 0);
+
     const calculosEnVivo = useMemo(() => {
         const sap1 = parseNum(pesoSap) ?? 0;
-        const sap2 = esCicloDosPiezas ? parseNum(pesoSap2) ?? 0 : 0;
+        const sap2 = usaLayoutDosPiezas ? parseNum(pesoSap2) ?? 0 : 0;
         const sapTotal = Number((sap1 + sap2).toFixed(3));
 
         const r1 = parseNum(pesoReal);
         const r2 = parseNum(pesoReal2);
 
         let realTotal: number | null = null;
-        if (esCicloDosPiezas && modoRealCiclo === 'separado') {
+        if (usaLayoutDosPiezas && modoRealCiclo === 'separado') {
             if (r1 !== null || r2 !== null) {
                 realTotal = Number(((r1 ?? 0) + (r2 ?? 0)).toFixed(3));
             }
@@ -194,7 +270,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         const estado = getEstadoVariacion(porcentaje);
 
         return { sap1, sap2, sapTotal, realTotal, diferencia, porcentaje, estado, listo };
-    }, [pesoSap, pesoSap2, pesoReal, pesoReal2, esCicloDosPiezas, modoRealCiclo]);
+    }, [pesoSap, pesoSap2, pesoReal, pesoReal2, usaLayoutDosPiezas, modoRealCiclo]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -211,17 +287,21 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
             return;
         }
 
+        // Pieza 2 es completamente opcional: solo se suma si el usuario la diligenció
+        const sap2Parsed = usaLayoutDosPiezas ? parseNum(pesoSap2) : null;
+        const conPieza2 =
+            usaLayoutDosPiezas && (referencia2.trim() !== '' || (sap2Parsed !== null && sap2Parsed > 0));
         let sap2: number | null = null;
-        if (esCicloDosPiezas) {
+        if (conPieza2) {
             if (!referencia2.trim()) {
-                setErrorMsg('En ciclo de 2 piezas debes ingresar la Referencia de la Pieza 2.');
+                setErrorMsg('Si ingresas Peso SAP 2, selecciona también la Referencia de la Pieza 2.');
                 return;
             }
-            sap2 = parseNum(pesoSap2);
-            if (sap2 === null || sap2 <= 0) {
-                setErrorMsg('Ingresa un Peso SAP válido para la Pieza 2.');
+            if (sap2Parsed === null || sap2Parsed <= 0) {
+                setErrorMsg('Ingresa un Peso SAP válido para la Pieza 2 (o déjala vacía).');
                 return;
             }
+            sap2 = sap2Parsed;
         }
 
         if (calculosEnVivo.realTotal === null || calculosEnVivo.realTotal <= 0) {
@@ -241,14 +321,14 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
             planta: procesoConfig.planta,
             proceso: procesoActivo,
             tipo_resina: tipoResina.trim() || null,
-            es_ciclo_dos_piezas: esCicloDosPiezas,
+            es_ciclo_dos_piezas: conPieza2,
             referencia: referencia.trim().toUpperCase(),
             peso_sap: sap1,
-            referencia_2: esCicloDosPiezas ? referencia2.trim().toUpperCase() : null,
-            peso_sap_2: esCicloDosPiezas ? sap2 : null,
+            referencia_2: conPieza2 ? referencia2.trim().toUpperCase() : null,
+            peso_sap_2: conPieza2 ? sap2 : null,
             peso_sap_total: sapTotal,
             peso_real: realTotal,
-            peso_real_2: esCicloDosPiezas && modoRealCiclo === 'separado' ? parseNum(pesoReal2) : null,
+            peso_real_2: conPieza2 && modoRealCiclo === 'separado' ? parseNum(pesoReal2) : null,
             diferencia: diff,
             porcentaje_variacion: pct,
             galga_pared: procesoConfig.usaGalgas ? parseNum(galgaPared) : null,
@@ -324,6 +404,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         setGalgaPared(reg.galga_pared != null ? String(reg.galga_pared) : '');
         setGalgaPiso(reg.galga_piso != null ? String(reg.galga_piso) : '');
         setOperario(reg.operario || '');
+        setOperarioFijado(Boolean(reg.operario));
         setObservaciones(reg.observaciones || '');
         setErrorMsg(null);
         setSuccessMsg(null);
@@ -486,6 +567,18 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                     </button>
                     <button
                         type="button"
+                        onClick={() => setVista('indicadores')}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                            vista === 'indicadores'
+                                ? 'bg-[#324354] text-white shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                    >
+                        <BarChart3 size={14} />
+                        <span>Indicadores</span>
+                    </button>
+                    <button
+                        type="button"
                         onClick={() => setVista('historial')}
                         className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                             vista === 'historial'
@@ -542,15 +635,6 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                     </div>
                                     <div className="mt-2">
                                         <p className="text-sm font-extrabold leading-tight">{proc.nombre}</p>
-                                        {proc.soportaCicloDosPiezas && (
-                                            <p
-                                                className={`text-[10px] mt-0.5 font-medium ${
-                                                    active ? 'text-sky-200' : 'text-[#0099e5]'
-                                                }`}
-                                            >
-                                                Soporta ciclo de 2 piezas
-                                            </p>
-                                        )}
                                     </div>
                                 </button>
                             );
@@ -594,8 +678,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                 </span>
                                 <h2 className="text-base sm:text-lg font-black text-[#324354]">
                                     {editingId
-                                        ? `Editando Consumo #${editingId} · ${procesoConfig.nombre}`
-                                        : `Nuevo Consumo · ${procesoConfig.nombre}`}
+                                        ? `Editando #${editingId} · ${procesoConfig.nombre}`
+                                        : procesoConfig.nombre}
                                 </h2>
                             </div>
 
@@ -619,66 +703,81 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                         </div>
 
                         <div className="p-5 sm:p-6 space-y-6">
-                            {/* FILA 1: Tipo de Material + Toggle Ciclo de 2 Piezas (solo Pintura MS) */}
-                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-                                <div className="space-y-1.5">
-                                    <label className="text-[11px] font-black uppercase tracking-wider text-slate-500 block">
-                                        {procesoConfig.labelMaterial}
-                                    </label>
-                                    <div className="flex flex-wrap gap-1.5">
-                                        {procesoConfig.tiposMaterial.map((tipo) => (
-                                            <button
-                                                key={tipo}
-                                                type="button"
-                                                onClick={() => setTipoResina(tipo)}
-                                                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                                                    tipoResina === tipo
-                                                        ? 'bg-[#0099e5] text-white border-[#0099e5] shadow-2xs'
-                                                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-                                                }`}
-                                            >
-                                                {tipo}
-                                            </button>
-                                        ))}
+                            {/* FILA 0: Operario (antes del color; queda fijo hasta cerrar o cambiar de proceso) */}
+                            <div className="pb-4 border-b border-slate-100">
+                                <label className="text-[11px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5 mb-1.5">
+                                    <User size={12} className="text-[#0099e5]" />
+                                    <span>Operario</span>
+                                </label>
+                                <datalist id="consumos-operarios-list">
+                                    {operariosSugeridos.map((nom) => (
+                                        <option key={nom} value={nom} />
+                                    ))}
+                                </datalist>
+                                {operarioFijado && operario.trim() ? (
+                                    <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-sky-50 border border-sky-200 text-[#324354]">
+                                        <Lock size={13} className="text-[#0099e5] shrink-0" />
+                                        <span className="text-sm font-extrabold">{operario}</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => setOperarioFijado(false)}
+                                            className="ml-1 px-2 py-0.5 rounded-lg bg-white hover:bg-slate-100 border border-sky-200 text-[11px] font-bold text-[#0099e5] transition cursor-pointer"
+                                        >
+                                            Cambiar
+                                        </button>
                                     </div>
-                                </div>
-
-                                {procesoConfig.soportaCicloDosPiezas && (
-                                    <div className="space-y-1.5">
-                                        <label className="text-[11px] font-black uppercase tracking-wider text-slate-500 block">
-                                            Modalidad del Ciclo (Pintura MS)
-                                        </label>
-                                        <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-                                            <button
-                                                type="button"
-                                                onClick={() => setEsCicloDosPiezas(false)}
-                                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                                    !esCicloDosPiezas
-                                                        ? 'bg-white text-[#324354] shadow-2xs'
-                                                        : 'text-slate-500 hover:text-slate-800'
-                                                }`}
-                                            >
-                                                1 Pieza
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setEsCicloDosPiezas(true)}
-                                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                                                    esCicloDosPiezas
-                                                        ? 'bg-[#0099e5] text-white shadow-2xs'
-                                                        : 'text-slate-500 hover:text-slate-800'
-                                                }`}
-                                            >
-                                                <Layers size={13} />
-                                                <span>Ciclo de 2 Piezas (Suma vs SAP)</span>
-                                            </button>
-                                        </div>
+                                ) : (
+                                    <div className="flex items-center gap-2 max-w-md">
+                                        <input
+                                            type="text"
+                                            list="consumos-operarios-list"
+                                            value={operario}
+                                            onChange={(e) => {
+                                                const v = e.target.value;
+                                                setOperario(v);
+                                                if (operariosSugeridos.includes(v)) {
+                                                    setOperarioFijado(true);
+                                                }
+                                            }}
+                                            onBlur={() => {
+                                                if (operario.trim()) setOperarioFijado(true);
+                                            }}
+                                            placeholder="Selecciona o escribe el operario..."
+                                            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#0099e5] focus:bg-white transition"
+                                        />
                                     </div>
                                 )}
                             </div>
 
-                            {/* FILA 2: Referencias y Pesos (Modo 1 Pieza vs Ciclo de 2 Piezas) */}
-                            {!esCicloDosPiezas ? (
+                            {/* FILA 1: Tipo de Material (solo si el proceso tiene opciones) */}
+                            {procesoConfig.tiposMaterial.length > 0 && (
+                                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                                    <div className="space-y-1.5">
+                                        <label className="text-[11px] font-black uppercase tracking-wider text-slate-500 block">
+                                            {procesoConfig.labelMaterial}
+                                        </label>
+                                        <div className="flex flex-wrap gap-1.5">
+                                            {procesoConfig.tiposMaterial.map((tipo) => (
+                                                <button
+                                                    key={tipo}
+                                                    type="button"
+                                                    onClick={() => setTipoResina(tipo)}
+                                                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                                                        tipoResina === tipo
+                                                            ? 'bg-[#0099e5] text-white border-[#0099e5] shadow-2xs'
+                                                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                                    }`}
+                                                >
+                                                    {tipo}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* FILA 2: Referencias y Pesos */}
+                            {!usaLayoutDosPiezas ? (
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                     <div className="space-y-1.5">
                                         <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 flex items-center justify-between">
@@ -741,41 +840,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                     </div>
                                 </div>
                             ) : (
-                                /* MODO CICLO DE 2 PIEZAS (PINTURA MS) */
+                                /* LAYOUT DE 2 PIEZAS (PIEZA 2 OPCIONAL) */
                                 <div className="space-y-4">
-                                    <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50/70 border border-sky-200/80 rounded-2xl px-4 py-2.5">
-                                        <div className="flex items-center gap-2 text-xs font-bold text-[#324354]">
-                                            <ArrowRightLeft size={15} className="text-[#0099e5]" />
-                                            <span>
-                                                Ciclo de 2 piezas: se suman los Pesos SAP y se comparan contra el consumo real del ciclo
-                                            </span>
-                                        </div>
-                                        <div className="inline-flex bg-white p-0.5 rounded-lg border border-sky-200 text-[11px] font-bold">
-                                            <button
-                                                type="button"
-                                                onClick={() => setModoRealCiclo('total')}
-                                                className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                                                    modoRealCiclo === 'total'
-                                                        ? 'bg-[#324354] text-white'
-                                                        : 'text-slate-600'
-                                                }`}
-                                            >
-                                                Real total del ciclo
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setModoRealCiclo('separado')}
-                                                className={`px-2.5 py-1 rounded-md cursor-pointer ${
-                                                    modoRealCiclo === 'separado'
-                                                        ? 'bg-[#324354] text-white'
-                                                        : 'text-slate-600'
-                                                }`}
-                                            >
-                                                Real por pieza (1 + 2)
-                                            </button>
-                                        </div>
-                                    </div>
-
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         {/* Tarjeta Pieza 1 */}
                                         <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-3">
@@ -835,14 +901,17 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                             </div>
                                         </div>
 
-                                        {/* Tarjeta Pieza 2 */}
+                                        {/* Tarjeta Pieza 2 (Opcional) */}
                                         <div className="p-4 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-3">
-                                            <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#0099e5] text-white">
-                                                Pieza 2
-                                            </span>
+                                            <div className="flex items-center justify-between">
+                                                <span className="inline-block text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#0099e5] text-white">
+                                                    Pieza 2
+                                                </span>
+                                                <span className="text-[10px] font-semibold text-slate-400">Opcional</span>
+                                            </div>
                                             <div className="space-y-1">
                                                 <label className="text-[11px] font-bold text-slate-600 uppercase">
-                                                    Referencia Pieza 2 *
+                                                    Referencia Pieza 2
                                                 </label>
                                                 <SelectorReferenciaSap
                                                     value={referencia2}
@@ -862,7 +931,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                             <div className={`grid gap-3 ${modoRealCiclo === 'separado' ? 'grid-cols-2' : 'grid-cols-1'}`}>
                                                 <div className="space-y-1">
                                                     <label className="text-[11px] font-bold text-slate-600 uppercase">
-                                                        Peso SAP 2 (kg) *
+                                                        Peso SAP 2 (kg)
                                                     </label>
                                                     <input
                                                         type="number"
@@ -877,7 +946,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                                 {modoRealCiclo === 'separado' && (
                                                     <div className="space-y-1">
                                                         <label className="text-[11px] font-bold text-slate-600 uppercase">
-                                                            Peso Real 2 (kg) *
+                                                            Peso Real 2 (kg)
                                                         </label>
                                                         <input
                                                             type="number"
@@ -894,11 +963,11 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                         </div>
                                     </div>
 
-                                    {/* Input único de Peso Real Total del ciclo */}
+                                    {/* Input único de Peso Real */}
                                     {modoRealCiclo === 'total' && (
                                         <div className="max-w-sm">
                                             <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 block mb-1">
-                                                Peso Real Total del Ciclo (Pieza 1 + Pieza 2 en kg) *
+                                                {tienePieza2Activa ? 'Peso Real Total (Pieza 1 + Pieza 2 en kg) *' : 'Peso Real (kg) *'}
                                             </label>
                                             <input
                                                 type="number"
@@ -928,7 +997,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                             >
                                 <div>
                                     <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                                        {esCicloDosPiezas ? 'Peso SAP Total (1+2)' : 'Peso SAP'}
+                                        {tienePieza2Activa ? 'Peso SAP Total (1+2)' : 'Peso SAP'}
                                     </span>
                                     <span className="text-xl font-black text-[#324354]">
                                         {calculosEnVivo.sapTotal > 0 ? `${calculosEnVivo.sapTotal} kg` : '—'}
@@ -936,7 +1005,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                 </div>
                                 <div>
                                     <span className="text-[10px] font-bold uppercase text-slate-500 block">
-                                        {esCicloDosPiezas ? 'Peso Real Total' : 'Peso Real'}
+                                        {tienePieza2Activa ? 'Peso Real Total' : 'Peso Real'}
                                     </span>
                                     <span className="text-xl font-black text-[#324354]">
                                         {calculosEnVivo.realTotal !== null ? `${calculosEnVivo.realTotal} kg` : '—'}
@@ -986,8 +1055,8 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                 </div>
                             </div>
 
-                            {/* FILA 3: Galgas (si aplica) + Operario + Observaciones */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                            {/* FILA 3: Galgas (si aplica) + Observaciones */}
+                            <div className={`grid grid-cols-1 gap-3.5 ${procesoConfig.usaGalgas ? 'sm:grid-cols-3' : 'sm:grid-cols-1'}`}>
                                 {procesoConfig.usaGalgas && (
                                     <>
                                         <div className="space-y-1">
@@ -1019,18 +1088,6 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                     </>
                                 )}
                                 <div className="space-y-1">
-                                    <label className="text-[11px] font-bold text-slate-600 uppercase">
-                                        Operario (opcional)
-                                    </label>
-                                    <input
-                                        type="text"
-                                        value={operario}
-                                        onChange={(e) => setOperario(e.target.value)}
-                                        placeholder="Nombre del operario"
-                                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0099e5] focus:bg-white"
-                                    />
-                                </div>
-                                <div className={`space-y-1 ${procesoConfig.usaGalgas ? '' : 'lg:col-span-3'}`}>
                                     <label className="text-[11px] font-bold text-slate-600 uppercase">
                                         Observaciones (opcional)
                                     </label>
@@ -1070,7 +1127,12 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
             )}
 
             {/* ========================================================================= */}
-            {/* VISTA 2: HISTORIAL Y RESUMEN                                              */}
+            {/* VISTA 2: INDICADORES DE CONSUMO VS SAP                                    */}
+            {/* ========================================================================= */}
+            {vista === 'indicadores' && <IndicadoresConsumosView registros={registros} />}
+
+            {/* ========================================================================= */}
+            {/* VISTA 3: HISTORIAL Y RESUMEN                                              */}
             {/* ========================================================================= */}
             {vista === 'historial' && (
                 <div className="space-y-4">

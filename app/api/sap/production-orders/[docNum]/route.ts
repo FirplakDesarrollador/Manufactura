@@ -97,8 +97,37 @@ export async function GET(request: Request, props: { params: Promise<{ docNum: s
             console.warn('Error consultando Supabase para masa/gelcoat:', sbErr);
         }
 
+        // Nombre del cliente (para la impresión de la orden): la orden solo trae el código.
+        // El usuario de SAP de la app no tiene permiso sobre BusinessPartners ni Orders (403), así que el nombre
+        // se toma de las órdenes sincronizadas en Supabase (Mármol, Fibra y Muebles guardan "cliente").
+        // Si algún día se da el permiso en SAP, se usa SAP primero.
+        let clienteNombre = '';
+        if (sapOrder.CustomerCode) {
+            try {
+                const codigo = String(sapOrder.CustomerCode).replace(/'/g, "''");
+                const bp = await fetchSAP(`${baseUrl}/BusinessPartners('${encodeURIComponent(codigo)}')?$select=CardName`, { method: 'GET' });
+                if (bp.ok) clienteNombre = (await bp.json())?.CardName || '';
+            } catch (e) {
+                console.warn('No se pudo leer el nombre del cliente en SAP:', e);
+            }
+        }
+        if (!clienteNombre) {
+            const tablas = ['ordenes_fabricacion_fv', 'ordenes_fabricacion', 'ordenes_fabricacion_muebles'];
+            const res = await Promise.allSettled(tablas.map(t =>
+                supabase.from(t).select('cliente').eq('orden_fabricacion', String(docNum)).limit(1).maybeSingle()));
+            for (const r of res) {
+                const c = r.status === 'fulfilled' ? (r.value.data as { cliente?: string } | null)?.cliente : '';
+                if (c && c.trim()) { clienteNombre = c.trim(); break; }
+            }
+        }
+
         // Mapear los datos de SAP al formato esperado por el frontend
         const mappedOrder = {
+            // Datos para imprimir la orden (hoja que se pega en la pieza)
+            clienteNombre,
+            // Campo de usuario de la orden: U_NumLote (ej. 166059-001-001)
+            numeroLote: sapOrder.U_NumLote ? String(sapOrder.U_NumLote) : '',
+            fechaVencimiento: formatDate(sapOrder.DueDate),
             tipo: f.traducir(sapOrder.ProductionOrderType, TIPOS_ORDEN, 'Tipo'),
             estado: f.traducir(sapOrder.ProductionOrderStatus, ESTADOS_ORDEN, 'Estado'),
             noProducto: f.requerido(sapOrder.ItemNo, 'Nº producto'),
