@@ -141,7 +141,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
     if (!o.error) {
       const rows = (o.data || []) as { tecnico_id: number; orden: number; oculto?: boolean }[];
       setOrden(Object.fromEntries(rows.map(r => [r.tecnico_id, r.orden])));
-      setOcultos(new Set(rows.filter(r => r.oculto).map(r => r.tecnico_id)));
+      // 30/11/2026: ya no se quitan técnicos de la tabla de turnos (la lista de técnicos es una sola, en Configuración)
+      setOcultos(new Set());
     }
     setCargando(false);
   }, [semanas]);
@@ -453,11 +454,6 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                                 <button type="button" onClick={() => limpiarFila(t.id, t.nombre)} title="Borrar los turnos de la semana"
                                   className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-[#d14747]"><Trash2 size={12} /></button>
                               )}
-                              <button type="button" onClick={() => void ocultar(t.id, !ocultos.has(t.id))}
-                                title={ocultos.has(t.id) ? 'Volver a mostrar en la tabla de turnos' : 'Quitar de la tabla de turnos (sigue siendo técnico en la cuadrilla)'}
-                                className={`${ocultos.has(t.id) ? 'text-[#324354]' : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:text-[#d14747]'}`}>
-                                {ocultos.has(t.id) ? <Eye size={12} /> : <EyeOff size={12} />}
-                              </button>
                             </span>
                           )}
                       </div>
