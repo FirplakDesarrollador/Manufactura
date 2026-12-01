@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Copy, Eye, EyeOff, Info, Loader2, RefreshCw, Send } from 'lucide-react';
-import { Auto, Dato, campo, etiqueta, fechaLarga, hoyBogota } from './controles';
+import { AlertTriangle, CheckCircle2, Copy, Eye, EyeOff, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { Auto, ConSugerencias, Dato, campo, etiqueta, fechaLarga, hoyBogota } from './controles';
 import { supabase } from '@/lib/supabase';
 import {
     CORTES_CALIDAD_MS, CorteCalidadMs, DatosCalidadMs, InformeCalidadMsGuardado, ManualCalidadMs, cargarDatosCalidadMs, cargarInformesCalidadMs,
-    claveDefecto, construirTextoCalidadMs, cortePorHora, guardarInformeCalidadMs, manualCalidadVacio
+    armarDefectos, claveDefecto, construirTextoCalidadMs, cortePorHora, guardarInformeCalidadMs, manualCalidadVacio
 } from '@/lib/informe-turno/calidadMs';
 
 // Informe de Turno → Calidad MS: reporte hora a hora del supervisor de calidad, armado con los datos de la app de Calidad MS
@@ -64,6 +64,24 @@ export default function FormularioCalidadMs() {
 
     const texto = useMemo(() => construirTextoCalidadMs(fecha, corte, auto, m), [fecha, corte, auto, m]);
     const labelCorte = CORTES_CALIDAD_MS.find(c => c.id === corte)?.label || corte;
+
+    const armado = useMemo(() => armarDefectos(auto, m), [auto, m]);
+
+    // Sumar piezas a mano: se busca el defecto en el catálogo de Calidad MS (o se escribe) y se agrega con el +
+    const [nuevo, setNuevo] = useState({ nombre: '', cantidad: '1', reparacion: true });
+    const agregarDefecto = () => {
+        // La sugerencia trae la cantidad del día, ej. "corrugada (1)": se quita para guardar solo el nombre
+        const nombre = nuevo.nombre.replace(/s*(d+)s*$/, '').trim().toLowerCase();
+        const cantidad = Math.round(Number(nuevo.cantidad.replace(',', '.')));
+        if (!nombre || !(cantidad > 0)) return;
+        setM(p => ({ ...p, ocultos: p.ocultos.filter(x => x !== nombre), agregados: [...(p.agregados || []), { nombre, cantidad, reparacion: nuevo.reparacion }] }));
+        setNuevo({ nombre: '', cantidad: '1', reparacion: true });
+    };
+    // Sugerencias: solo los defectos que salieron ese día (hasta el corte), con sus piezas
+    const sugerencias = useMemo(() => [...(auto?.defectos || [])]
+        .sort((x, y) => y.cantidad - x.cantidad || x.nombre.localeCompare(y.nombre))
+        .map(d => `${d.nombre} (${d.cantidad})`), [auto]);
+    const quitarAgregado = (i: number) => setM(p => ({ ...p, agregados: (p.agregados || []).filter((_, j) => j !== i) }));
 
     const alternar = (k: string) => setM(p => ({ ...p, ocultos: p.ocultos.includes(k) ? p.ocultos.filter(x => x !== k) : [...p.ocultos, k] }));
 
@@ -180,15 +198,16 @@ export default function FormularioCalidadMs() {
                     <div className="grid grid-cols-3 gap-2">
                         <Dato t="% Calidad" v={a ? (a.calidad == null ? '—' : `${a.calidad.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`) : cargandoTxt} />
                         <Dato t="Piezas revisadas" v={a ? a.revisadas : cargandoTxt} />
-                        <Dato t="Enviadas a reparación" v={a ? a.reparacion : cargandoTxt} />                    </div>
+                        <Dato t="Enviadas a reparación" v={a ? armado.reparacion : cargandoTxt} />
+                    </div>
                 </div>
 
                 {/* 2. Defectos */}
                 <div>
                     <h3 className="text-sm font-black text-[#324354] mb-1">2. Defectos más significativos</h3>
                     <p className="text-[11px] text-slate-500 mb-2"><b className="text-[#d14747]">(R)</b> = la pieza va a reparación especial (no pasa derecho). Con el ojo puede quitar un defecto del mensaje.</p>
-                    {a && a.defectos.length === 0 && <p className="text-xs text-slate-400">Sin defectos registrados.</p>}
-                    {[{ titulo: 'Top 3 defectos', lista: (a?.defectos || []).filter(d => d.top) }, { titulo: 'Otros defectos que van a reparación', lista: (a?.defectos || []).filter(d => !d.top) }]
+                    {a && armado.defectos.length === 0 && <p className="text-xs text-slate-400">Sin defectos registrados.</p>}
+                    {[{ titulo: 'Top 3 defectos', lista: armado.defectos.filter(d => d.top) }, { titulo: 'Otros defectos que van a reparación', lista: armado.defectos.filter(d => !d.top) }]
                         .filter(g => g.lista.length > 0).map(g => (
                     <div key={g.titulo} className="mb-2">
                     <span className="text-[11px] font-black uppercase text-slate-600">{g.titulo}</span>
@@ -214,6 +233,35 @@ export default function FormularioCalidadMs() {
                     </div>
                     </div>
                     ))}
+
+                    {/* Agregar piezas a mano */}
+                    <div className="mt-3 rounded-xl border border-slate-200 bg-[#F6F3EE] p-2.5">
+                        <span className="text-[11px] font-black uppercase text-slate-600">Agregar defecto</span>
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
+                            <div className="flex-1 min-w-[200px]">
+                                <ConSugerencias value={nuevo.nombre} onChange={v => setNuevo(p => ({ ...p, nombre: v }))} opciones={sugerencias} placeholder="Busque un defecto del día o escríbalo…" />
+                            </div>
+                            <input type="number" inputMode="numeric" min={1} step={1} value={nuevo.cantidad} onChange={e => setNuevo(p => ({ ...p, cantidad: e.target.value }))}
+                                onKeyDown={e => { if (e.key === 'Enter') agregarDefecto(); }} className={`${campo} w-16`} title="Piezas" />
+                            <label className="flex items-center gap-1 text-xs font-bold text-[#d14747] cursor-pointer select-none" title="La pieza va a reparación especial">
+                                <input type="checkbox" checked={nuevo.reparacion} onChange={e => setNuevo(p => ({ ...p, reparacion: e.target.checked }))} className="accent-[#d14747]" /> (R)
+                            </label>
+                            <button type="button" onClick={agregarDefecto} disabled={!nuevo.nombre.trim() || !(Number(nuevo.cantidad) > 0)} title="Agregar"
+                                className="w-9 h-[34px] shrink-0 flex items-center justify-center rounded-lg bg-[#324354] text-white hover:bg-[#26333f] disabled:opacity-40 disabled:cursor-not-allowed">
+                                <Plus className="w-4 h-4" />
+                            </button>
+                        </div>
+                        {(m.agregados || []).length > 0 && (
+                            <ul className="mt-2 space-y-0.5">
+                                {(m.agregados || []).map((x, i) => (
+                                    <li key={i} className="flex items-center justify-between gap-2 text-xs text-slate-700">
+                                        <span>+{x.cantidad} {x.nombre} {x.reparacion && <b className="text-[#d14747]">(R)</b>} <span className="text-slate-400">· agregado a mano</span></span>
+                                        <button type="button" onClick={() => quitarAgregado(i)} className="p-0.5 text-rose-600 hover:bg-rose-50 rounded" title="Quitar"><Trash2 className="w-3.5 h-3.5" /></button>
+                                    </li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
                 </div>
 
                 {/* 3. Destrucciones y saldos */}
