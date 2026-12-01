@@ -29,6 +29,7 @@ export default function AsistenciaPage() {
   const [registros, setRegistros] = useState<Record<string, AsistenciaEstado>>({});
   const [isEditing, setIsEditing] = useState(false);
   const [historicoPorcentajes, setHistoricoPorcentajes] = useState<Record<string, number>>({});
+  const [historicoFilas, setHistoricoFilas] = useState<{ fecha: string; responsable: string; estado: string }[]>([]);
 
   useEffect(() => {
     const init = async () => {
@@ -69,12 +70,13 @@ export default function AsistenciaPage() {
   const fetchHistoricoPorcentajes = async () => {
     const { data, error } = await supabase
       .from('registro_asistencia')
-      .select('responsable, estado');
+      .select('fecha, responsable, estado');
 
     if (error) {
       console.error('Error fetching historical stats:', error);
       return;
     }
+    setHistoricoFilas((data || []).map((r: any) => ({ fecha: String(r.fecha || '').slice(0, 10), responsable: resolveNombreCompleto(r.responsable || ''), estado: r.estado })));
 
     const counts: Record<string, { total: number; presente: number }> = {};
     if (data) {
@@ -250,6 +252,22 @@ export default function AsistenciaPage() {
   const procesosAsistieron = statsProcesos.filter(p => p.asistio).length;
   const porcentaje = totalProcesos > 0 ? Math.round((procesosAsistieron / totalProcesos) * 100) : 0;
 
+  // Asistencia histórica de cada proceso (planta): días registrados en que asistió al menos una persona del proceso.
+  // Es la que mide el Sistema de Producción para todas las personas del proceso; la personal se muestra aparte.
+  const pctProcesoHist: Record<string, number | null> = {};
+  procesos.forEach(proc => {
+    const miembros = new Set<string>(proc.personal.map((p: any) => resolveNombreCompleto(p.nombre)));
+    const dias = new Map<string, boolean>();
+    historicoFilas.forEach(r => {
+      if (!r.fecha || !miembros.has(r.responsable)) return;
+      dias.set(r.fecha, (dias.get(r.fecha) || false) || r.estado === 'Presente');
+    });
+    const total = dias.size;
+    const presentes = Array.from(dias.values()).filter(Boolean).length;
+    pctProcesoHist[proc.nombre] = total > 0 ? Math.round((presentes / total) * 100) : null;
+  });
+  const colorPct = (v: number) => (v >= 90 ? '#59a96a' : v >= 80 ? '#deb841' : '#d14747');
+
   if (loading) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', background: 'var(--background-start)' }}>
@@ -351,7 +369,14 @@ export default function AsistenciaPage() {
           {procesos.map((proc, pIdx) => (
             <div key={pIdx} style={{ background: 'var(--surface)', borderRadius: '12px', border: '1px solid var(--border)', overflow: 'visible' }}>
               <div style={{ padding: '12px 24px', background: 'rgba(0,0,0,0.03)', borderBottom: '1px solid var(--border)', fontWeight: 'bold', color: 'var(--primary)', display: 'flex', justifyContent: 'space-between' }}>
-                <span>{proc.nombre}</span>
+                <span>
+                  {proc.nombre}
+                  {pctProcesoHist[proc.nombre] != null && (
+                    <span style={{ marginLeft: '10px', fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                      Asistencia planta: <span style={{ color: colorPct(pctProcesoHist[proc.nombre]!), fontWeight: 700 }}>{pctProcesoHist[proc.nombre]}%</span>
+                    </span>
+                  )}
+                </span>
                 <span style={{ fontSize: '12px', color: statsProcesos.find(s => s.nombre === proc.nombre)?.asistio ? '#10b981' : '#ef4444' }}>
                   {statsProcesos.find(s => s.nombre === proc.nombre)?.asistio ? '✓ PROCESO PRESENTE' : '✗ PROCESO AUSENTE'}
                 </span>
@@ -393,11 +418,15 @@ export default function AsistenciaPage() {
                   >
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                       <div style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{nombreCompleto}</div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        Asistencia histórica: <span style={{ 
-                          fontWeight: 600, 
-                          color: pct >= 90 ? '#59a96a' : pct >= 80 ? '#deb841' : '#d14747'
-                        }}>{pct}%</span>
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
+                        {pctProcesoHist[proc.nombre] != null && (
+                          <span title="Días en que asistió al menos una persona del proceso. Es la que cuenta en el Sistema de Producción.">
+                            Asistencia planta: <span style={{ fontWeight: 700, color: colorPct(pctProcesoHist[proc.nombre]!) }}>{pctProcesoHist[proc.nombre]}%</span>
+                          </span>
+                        )}
+                        <span title="Días en que asistió esta persona (seguimiento individual).">
+                          Asistencia personal: <span style={{ fontWeight: 600, color: colorPct(pct) }}>{pct}%</span>
+                        </span>
                       </div>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
