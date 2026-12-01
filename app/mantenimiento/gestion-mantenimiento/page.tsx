@@ -2053,7 +2053,7 @@ export default function GestionMantenimientoPage() {
           // los inactivos no se generan ni salen en el Planificador ni en Mis Tareas
           supabase.from('mantenimiento_planes_preventivos').select('*').order('id', { ascending: true }),
           (async () => {
-            const cols = 'id, id_plan_preventivo, codigo, titulo, estado, id_tecnico, adelantada, comentarios_ejecucion, fecha_apertura, fecha_cierre, tiempo_ejecucion_min, created_at';
+            const cols = 'id, id_plan_preventivo, codigo, titulo, estado, id_tecnico, adelantada, comentarios_ejecucion, fecha_programada, fecha_apertura, fecha_cierre, tiempo_ejecucion_min, created_at';
             const r = await supabase.from('mantenimiento_ordenes').select(`${cols}, nota_sistema`).order('created_at', { ascending: false });
             // Sin la columna nota_sistema (falta mant_nota_sistema.sql) se pide sin ella
             return r.error && /nota_sistema/i.test(r.error.message) ? await supabase.from('mantenimiento_ordenes').select(cols).order('created_at', { ascending: false }) : r;
@@ -2357,6 +2357,9 @@ export default function GestionMantenimientoPage() {
         observations: finalObs,
         fechaApertura: finalApertura,
         fechaCierre: finalCierre,
+        // Fecha prevista de la orden (la que se cambia arrastrando); sin ella la tarjeta usaba la fecha de apertura y una
+        // orden vieja no ligada al plan (p. ej. PREV-260) se quedaba siempre en Atrasadas
+        fechaCompromiso: (matchingOrden?.estado === 'Completado' ? matchingOrden?.fecha_cierre : null) || matchingOrden?.fecha_programada || null,
         activo: p.activo !== false,
         codigoOT: matchingOrden?.codigo || null,
         ordenId: matchingOrden?.id ?? null,
@@ -2601,6 +2604,8 @@ export default function GestionMantenimientoPage() {
       let { error } = await supabase.from('mantenimiento_ordenes').update({ fecha_programada: fecha, asignacion_manual: true }).eq('id', ordenId)
       if (error && /asignacion_manual/i.test(error.message)) ({ error } = await supabase.from('mantenimiento_ordenes').update({ fecha_programada: fecha }).eq('id', ordenId))
       if (error) { alert(`No se cambió la fecha: ${error.message}`); return }
+      // También en la tarjeta del plan (las órdenes que no están ligadas a su plan no vienen en las órdenes abiertas)
+      setTasks(prev => prev.map(t => t.ordenId === ordenId ? { ...t, fechaCompromiso: fecha } : t))
       await cargarOrdenesPlanAbiertas()
       return
     }

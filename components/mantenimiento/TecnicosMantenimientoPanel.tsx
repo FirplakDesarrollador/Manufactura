@@ -74,7 +74,7 @@ export default function TecnicosMantenimientoPanel({ technicians, empleados, onC
             const r2 = await supabase.from('mantenimiento_ordenes').update({ tecnico_nombre: 'Sin asignar' }).is('id_tecnico', null).eq('tecnico_nombre', t.name).not('estado', 'in', CERRADOS)
             if (r2.error) throw r2.error
             // Tarjetas TPM / correctivos abiertos asignados por nombre
-            await supabase.from('tarjetas_falla_anomalia').update({ tecnico_asignado: 'Sin asignar' }).eq('tecnico_asignado', t.name).neq('estado', 'cerrada')
+            await supabase.from('tarjetas_falla_anomalia').update({ responsable: 'Sin asignar' }).eq('responsable', t.name).neq('estado', 'cerrada')
             // 2. Órdenes cerradas: conservan el nombre en el historial (se suelta el enlace al técnico)
             const r3 = await supabase.from('mantenimiento_ordenes').update({ id_tecnico: null }).eq('id_tecnico', t.id)
             if (r3.error) throw r3.error
