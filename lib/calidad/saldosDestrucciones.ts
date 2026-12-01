@@ -120,14 +120,18 @@ export function costoUnitarioReferencia(referencia: string, costos: CostoSku[], 
 // Eventos automáticos de MS: registros de Calidad MS → Saldos ("Saldo - CAUSA" / "Destrucción - CAUSA")
 async function fetchEventosMsAutomaticos(sb: SupabaseClient, costos: CostoSku[]): Promise<EventoSD[]> {
     const desde = new Date(`${MS_AUTOMATICO_DESDE}T00:00:00-05:00`).toISOString();
-    const filas = await paginadoParalelo<any>(
+    // Los registros con SKU de SAP guardan su SKU y costo unitario (saldos_sku_sap.sql); si esas columnas aún no
+    // existen se leen sin ellas
+    const leer = (columnas: string) => paginadoParalelo<any>(
         () => sb.from('ms_reporte_defectos').select('id', { count: 'exact', head: true }).gte('created_at', desde),
         (d, h) => sb
             .from('ms_reporte_defectos')
-            .select('id, created_at, defecto, producto:productos_defectos_ms (Referencia)')
+            .select(columnas)
             .gte('created_at', desde)
             .order('id', { ascending: true })
             .range(d, h));
+    const base = 'id, created_at, defecto, producto:productos_defectos_ms (Referencia)';
+    const filas = await leer(`${base}, sku, costo_unitario`).catch(() => leer(base));
     const cache = new Map<string, number | null>();
     const eventos: EventoSD[] = [];
     for (const r of filas) {
@@ -138,12 +142,13 @@ async function fetchEventosMsAutomaticos(sb: SupabaseClient, costos: CostoSku[])
             if (!m) continue;
             const producto = Array.isArray(r.producto) ? r.producto[0] : r.producto;
             const referencia = String(producto?.Referencia || 'Sin referencia').trim();
-            const unitario = costoUnitarioReferencia(referencia, costos, cache);
+            const guardado = r.costo_unitario != null && Number(r.costo_unitario) > 0 ? Number(r.costo_unitario) : null;
+            const unitario = guardado ?? costoUnitarioReferencia(referencia, costos, cache);
             eventos.push({
                 fecha: fechaBogota(r.created_at),
                 tipo: m[1].toLowerCase().startsWith('saldo') ? 'saldo' : 'destruccion',
                 planta: 'MS',
-                sku: '',
+                sku: r.sku || '',
                 referencia: referencia.toUpperCase(),
                 causa: m[2].trim().toUpperCase(),
                 responsable: 'MS',
