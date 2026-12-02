@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Loader2, Search, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { CostoSku, PLANTAS_MANUALES_SD, TipoSD, guardarEventoSD } from '@/lib/calidad/saldosDestrucciones';
+import InputNumero from '@/components/ui/InputNumero'
 
 const hoyBogota = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CO')}`;
@@ -155,11 +156,11 @@ export default function RegistrarSaldoModal({ costos, causasConocidas, onCerrar,
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className={etiqueta}>Cantidad (pzs)</label>
-                            <input type="number" inputMode="numeric" min={1} step={1} value={cantidad} onChange={e => setCantidad(e.target.value)} className={campo} />
+                            <InputNumero type="number" inputMode="numeric" min={1} step={1} value={cantidad} onChange={e => setCantidad(e.target.value)} className={campo} />
                         </div>
                         <div>
                             <label className={etiqueta}>Costo unitario ($)</label>
-                            <input type="number" inputMode="numeric" min={0} step={1} value={unitario} onChange={e => setUnitario(e.target.value)} placeholder="0" className={campo} />
+                            <InputNumero type="number" inputMode="numeric" min={0} step={1} value={unitario} onChange={e => setUnitario(e.target.value)} placeholder="0" className={campo} />
                         </div>
                     </div>
 

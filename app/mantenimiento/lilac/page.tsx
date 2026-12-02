@@ -34,6 +34,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import Header from '@/components/opt-sistemica/Header'
+import InputNumero from '@/components/ui/InputNumero'
 
 // ----------------------------------------------------
 // 1. SEED DATA - AUTOMANTENIMIENTO ENCHAPADORA SCM (LILAC)
@@ -2932,7 +2933,7 @@ export default function LillacModulePage() {
                                 </div>
                                 <div className="flex items-center gap-1.5 text-xs font-medium">
                                   <span>Tiempo:</span>
-                                  <input
+                                  <InputNumero
                                     type="number"
                                     value={step.tiempo_estimado_min}
                                     onChange={e => handleStepFieldChange(step.id, 'tiempo_estimado_min', parseInt(e.target.value) || 0)}

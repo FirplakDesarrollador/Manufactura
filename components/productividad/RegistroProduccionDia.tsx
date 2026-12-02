@@ -6,6 +6,7 @@ import { supabase } from '@/lib/supabase'
 import { FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PLANTAS_PROD, calcularDia, conMinutosDeParos, perdidasPlanta, prodPlanta, type DiaPlanta, type ParametrosProd, type Paro, type PlantaProd } from '@/lib/productividad/calculo'
 import { catalogoParos, diaRegistrado, guardarDia, ultimoDia } from '@/lib/productividad/datos'
 import { pct, numero } from './graficas'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Registro diario de productividad por planta (reemplaza llenar las hojas BD_* y BD_PAROS del Excel).
 // Los campos que casi no cambian (mano de obra teórica, tiempos, objetivos) se proponen con el último día registrado.
@@ -233,7 +234,7 @@ export default function RegistroProduccionDia({ params, onGuardado }: { params: 
                             {paros.map((p, i) => (
                                 <div key={i} className="grid grid-cols-2 md:grid-cols-[2fr_70px_130px_110px_1fr_1fr_1fr_1fr_32px] gap-1.5 items-end border-b border-slate-100 pb-2">
                                     <div className="col-span-2 md:col-span-1"><label className={etiqueta}>Causa</label><input list="prod-desc" value={p.descripcion || ''} onChange={e => setParo(i, 'descripcion', e.target.value)} className={campoCls} placeholder="Descripción del paro" /></div>
-                                    <div><label className={etiqueta}>Min</label><input type="number" min={0} value={p.minutos || ''} onChange={e => setParo(i, 'minutos', e.target.value)} className={campoCls} /></div>
+                                    <div><label className={etiqueta}>Min</label><InputNumero type="number" min={0} value={p.minutos || ''} onChange={e => setParo(i, 'minutos', e.target.value)} className={campoCls} /></div>
                                     <div><label className={etiqueta}>Familia</label>
                                         <select value={(p.familia || '').toUpperCase()} onChange={e => setParo(i, 'familia', e.target.value)} className={`${campoCls} ${!p.familia && (p.tipo || '').toUpperCase() === 'REFLEJADO' && p.descripcion ? 'border-rose-400 bg-rose-50' : ''}`}>
                                             <option value="">—</option>{FAMILIAS.map(f => <option key={f} value={f}>{NOMBRE_FAMILIA[f]}</option>)}

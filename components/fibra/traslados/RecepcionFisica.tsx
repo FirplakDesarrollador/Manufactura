@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import LiveCameraModal from '@/components/mantenimiento/LiveCameraModal'
 import { Camera, CheckCircle2, ImagePlus, Loader2, PackageX, TriangleAlert, X, ZoomIn } from 'lucide-react'
+import InputNumero from '@/components/ui/InputNumero'
 
 export type EstadoRecibo = 'recibido' | 'diferencias' | 'no_llego'
 export type Diferencia = { item: string; descripcion: string; enviada: number; recibida: number; unidad: string }
@@ -164,7 +165,7 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
                                                 <td className="px-2 py-1.5"><span className="font-mono font-bold text-[#324354]">{l.item}</span><span className="block text-[11px] text-slate-600">{l.descripcion}</span></td>
                                                 <td className="px-2 py-1.5 text-right font-mono font-bold">{num(l.cantidad)} <span className="text-[9px] text-slate-400">{l.unidad}</span></td>
                                                 <td className="px-2 py-1.5 text-right">
-                                                    <input type="number" min={0} step="any" value={recibidas[i]} onChange={e => setRecibidas(p => p.map((v, j) => (j === i ? Number(e.target.value) : v)))}
+                                                    <InputNumero type="number" min={0} step="any" value={recibidas[i]} onChange={e => setRecibidas(p => p.map((v, j) => (j === i ? Number(e.target.value) : v)))}
                                                         className={`w-24 h-7 px-2 text-right font-mono font-bold rounded-lg border outline-none focus:ring-2 focus:ring-[#7B8E90] ${dif ? 'border-[#deb841] bg-white' : 'border-slate-200 bg-slate-50'}`} />
                                                 </td>
                                             </tr>

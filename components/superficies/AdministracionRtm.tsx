@@ -6,6 +6,7 @@ import { ArrowRightLeft, History, Loader2, RefreshCw, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { EstadoRtm, MovimientoRtm, NOMBRE_ESTADO_RTM, OrdenRtm, cargarMovimientosRtm, cargarOrdenesRtm, disponiblesEn, moverUnidadesRtm } from '@/lib/superficies/datos'
 import { BuscadorRtm, IndicadoresRtm, TarjetaOrdenRtm, coincideOrden } from './comunes'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Administración de Superficies: todas las OF pendientes con sus unidades por proceso, "Mover" para corregir a mano
 // (de cualquier proceso a cualquier otro, por cantidad) e historial de todos los registros y movimientos.
@@ -175,7 +176,7 @@ export default function AdministracionRtm({ usuarioEmail }: { usuarioEmail: stri
                             </label>
                             <label className="block">
                                 <span className="text-[11px] font-black uppercase text-slate-500">Cantidad (máx. {disponiblesEn(mover.orden, mover.desde)})</span>
-                                <input type="number" min={1} max={disponiblesEn(mover.orden, mover.desde)} value={mover.cantidad}
+                                <InputNumero type="number" min={1} max={disponiblesEn(mover.orden, mover.desde)} value={mover.cantidad}
                                     onChange={e => setMover({ ...mover, cantidad: e.target.value })}
                                     className="mt-1 w-full h-10 px-2 rounded-lg border border-[#e2ded5] font-black text-[#324354]" />
                             </label>

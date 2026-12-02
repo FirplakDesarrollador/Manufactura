@@ -9,6 +9,7 @@ import {
     aNumero, cargarCalidadDiaFv, cargarInformesFv, cargarPersonasFv, causasReflejadoFv, construirTextoFv, guardarInformeFv,
     manualVacioFv, metaConversion, metaConversionPorDefecto, totalesProceso
 } from '@/lib/informe-turno/fv';
+import InputNumero from '@/components/ui/InputNumero'
 
 type ListaParos = 'parosReales' | 'reflejados';
 type CampoProceso = keyof ProcesoFv;
@@ -134,7 +135,7 @@ export default function FormularioFv() {
                 const repetido = p.causa.trim() !== '' && usadas(lista, i).has(claveParo(p.causa));
                 return (
                     <div key={i} className="grid grid-cols-[80px_1fr_auto] gap-2 items-start">
-                        <input type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => setParo(lista, i, 'minutos', e.target.value)} placeholder="min" className={campo} title="Minutos" />
+                        <InputNumero type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => setParo(lista, i, 'minutos', e.target.value)} placeholder="min" className={campo} title="Minutos" />
                         <div>
                             <ConSugerencias value={p.causa} onChange={v => setParo(lista, i, 'causa', v)} placeholder="Causa (ej. se reduce el flujo por contaminación en pintura)"
                                 opciones={opciones.filter(c => !usadas(lista, i).has(claveParo(c)))} invalido={repetido} />
@@ -167,7 +168,7 @@ export default function FormularioFv() {
                     {([['sencillas', 'Sencillas'], ['hidros', 'Hidros'], ['multis', 'Multis']] as [CampoProceso, string][]).map(([k, label]) => (
                         <div key={k}>
                             <label className={etiqueta} title={`Cada una cuenta ${PESO_CONVERSION[k]} en la conversión`}>{label} <span className="text-slate-400">×{PESO_CONVERSION[k]}</span></label>
-                            <input type="number" inputMode="numeric" min={0} step={1} value={m[proceso][k]} onChange={e => setProceso(proceso, k, e.target.value)} placeholder="0" className={campo} />
+                            <InputNumero type="number" inputMode="numeric" min={0} step={1} value={m[proceso][k]} onChange={e => setProceso(proceso, k, e.target.value)} placeholder="0" className={campo} />
                         </div>
                     ))}
                     <Dato t="Total" v={t.vacio ? '—' : t.total} />
@@ -223,7 +224,7 @@ export default function FormularioFv() {
     const porcentaje = (k: 'nivelServicio' | 'nivelServicioHerrajes', label: string) => (
         <div>
             <label className={etiqueta}>{label} (%)</label>
-            <input type="number" inputMode="decimal" min={0} max={100} step="any" value={m[k]} onChange={e => setM(p => ({ ...p, [k]: e.target.value }))} placeholder="0" className={campo} />
+            <InputNumero type="number" inputMode="decimal" min={0} max={100} step="any" value={m[k]} onChange={e => setM(p => ({ ...p, [k]: e.target.value }))} placeholder="0" className={campo} />
         </div>
     );
 
@@ -289,7 +290,7 @@ export default function FormularioFv() {
                         <h3 className="text-sm font-black text-[#324354]">2. Producción</h3>
                         <div className="w-36">
                             <label className={etiqueta} title="Meta de conversión del turno (sencilla = 1, hidro = 2, multi = 3). Si no se escribe, se usa la del último informe.">Meta conversión</label>
-                            <input type="number" inputMode="numeric" min={0} step={1} value={mFinal.metaConversion} onChange={e => setM(p => ({ ...p, metaConversion: e.target.value }))} className={campo} />
+                            <InputNumero type="number" inputMode="numeric" min={0} step={1} value={mFinal.metaConversion} onChange={e => setM(p => ({ ...p, metaConversion: e.target.value }))} className={campo} />
                         </div>
                     </div>
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">

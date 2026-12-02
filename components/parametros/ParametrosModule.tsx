@@ -15,6 +15,7 @@ import {
     Info,
     AlertCircle
 } from 'lucide-react'
+import InputNumero from '@/components/ui/InputNumero'
 
 export default function ParametrosModule({ userEmail }: { userEmail: string }) {
     const [productos, setProductos] = useState<ProductoMS[]>([])
@@ -139,7 +140,7 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                             <label className="text-[10px] font-black text-blue-600 uppercase mb-1 block">
                                 {reductionType === 'percent' ? '% de reducción' : 'Kg de reducción'}
                             </label>
-                            <input
+                            <InputNumero
                                 type="number"
                                 step="0.1"
                                 value={reductionValue}

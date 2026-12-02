@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import DetalleOrdenSapModal from '@/components/administracion/DetalleOrdenSapModal'
+import InputNumero from '@/components/ui/InputNumero'
 
 export default function AdministracionModule({ userEmail }: { userEmail?: string }) {
     const [activeTab, setActiveTab] = useState<'of' | 'trazabilidad'>('of')
@@ -617,7 +618,7 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
                                     <div className="grid grid-cols-2 gap-4">
                                         <div>
                                             <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">Cantidad</label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={editModal.item.cantidad || 0}
                                                 onChange={(e) => setEditModal({ ...editModal, item: { ...editModal.item, cantidad: parseInt(e.target.value) } })}
@@ -626,7 +627,7 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
                                         </div>
                                         <div>
                                             <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">Saldo</label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={editModal.item.saldo || 0}
                                                 onChange={(e) => setEditModal({ ...editModal, item: { ...editModal.item, saldo: parseInt(e.target.value) } })}
@@ -661,7 +662,7 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
                                     </div>
                                     <div>
                                         <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">Kilos Vaciados</label>
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             step="0.1"
                                             value={editModal.item.kilos_vaciados || 0}

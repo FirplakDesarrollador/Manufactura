@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import EstadoEntregaOf from '@/components/fibra/EstadoEntregaOf'
 import { EstadoRtm, NOMBRE_ESTADO_RTM, OrdenRtm, cargarOrdenesRtm, disponiblesEn, moverUnidadesRtm } from '@/lib/superficies/datos'
 import { BuscadorRtm, IndicadoresRtm, TarjetaOrdenRtm, coincideOrden } from './comunes'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Módulo de proceso del Control de Piso Superficies: lista las OF con unidades en el estado de origen y registra por
 // cantidad hacia uno de los destinos del proceso (botones). Ej.: Pulido = desde Programado hacia Digitado o Reparación.
@@ -80,7 +81,7 @@ export default function ModuloProcesoRtm({ titulo, desde, acciones, origen, usua
                                 <div className="ml-auto flex flex-wrap items-center gap-2">
                                     <label className="flex items-center gap-1.5 text-[11px] font-black text-[#324354] uppercase">
                                         Cantidad
-                                        <input type="number" min={1} max={max} value={cantidades[o.id] ?? ''} placeholder="1"
+                                        <InputNumero type="number" min={1} max={max} value={cantidades[o.id] ?? ''} placeholder="1"
                                             onChange={e => setCantidades(c => ({ ...c, [o.id]: e.target.value }))}
                                             className="h-9 w-20 px-2 rounded-lg border border-[#e2ded5] bg-white text-sm font-black text-[#324354] text-center outline-none focus:ring-2 focus:ring-[#7B8E90]" />
                                         <span className="text-slate-500 normal-case font-bold">de {max}</span>

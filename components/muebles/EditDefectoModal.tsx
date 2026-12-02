@@ -5,6 +5,7 @@ import { Defecto } from '@/types/muebles'
 import { X, Save, Trash2, AlertTriangle, Loader2 } from 'lucide-react'
 import { upsertDefecto, deleteDefecto } from '@/lib/supabase/queries/muebles'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface EditDefectoModalProps {
     defecto?: Defecto // If undefined, we are creating a new one
@@ -97,7 +98,7 @@ export default function EditDefectoModal({ defecto, onClose, onSuccess }: EditDe
                     <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1.5">
                             <label className="text-[10px] font-bold text-amber-600 uppercase tracking-wider ml-1">Alerta Amarilla</label>
-                            <input 
+                            <InputNumero 
                                 type="number"
                                 value={alertaAmarilla}
                                 onChange={(e) => setAlertaAmarilla(parseInt(e.target.value) || 0)}
@@ -106,7 +107,7 @@ export default function EditDefectoModal({ defecto, onClose, onSuccess }: EditDe
                         </div>
                         <div className="space-y-1.5">
                             <label className="text-[10px] font-bold text-red-600 uppercase tracking-wider ml-1">Alerta Roja</label>
-                            <input 
+                            <InputNumero 
                                 type="number"
                                 value={alertaRoja}
                                 onChange={(e) => setAlertaRoja(parseInt(e.target.value) || 0)}

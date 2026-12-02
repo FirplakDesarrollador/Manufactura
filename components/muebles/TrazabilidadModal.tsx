@@ -5,6 +5,7 @@ import { OrdenMueble, TareaMuebleActiva, ReposicionMueble } from '@/types/mueble
 import { X, Copy, MinusSquare, PlusSquare, AlertTriangle, Send, Loader2, RotateCcw } from 'lucide-react'
 import { registrarTrazabilidadMueble, getReposicionesPendientes, avanzarReposiciones } from '@/lib/supabase/queries/muebles'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface TrazabilidadModalProps {
     isOpen: boolean
@@ -364,7 +365,7 @@ export default function TrazabilidadModal({
                                 </button>
                                 
                                 <div className="relative flex flex-col items-center">
-                                    <input 
+                                    <InputNumero 
                                         type="number"
                                         value={cantidad}
                                         onChange={handleInputChange}

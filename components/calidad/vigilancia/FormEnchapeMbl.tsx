@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface FormEnchapeMblProps {
     onCancel: () => void;
@@ -95,14 +96,14 @@ export default function FormEnchapeMbl({ onCancel, onSuccess }: FormEnchapeMblPr
                 {/* Espesor de la Lamina */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-slate-200 focus-within:border-[#0099e5]">
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/2">Espesor de la Lamina</label>
-                    <input type="number" step="any" value={espesor} onChange={(e) => setEspesor(e.target.value)} placeholder=""
+                    <InputNumero type="number" step="any" value={espesor} onChange={(e) => setEspesor(e.target.value)} placeholder=""
                         className="sm:w-1/2 py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-300 focus:outline-none" />
                 </div>
 
                 {/* Velocidad */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-slate-200 focus-within:border-[#0099e5]">
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/2">Velocidad</label>
-                    <input type="number" step="any" value={velocidad} onChange={(e) => setVelocidad(e.target.value)} placeholder=""
+                    <InputNumero type="number" step="any" value={velocidad} onChange={(e) => setVelocidad(e.target.value)} placeholder=""
                         className="sm:w-1/2 py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-300 focus:outline-none" />
                 </div>
 
@@ -116,7 +117,7 @@ export default function FormEnchapeMbl({ onCancel, onSuccess }: FormEnchapeMblPr
                 {/* Cantidad Cantos */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-slate-200 focus-within:border-[#0099e5]">
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/2">Cantidad Cantos</label>
-                    <input type="number" step="1" value={cantidadCantos} onChange={(e) => setCantidadCantos(e.target.value)} placeholder=""
+                    <InputNumero type="number" step="1" value={cantidadCantos} onChange={(e) => setCantidadCantos(e.target.value)} placeholder=""
                         className="sm:w-1/2 py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-300 focus:outline-none" />
                 </div>
 

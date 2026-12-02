@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import HistorialTrazabilidadModal from './HistorialTrazabilidadModal'
 import MoverOfMuebles from './MoverOfMuebles'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface EditOrderModalProps {
     orden: OrdenMueble
@@ -148,7 +149,7 @@ export default function EditOrderModal({ orden, usuarioNombre, turno, userEmail,
                         {/* Cantidad */}
                         <div className="space-y-2">
                             <label className="text-xs font-black text-blue-600 uppercase tracking-wider block">Cantidad</label>
-                            <input
+                            <InputNumero
                                 type="number"
                                 value={cantidad}
                                 onChange={(e) => setCantidad(parseInt(e.target.value) || 0)}

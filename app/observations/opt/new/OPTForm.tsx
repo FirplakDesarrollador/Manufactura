@@ -7,6 +7,7 @@ import { createOPTObservation } from '../actions'
 import { supabase } from '@/lib/supabase'
 import { SearchableSelect } from '@/components/opt/ui/SearchableSelect'
 import { ScoreModal, ScoreData } from '@/components/opt/ui/ScoreModal'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface OPTFormProps {
     empleados: { nombreCompleto: string, foto?: string | null }[] | null
@@ -866,7 +867,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                         <div className="flex justify-center gap-8 sm:gap-16 mb-8">
                             <div className="flex flex-col items-center">
                                 <label className="text-sm font-bold text-[#749094] mb-1">NVA</label>
-                                <input
+                                <InputNumero
                                     type="number"
                                     name="nva_count"
                                     value={nvaCount}
@@ -877,7 +878,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                             </div>
                             <div className="flex flex-col items-center">
                                 <label className="text-sm font-bold text-[#749094] mb-1">VA</label>
-                                <input
+                                <InputNumero
                                     type="number"
                                     name="va_count"
                                     value={vaCount}

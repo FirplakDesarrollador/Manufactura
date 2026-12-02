@@ -94,6 +94,7 @@ import RelacionadosMaquina from '@/components/mantenimiento/RelacionadosMaquina'
 import { getNextConsecutiveCode, isCleanConsecutiveCode } from '@/lib/consecutivos';
 import { useConfirmarBorrarFoto } from '@/components/mantenimiento/ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta, normalizarPlanta, NomenclaturaPlanta, NOMENCLATURA_PLANTAS_DEFAULT, computeNomenclatura, cleanTaskTitle, obtenerCodigosOficialesPlantas, computeSemanasFromFrecuencia, normalizarEjecutor, EJECUTORES, type Ejecutor } from '@/lib/nomenclaturaPlantas';
+import InputNumero from '@/components/ui/InputNumero'
 
 export interface Empleado {
   id: number | string;
@@ -8828,7 +8829,7 @@ export default function GestionMantenimientoPage() {
                       Jornada Diaria Estándar Base (Horas)
                     </label>
                     <div className="flex items-center gap-2">
-                      <input
+                      <InputNumero
                         type="number"
                         step="0.1"
                         min="4"
@@ -8863,7 +8864,7 @@ export default function GestionMantenimientoPage() {
                         onChange={(e) => setSystemSettings(prev => ({ ...prev, defaultOverloadMargin: parseInt(e.target.value) || 0 }))}
                         className="w-full accent-[#324354] cursor-pointer"
                       />
-                      <input
+                      <InputNumero
                         type="number"
                         min="0"
                         max="50"
@@ -8883,7 +8884,7 @@ export default function GestionMantenimientoPage() {
                       Alerta de Capacidad en Semáforo (% de ocupación)
                     </label>
                     <div className="flex items-center gap-2">
-                      <input
+                      <InputNumero
                         type="number"
                         min="50"
                         max="100"
@@ -9781,7 +9782,7 @@ export default function GestionMantenimientoPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">ID Técnico</label>
-                  <input
+                  <InputNumero
                     type="number"
                     value={newTechForm.id}
                     onChange={(e) => setNewTechForm(prev => ({ ...prev, id: e.target.value }))}
@@ -9905,7 +9906,7 @@ export default function GestionMantenimientoPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Capacidad Base (Horas)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     step="0.1"
                     min="1"
@@ -9917,7 +9918,7 @@ export default function GestionMantenimientoPage() {
                 </div>
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Margen Sobrecarga (%)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     min="0"
                     max="50"
@@ -10211,7 +10212,7 @@ export default function GestionMantenimientoPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Capacidad Base (Horas)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     step="0.1"
                     min="1"
@@ -10224,7 +10225,7 @@ export default function GestionMantenimientoPage() {
                 </div>
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Margen Extra (%)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     min="0"
                     max="50"
@@ -10429,7 +10430,7 @@ export default function GestionMantenimientoPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Duración Estándar (Minutos)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     value={newTaskForm.durationMinutes}
                     onChange={(e) => setNewTaskForm(prev => ({ ...prev, durationMinutes: parseFloat(e.target.value) || 0 }))}
@@ -10467,7 +10468,7 @@ export default function GestionMantenimientoPage() {
 
               <div>
                 <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Frecuencia Estándar (Días)</label>
-                <input
+                <InputNumero
                   type="number"
                   value={newTaskForm.frecuencia}
                   onChange={(e) => setNewTaskForm(prev => ({ ...prev, frecuencia: parseFloat(e.target.value) || 0, refFrecuencia: parseFloat(e.target.value) || 0 }))}
@@ -10647,7 +10648,7 @@ export default function GestionMantenimientoPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Duración (Minutos)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     step="5"
                     min="5"
@@ -10704,7 +10705,7 @@ export default function GestionMantenimientoPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Frecuencia Base (Días)</label>
-                  <input
+                  <InputNumero
                     type="number"
                     step="1"
                     min="1"
@@ -10726,7 +10727,7 @@ export default function GestionMantenimientoPage() {
                     <span>Contador (Días Acum.)</span>
                     <span className="text-[10px] text-gray-400 font-normal">Máx: {editingTask.frecuencia}d</span>
                   </label>
-                  <input
+                  <InputNumero
                     type="number"
                     step="1"
                     min="0"
@@ -14342,7 +14343,7 @@ export default function GestionMantenimientoPage() {
 
                     <div>
                       <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Valor de Compra (COP)</label>
-                      <input
+                      <InputNumero
                         type="number"
                         value={machineFormData.valor_compra}
                         onChange={(e) => setMachineFormData(prev => ({ ...prev, valor_compra: e.target.value }))}
@@ -14353,7 +14354,7 @@ export default function GestionMantenimientoPage() {
 
                     <div>
                       <label className="text-xs font-bold text-gray-600 uppercase block mb-1">Valor de Reposición / Nuevo (COP)</label>
-                      <input
+                      <InputNumero
                         type="number"
                         value={machineFormData.valor_nuevo}
                         onChange={(e) => setMachineFormData(prev => ({ ...prev, valor_nuevo: e.target.value }))}

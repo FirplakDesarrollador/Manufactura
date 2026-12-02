@@ -5,6 +5,7 @@ import { CheckCircle2, Loader2, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { OrdenSemi, ProcesoSemi, TipoSemi, ENTRADA, tipoSemi, cargarOrdenesSemi, registrarSemi, coincideSemi } from '@/lib/semielaborados/datos'
 import { IndicadoresSemi, BuscadorSemi, TarjetaOrdenSemi } from './comunesSemi'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Proceso del Control de Piso Semielaborados (Corte, Digitado, Tránsito, Almacén): las OF con unidades por hacer en
 // este proceso (las que llegan del anterior); se registra CUÁNTAS terminan el proceso, a nombre del usuario.
@@ -67,7 +68,7 @@ export default function ModuloProcesoSemi({ tipo, proceso, usuario }: { tipo: Ti
                                     <span className="text-[11px] font-bold text-slate-500 mr-auto">Por registrar en {NOMBRE_PROCESO[proceso]}: <b className="text-[#254153]">{max}</b></span>
                                     <label className="flex items-center gap-1.5 text-[11px] font-black uppercase text-slate-500">
                                         Cantidad
-                                        <input type="number" min={1} max={max} value={valor}
+                                        <InputNumero type="number" min={1} max={max} value={valor}
                                             onChange={e => setCantidades(p => ({ ...p, [o.id]: Number(e.target.value) }))}
                                             className="w-20 h-9 px-2 rounded-lg border border-gray-300 bg-white text-sm font-black text-[#254153] text-center" />
                                     </label>

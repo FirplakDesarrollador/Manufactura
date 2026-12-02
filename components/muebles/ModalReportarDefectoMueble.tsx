@@ -28,6 +28,7 @@ import {
     getSupervisoresTurno 
 } from '@/lib/supabase/queries/muebles'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface ModalReportarDefectoMuebleProps {
     isOpen: boolean
@@ -531,7 +532,7 @@ export default function ModalReportarDefectoMueble({
                                 >
                                     <Minus size={16} />
                                 </button>
-                                <input 
+                                <InputNumero 
                                     type="number"
                                     min={1}
                                     value={cantidad}

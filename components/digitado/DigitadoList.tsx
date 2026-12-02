@@ -8,6 +8,7 @@ import { getRegistrosTrazabilidadPorOrden } from '@/lib/supabase/queries/pintura
 import { registrarDigitadoMasivo } from '@/lib/supabase/queries/digitado'
 import OrdenCard from '../pintura/OrdenCard'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface DigitadoListProps {
     order: OrdenFabricacion
@@ -123,7 +124,7 @@ export default function DigitadoList({ order, userEmail, onRefresh, allMoldes, o
                     <div className="p-2 bg-slate-50 flex items-center justify-between gap-3 border-t border-slate-100">
                         <div className="flex items-center gap-2">
                             <span className="text-[10px] font-black text-slate-400 uppercase">Cantidad Lote:</span>
-                            <input
+                            <InputNumero
                                 type="number"
                                 min="1"
                                 max={filteredRegistros.length}

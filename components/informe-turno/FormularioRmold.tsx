@@ -9,6 +9,7 @@ import {
     META_RMOLD_DEFECTO, PERSONAS_PROGRAMADAS_RMOLD, TURNO_RMOLD, calcularDia, turnoRmoldPara, cargarRmold, guardarCierreRmold, guardarMetasPersonas,
     metaParaPersonas, minutosEntre
 } from '@/lib/informe-turno/rmold';
+import InputNumero from '@/components/ui/InputNumero'
 
 const hoyBogota = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
 const fechaLarga = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -206,7 +207,7 @@ export default function FormularioRmold() {
     const numero = (k: keyof Campos, label: string, ayuda?: string) => (
         <div>
             <label className={`${etiqueta} truncate`} title={ayuda || label}>{label}</label>
-            <input type="number" inputMode="decimal" min={0} step="any" value={c[k]} onChange={e => cambiar(k, e.target.value)} placeholder="0" className={campo} />
+            <InputNumero type="number" inputMode="decimal" min={0} step="any" value={c[k]} onChange={e => cambiar(k, e.target.value)} placeholder="0" className={campo} />
         </div>
     );
 
@@ -323,7 +324,7 @@ export default function FormularioRmold() {
                         </div>
                         <div>
                             <label className={etiqueta}>Meta (moldes/día)</label>
-                            <input type="number" inputMode="decimal" min={0} step="any" value={c.meta} onChange={e => cambiar('meta', e.target.value)} placeholder="0" className={campo} />
+                            <InputNumero type="number" inputMode="decimal" min={0} step="any" value={c.meta} onChange={e => cambiar('meta', e.target.value)} placeholder="0" className={campo} />
                             {metaSugerida != null && valor(c.meta) !== metaSugerida && (
                                 <button type="button" onClick={() => { setC(p => ({ ...p, meta: String(metaSugerida) })); setMetaManual(false); }} className="text-[10px] font-bold text-sky-700 hover:underline mt-0.5">
                                     Usar la de la tabla: {metaSugerida}
@@ -378,7 +379,7 @@ export default function FormularioRmold() {
                                     </div>
                                     <div className="sm:col-span-2">
                                         <label className={etiqueta}>Minutos</label>
-                                        <input type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => set('minutos', e.target.value)} placeholder="0" className={campo} />
+                                        <InputNumero type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => set('minutos', e.target.value)} placeholder="0" className={campo} />
                                     </div>
                                     <div className="sm:col-span-2">
                                         <label className={etiqueta}>Tipo</label>
@@ -530,8 +531,8 @@ function ConfigurarMetaModal({ metas, onCerrar, onGuardado }: { metas: MetaPerso
                     </div>
                     {filas.map((f, i) => (
                         <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-                            <input type="number" min={1} step={1} value={f.personas} onChange={e => setFilas(p => p.map((x, j) => (j === i ? { ...x, personas: e.target.value } : x)))} className={campo} />
-                            <input type="number" min={0} step="any" value={f.meta} onChange={e => setFilas(p => p.map((x, j) => (j === i ? { ...x, meta: e.target.value } : x)))} className={campo} />
+                            <InputNumero type="number" min={1} step={1} value={f.personas} onChange={e => setFilas(p => p.map((x, j) => (j === i ? { ...x, personas: e.target.value } : x)))} className={campo} />
+                            <InputNumero type="number" min={0} step="any" value={f.meta} onChange={e => setFilas(p => p.map((x, j) => (j === i ? { ...x, meta: e.target.value } : x)))} className={campo} />
                             <button type="button" onClick={() => setFilas(p => p.filter((_, j) => j !== i))} className="w-8 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg" title="Quitar"><Trash2 className="w-4 h-4" /></button>
                         </div>
                     ))}

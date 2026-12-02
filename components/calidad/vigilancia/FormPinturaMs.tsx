@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { CheckCircle2, AlertTriangle, ArrowLeft, Loader2, Save, X } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface FormPinturaMsProps {
     onCancel: () => void;
@@ -229,7 +230,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Largo Abanico
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={largoAbanico}
@@ -244,7 +245,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Ancho Abanico
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={anchoAbanico}
@@ -259,7 +260,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presion}
@@ -274,7 +275,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión Estática
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presionEstatica}
@@ -289,7 +290,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         % Catalizador
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={porcCatalizador}
@@ -318,7 +319,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Temp. Horno
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={tempHorno}
@@ -333,7 +334,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Temp. Ambiente
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={tempAmbiente}
@@ -348,7 +349,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Superior
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaSuperior}
@@ -363,7 +364,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Paredes
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaParedes}
@@ -378,7 +379,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Piso
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaPiso}
@@ -393,7 +394,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Pestaña
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaPestana}

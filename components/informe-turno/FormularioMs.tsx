@@ -11,6 +11,7 @@ import {
 } from '@/lib/informe-turno/ms';
 import { catalogoParos } from '@/lib/productividad/datos';
 import { registrarProductividadDesdeInformeMs } from '@/lib/productividad/desdeInformeMs';
+import InputNumero from '@/components/ui/InputNumero'
 
 type CampoNumero = Exclude<keyof ManualMs, 'ausentismos' | 'parosPintura' | 'parosVaciado' | 'reflejados'>;
 type ListaParos = 'parosPintura' | 'parosVaciado' | 'reflejados';
@@ -172,7 +173,7 @@ export default function FormularioMs() {
     const numero = (k: CampoNumero, label: string, ayuda?: string, sufijo?: string) => (
         <div>
             <label className={etiqueta} title={ayuda}>{label}{sufijo ? ` (${sufijo})` : ''}</label>
-            <input type="number" inputMode="decimal" min={0} step="any" value={m[k]} onChange={e => set(k, e.target.value)} placeholder="0" className={campo} />
+            <InputNumero type="number" inputMode="decimal" min={0} step="any" value={m[k]} onChange={e => set(k, e.target.value)} placeholder="0" className={campo} />
         </div>
     );
 
@@ -183,7 +184,7 @@ export default function FormularioMs() {
     const conDefecto = (k: CampoNumero, label: string, auto: number | undefined, origen: string) => (
         <div>
             <label className={etiqueta}>{label}</label>
-            <input type="number" inputMode="decimal" min={0} step="any" value={m[k] === BORRADO ? '' : m[k].trim() !== '' ? m[k] : auto != null ? String(auto) : ''} onChange={e => set(k, e.target.value === '' ? BORRADO : e.target.value)} placeholder="0" className={campo} />
+            <InputNumero type="number" inputMode="decimal" min={0} step="any" value={m[k] === BORRADO ? '' : m[k].trim() !== '' ? m[k] : auto != null ? String(auto) : ''} onChange={e => set(k, e.target.value === '' ? BORRADO : e.target.value)} placeholder="0" className={campo} />
             {m[k].trim() === '' ? (
                 <span className="text-[10px] font-bold text-sky-700 mt-0.5 inline-block">= {origen}</span>
             ) : auto != null && Number(m[k]) !== auto && (
@@ -199,7 +200,7 @@ export default function FormularioMs() {
             <span className="text-[11px] font-black uppercase text-slate-600">{titulo}</span>
             {m[lista].map((p, i) => (
                 <div key={i} className="grid grid-cols-[80px_1fr_auto] gap-2 items-start">
-                    <input type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => setParo(lista, i, 'minutos', e.target.value)} placeholder={minutosOpcional ? 'min' : '0'} className={campo} title="Minutos" />
+                    <InputNumero type="number" inputMode="decimal" min={0} step="any" value={p.minutos} onChange={e => setParo(lista, i, 'minutos', e.target.value)} placeholder={minutosOpcional ? 'min' : '0'} className={campo} title="Minutos" />
                     <div>
                         <ConSugerencias value={p.causa} onChange={v => setParo(lista, i, 'causa', v)} placeholder="Causa (ej. avería en extractor de cabina #2, se apagaba)"
                             opciones={opciones.filter(c => !usadas(lista, i).has(claveParo(c)))} invalido={p.causa.trim() !== '' && usadas(lista, i).has(claveParo(p.causa))} />
@@ -433,7 +434,7 @@ export default function FormularioMs() {
                     <div className="rounded-xl border border-slate-200 bg-[#F6F3EE] p-3 mb-3">
                         <div className="max-w-[180px]">
                             <label className={etiqueta}>Meta kilos semana (kg)</label>
-                            <input type="number" inputMode="decimal" min={0} step="any" value={mFinal.metaKilos}
+                            <InputNumero type="number" inputMode="decimal" min={0} step="any" value={mFinal.metaKilos}
                                 onChange={e => setM(p => ({ ...p, metaKilos: e.target.value === '' ? '-' : e.target.value }))} placeholder="Meta de la semana" className={campo} />
                         </div>
                         <p className="text-[11px] text-slate-600 mt-1.5">

@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { OrdenMueble } from '@/types/muebles'
 import { supabase } from '@/lib/supabase'
 import { tipoDeSku, tipoSemi } from '@/lib/semielaborados/datos'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Administración Muebles / CEFI: mover unidades de la OF entre procesos, HACIA ADELANTE o HACIA ATRÁS (devolución),
 // por cantidades (como se lleva Muebles). Se elige Desde (proceso con unidades), Hasta y Cantidad.
@@ -143,7 +144,7 @@ export default function MoverOfMuebles({ orden, planta, usuarioNombre, userEmail
                 </label>
                 <label>
                     <span className="block text-[10px] font-black uppercase text-slate-500 mb-0.5">Cant. (máx. {maximo})</span>
-                    <input type="number" min={1} max={maximo} value={cantidad} disabled={maximo <= 0}
+                    <InputNumero type="number" min={1} max={maximo} value={cantidad} disabled={maximo <= 0}
                         onChange={e => setCantidad(Number(e.target.value))}
                         className="w-full h-9 px-2 rounded-lg border border-gray-300 bg-white text-sm font-black text-[#254153] text-center disabled:opacity-50" />
                 </label>

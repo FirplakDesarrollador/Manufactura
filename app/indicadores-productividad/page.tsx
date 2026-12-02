@@ -12,6 +12,7 @@ import RmoldDashboard from "@/components/indicadores/RmoldDashboard";
 import CumplimientoSPDashboard from "@/components/sistema-produccion/CumplimientoSPDashboard";
 import ProductividadView from "@/components/productividad/ProductividadView";
 import { indicadoresRmoldDia, type IndicadoresRmoldDia } from "@/lib/informe-turno/rmoldTablero";
+import InputNumero from '@/components/ui/InputNumero'
 
 // Plant keys supported
 type PlantKey = "MS" | "FV" | "QZ" | "MBL" | "CEFI" | "RMOLD";
@@ -602,7 +603,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                     <span>META NIVEL DE SERVICIO = </span>
                                     {editingKey === "meta_nivelServicio" ? (
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             value={currentData.nivelServicioMeta}
                                             onChange={(e) => updateCurrentPlant({ nivelServicioMeta: parseFloat(e.target.value) || 0 })}
@@ -623,7 +624,7 @@ export default function IndicadoresProductividadPage() {
                                     <div className="flex-1 flex items-center justify-center text-slate-950">
                                         {editingKey === "real_nivelServicio" ? (
                                             <div className="flex items-center justify-center gap-0.5">
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     step="0.1"
                                                     value={currentData.nivelServicioReal}
@@ -654,7 +655,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                     <span>META PROD. (%) = </span>
                                     {editingKey === "meta_productividadPct" ? (
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             value={currentData.productividadPctMeta}
                                             onChange={(e) => updateCurrentPlant({ productividadPctMeta: parseFloat(e.target.value) || 0 })}
@@ -688,7 +689,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                     <span>META PROD. (PZ) = </span>
                                     {editingKey === "meta_productividadPz" ? (
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             value={currentData.productividadPzMeta}
                                             onChange={(e) => updateCurrentPlant({ productividadPzMeta: parseInt(e.target.value) || 0 })}
@@ -708,7 +709,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className={`flex-1 min-h-[175px] flex flex-col justify-between p-4 sm:p-5 rounded-3xl shadow-sm border border-black/5 transition-colors duration-500 ${getCardColor(calcProdPctReal)}`}>
                                     <div className="flex-1 flex items-center justify-center text-slate-950">
                                         {editingKey === "real_productividadPz" ? (
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={currentData.productividadPzReal}
                                                 onChange={(e) => updateCurrentPlant({ productividadPzReal: parseInt(e.target.value) || 0 })}
@@ -737,7 +738,7 @@ export default function IndicadoresProductividadPage() {
                                     <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                         <span>META MESONES = </span>
                                         {editingKey === "meta_mesones" ? (
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={currentData.mesonesMeta ?? 50}
                                                 onChange={(e) => updateCurrentPlant({ mesonesMeta: parseInt(e.target.value) || 0 })}
@@ -757,7 +758,7 @@ export default function IndicadoresProductividadPage() {
                                     <div className={`flex-1 min-h-[175px] flex flex-col justify-between p-4 sm:p-5 rounded-3xl shadow-sm border border-black/5 transition-colors duration-500 ${getCardColor(currentData.mesonesMeta && currentData.mesonesMeta > 0 ? (((currentData.mesonesReal ?? 50) / currentData.mesonesMeta) * 100) : 100)}`}>
                                         <div className="flex-1 flex items-center justify-center text-slate-950">
                                             {editingKey === "real_mesones" ? (
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     value={currentData.mesonesReal ?? 50}
                                                     onChange={(e) => updateCurrentPlant({ mesonesReal: parseInt(e.target.value) || 0 })}
@@ -785,7 +786,7 @@ export default function IndicadoresProductividadPage() {
                                         <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                             <span>META PROD. ({currentData.secondUnitName}) = </span>
                                             {editingKey === "meta_secondUnit" ? (
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     value={currentData.secondUnitMeta}
                                                     onChange={(e) => updateCurrentPlant({ secondUnitMeta: parseInt(e.target.value) || 0 })}
@@ -815,7 +816,7 @@ export default function IndicadoresProductividadPage() {
                                                     NO APLICA
                                                 </span>
                                             ) : editingKey === "real_secondUnit" ? (
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     value={currentData.secondUnitReal}
                                                     onChange={(e) => updateCurrentPlant({ secondUnitReal: parseInt(e.target.value) || 0 })}
@@ -848,7 +849,7 @@ export default function IndicadoresProductividadPage() {
                                     <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                         <span>META PROD. ({currentData.secondUnitName}) = </span>
                                         {editingKey === "meta_secondUnit" ? (
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={currentData.secondUnitMeta}
                                                 onChange={(e) => updateCurrentPlant({ secondUnitMeta: parseInt(e.target.value) || 0 })}
@@ -868,7 +869,7 @@ export default function IndicadoresProductividadPage() {
                                     <div className={`flex-1 min-h-[175px] flex flex-col justify-between p-4 sm:p-5 rounded-3xl shadow-sm border border-black/5 transition-colors duration-500 ${getCardColor(currentData.secondUnitMeta > 0 ? ((currentData.secondUnitReal / currentData.secondUnitMeta) * 100) : 0, false, !currentData.hasSecondUnit)}`}>
                                         <div className="flex-1 flex items-center justify-center text-slate-950">
                                             {editingKey === "real_secondUnit" ? (
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     value={currentData.secondUnitReal}
                                                     onChange={(e) => updateCurrentPlant({ secondUnitReal: parseInt(e.target.value) || 0 })}
@@ -896,7 +897,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                     <span>META CALIDAD = </span>
                                     {editingKey === "meta_calidad" ? (
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             value={currentData.calidadMeta}
                                             onChange={(e) => updateCurrentPlant({ calidadMeta: parseFloat(e.target.value) || 0 })}
@@ -917,7 +918,7 @@ export default function IndicadoresProductividadPage() {
                                     <div className="flex-1 flex items-center justify-center text-slate-950">
                                         {editingKey === "real_calidad" ? (
                                             <div className="flex items-center justify-center gap-0.5">
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     step="0.1"
                                                     value={currentData.calidadReal}
@@ -948,7 +949,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                     <span>META PRESENTISMO = </span>
                                     {editingKey === "meta_presentismo" ? (
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             value={currentData.presentismoMeta}
                                             onChange={(e) => updateCurrentPlant({ presentismoMeta: parseFloat(e.target.value) || 0 })}
@@ -971,7 +972,7 @@ export default function IndicadoresProductividadPage() {
                                             <div className="flex flex-col items-center gap-1 bg-white/40 p-2 rounded-xl">
                                                 <div className="flex items-center gap-2 text-xs font-extrabold">
                                                     <span>Faltas / Ausentismos:</span>
-                                                    <input
+                                                    <InputNumero
                                                         type="number"
                                                         value={currentData.ausentismos}
                                                         onChange={(e) => updateCurrentPlant({ ausentismos: parseInt(e.target.value) || 0 })}
@@ -980,7 +981,7 @@ export default function IndicadoresProductividadPage() {
                                                 </div>
                                                 <div className="flex items-center gap-2 text-xs font-extrabold">
                                                     <span>Total Personal:</span>
-                                                    <input
+                                                    <InputNumero
                                                         type="number"
                                                         value={currentData.totalPersonas}
                                                         onChange={(e) => updateCurrentPlant({ totalPersonas: parseInt(e.target.value) || 1 })}
@@ -1019,7 +1020,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className="flex items-center justify-center gap-1 text-xs sm:text-sm font-extrabold text-slate-800 tracking-tight text-center uppercase">
                                     <span>META SEGURIDAD = </span>
                                     {editingKey === "meta_accidentes" ? (
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             value={currentData.accidentesMeta}
                                             onChange={(e) => updateCurrentPlant({ accidentesMeta: parseInt(e.target.value) || 0 })}
@@ -1039,7 +1040,7 @@ export default function IndicadoresProductividadPage() {
                                 <div className={`flex-1 min-h-[175px] flex flex-col justify-between p-4 sm:p-5 rounded-3xl shadow-sm border border-black/5 transition-colors duration-500 ${getCardColor(currentData.accidentesReal, true)}`}>
                                     <div className="flex-1 flex items-center justify-center text-slate-950">
                                         {editingKey === "real_accidentes" ? (
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={currentData.accidentesReal}
                                                 onChange={(e) => updateCurrentPlant({ accidentesReal: parseInt(e.target.value) || 0 })}
