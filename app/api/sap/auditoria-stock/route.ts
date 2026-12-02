@@ -25,28 +25,79 @@ const PLANTAS_POR_BODEGA: Record<string, string> = {
     'REP-01': 'MTTO',
 };
 
-const SQL_CODE = 'fir_auditoria_stock';
-const SQL_QUERY_TEXT = `SELECT T0.[ItemCode] AS [item_code], T1.[ItemName] AS [item_name], T0.[WhsCode] AS [whs_code], T0.[OnHand] AS [in_stock], T0.[IsCommited] AS [committed], T0.[OnOrder] AS [ordered], T0.[AvgPrice] AS [costo_unitario], T1.[ItmsGrpCod] AS [grupo_codigo], T1.[SalUnitMsr] AS [unidad] FROM [OITW] T0 INNER JOIN [OITM] T1 ON T0.[ItemCode] = T1.[ItemCode] WHERE T0.[OnHand] > 0`;
+// Consulta parametrizada por almacén: el filtro de bodega se aplica en SAP y no en memoria.
+// Antes se traía el stock de TODAS las bodegas y Service Layer corta SQLQueries/List en
+// 1.000 filas sin devolver @odata.nextLink, por lo que se perdían artículos (ej. 71 vs 189).
+const SQL_CODE = 'fir_auditoria_stock_whs';
+const SQL_QUERY_TEXT = `SELECT T0.[ItemCode] AS [item_code], T1.[ItemName] AS [item_name], T0.[WhsCode] AS [whs_code], T0.[OnHand] AS [in_stock], T0.[IsCommited] AS [committed], T0.[OnOrder] AS [ordered], T0.[AvgPrice] AS [costo_unitario], T1.[ItmsGrpCod] AS [grupo_codigo], T1.[SalUnitMsr] AS [unidad] FROM [OITW] T0 INNER JOIN [OITM] T1 ON T0.[ItemCode] = T1.[ItemCode] WHERE T0.[WhsCode] = :whs AND (T0.[OnHand] > 0 OR :incluirCero = 'Y') ORDER BY T0.[ItemCode]`;
+const PAGE_SIZE = 1000;
+const MAX_PAGES_POR_ALMACEN = 50; // tope de seguridad: 50.000 filas por bodega
 
 async function asegurarQueryStock(baseUrl: string, cookieHeader: string) {
-    try {
-        const checkRes = await fetch(`${baseUrl}/SQLQueries('${SQL_CODE}')`, {
-            headers: { 'Cookie': cookieHeader }
-        });
-        if (checkRes.status === 404) {
-            await fetch(`${baseUrl}/SQLQueries`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader },
-                body: JSON.stringify({
-                    SqlCode: SQL_CODE,
-                    SqlName: 'Auditoria de Stock Firplak',
-                    SqlText: SQL_QUERY_TEXT
-                })
-            });
-        }
-    } catch (e) {
-        console.warn('Advertencia asegurando SQLQuery fir_auditoria_stock:', e);
+    const checkRes = await fetch(`${baseUrl}/SQLQueries('${SQL_CODE}')`, {
+        headers: { 'Cookie': cookieHeader },
+        cache: 'no-store'
+    });
+    if (checkRes.ok) return;
+    if (checkRes.status !== 404) {
+        throw new Error(`No se pudo verificar la consulta ${SQL_CODE} en SAP: ${checkRes.status} ${await checkRes.text()}`);
     }
+    const createRes = await fetch(`${baseUrl}/SQLQueries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader },
+        body: JSON.stringify({
+            SqlCode: SQL_CODE,
+            SqlName: 'Auditoria de Stock Firplak por Almacen',
+            SqlText: SQL_QUERY_TEXT
+        })
+    });
+    if (!createRes.ok) {
+        throw new Error(`No se pudo crear la consulta ${SQL_CODE} en SAP: ${createRes.status} ${await createRes.text()}`);
+    }
+}
+
+const escaparSql = (v: string) => v.replace(/'/g, "''");
+
+// Trae todas las filas de stock de una bodega, paginando con $skip hasta agotar resultados.
+async function consultarStockAlmacen(baseUrl: string, cookieHeader: string, whs: string, incluirCero: boolean) {
+    const filas: any[] = [];
+    const vistos = new Set<string>();
+    const paramList = `whs='${escaparSql(whs)}'&incluirCero='${incluirCero ? 'Y' : 'N'}'`;
+
+    for (let page = 0; page < MAX_PAGES_POR_ALMACEN; page++) {
+        const skip = page * PAGE_SIZE;
+        const url = `${baseUrl}/SQLQueries('${SQL_CODE}')/List${skip > 0 ? `?$skip=${skip}` : ''}`;
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Cookie': cookieHeader,
+                'Prefer': `odata.maxpagesize=${PAGE_SIZE}`
+            },
+            body: JSON.stringify({ ParamList: paramList }),
+            cache: 'no-store'
+        });
+
+        if (!res.ok) {
+            throw new Error(`Error consultando stock del almacén ${whs} en SAP (página ${page + 1}): ${res.status} ${await res.text()}`);
+        }
+
+        const data = await res.json();
+        const value: any[] = Array.isArray(data.value) ? data.value : [];
+        let nuevos = 0;
+        for (const row of value) {
+            const key = `${row.item_code}__${row.whs_code}`;
+            if (vistos.has(key)) continue;
+            vistos.add(key);
+            filas.push(row);
+            nuevos++;
+        }
+
+        // Fin: página incompleta, o SAP ignoró $skip y repitió filas
+        if (value.length < PAGE_SIZE || nuevos === 0) break;
+    }
+
+    return filas;
 }
 
 export async function POST(req: Request) {
@@ -69,43 +120,20 @@ export async function POST(req: Request) {
         // Garantizar que la consulta SQL rápida existe en SAP
         await asegurarQueryStock(baseUrl, cookieHeader);
 
-        // Consultar stock directamente desde SQLQueries de Service Layer
-        let nextUrl: string | null = `${baseUrl}/SQLQueries('${SQL_CODE}')/List`;
-        const rawStockRows: any[] = [];
-        const maxPages = 6; // hasta 6.000 registros de stock activo
-        let pageCount = 0;
+        const almacenesLista: string[] = Array.from(new Set(
+            (almacenes || []).map((w: string) => String(w).trim().toUpperCase()).filter(Boolean)
+        ));
+        const almacenesSet = new Set(almacenesLista);
 
-        while (nextUrl && pageCount < maxPages) {
-            pageCount++;
-            const sapResponse = await fetch(nextUrl, {
-                method: 'GET',
-                headers: {
-                    'Cookie': cookieHeader,
-                    'Prefer': 'odata.maxpagesize=1000'
-                },
-                cache: 'no-store'
-            });
-
-            if (!sapResponse.ok) {
-                const errText = await sapResponse.text();
-                console.error(`Error en SQLQueries(${SQL_CODE})/List página ${pageCount}:`, sapResponse.status, errText);
-                break;
-            }
-
-            const data = await sapResponse.json();
-            if (Array.isArray(data.value)) {
-                rawStockRows.push(...data.value);
-            }
-
-            const next = data['@odata.nextLink'];
-            if (!next) break;
-            nextUrl = next.startsWith('http') ? next : `${baseUrl}/${String(next).replace(/^\//, '')}`;
+        if (almacenesLista.length === 0) {
+            return NextResponse.json({ error: 'Debe seleccionar al menos un almacén.' }, { status: 400 });
         }
 
-        // Filtros en memoria precisos
-        const almacenesSet = new Set(
-            (almacenes || []).map((w: string) => String(w).trim().toUpperCase()).filter(Boolean)
+        // Consultar stock por almacén directamente en SAP (filtro de bodega en SQL)
+        const porAlmacen = await Promise.all(
+            almacenesLista.map(whs => consultarStockAlmacen(baseUrl, cookieHeader, whs, !ocultarStockCero))
         );
+        const rawStockRows = porAlmacen.flat();
 
         const codDesdeTrim = (codigoDesde || '').trim().toUpperCase();
         const codHastaTrim = (codigoHasta || '').trim().toUpperCase();
