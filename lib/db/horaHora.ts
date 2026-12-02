@@ -18,7 +18,8 @@ function toDbRow(ev: EvaluacionHoraHora) {
         linea: ev.linea || "",
         puesto: ev.puesto || "",
         supervisor: ev.supervisor || "",
-        operario: ev.operario || "",
+        // Operación hecha por dos personas (FV acabado/ensamble): se guardan las dos en Operario, "A y B"
+        operario: [ev.operario, ev.operario2].map(n => (n || "").trim()).filter(Boolean).join(" y "),
         creado_por: ev.realizadoPor || ev.creadoPor || "",
         creado_por_email: ev.creadoPorEmail || "",
         tiempo_ciclo_teorico: ev.tiempoCicloTeorico,
