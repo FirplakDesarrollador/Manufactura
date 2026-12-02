@@ -7,6 +7,7 @@ import { CheckCircle2, XCircle, AlertTriangle, User, Clock, CheckSquare, Trash2,
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { createExternalClient, isExternalConfigured } from "@/lib/supabase/external";
+import DetalleCiclos from "@/components/hora-a-hora/DetalleCiclos";
 
 export default function SummaryStep() {
     const { evaluacionActual } = useStore();
@@ -89,7 +90,7 @@ export default function SummaryStep() {
                             </div>
                             <div>
                                 <dt className="text-slate-500 font-semibold mb-1 uppercase text-xs tracking-wider">Operario</dt>
-                                <dd className="font-bold text-slate-800 text-base">{evaluacionActual.operario}</dd>
+                                <dd className="font-bold text-slate-800 text-base">{[evaluacionActual.operario, evaluacionActual.operario2].filter(Boolean).join(" y ")}</dd>
                             </div>
                             <div>
                                 <dt className="text-slate-500 font-semibold mb-1 uppercase text-xs tracking-wider">Puesto</dt>
@@ -152,6 +153,7 @@ export default function SummaryStep() {
                         <p className="text-center text-sm font-bold text-slate-500 uppercase tracking-wider">
                             {evaluacionActual.ciclosTotales} ciclos válidos medidos
                         </p>
+                        <DetalleCiclos ciclos={evaluacionActual.ciclos} teorico={evaluacionActual.tiempoCicloTeorico} />
                     </CardContent>
                 </Card>
 

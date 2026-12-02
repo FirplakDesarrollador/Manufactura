@@ -22,6 +22,7 @@ export type EvaluacionHoraHora = {
     puesto: string;
     supervisor: string;
     operario: string;
+    operario2?: string; // FV acabado/ensamble: segunda persona en la operación (el ciclo teórico se reduce a la mitad)
     creadoPor: string; // nombre del usuario que registró
     creadoPorEmail: string; // email del usuario que registró
     realizadoPor: string; // persona que realiza la evaluación
