@@ -147,7 +147,7 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
         const datos: Record<string, any> = { ...cambios }
         if (foto) {
             const nombre = `${id}_${Date.now()}.jpg`
-            const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, foto, { contentType: foto.type || 'image/jpeg', upsert: true })
+            const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, foto, { contentType: foto.type || 'image/jpeg', upsert: false })
             if (eImg) { alert(`No se pudo subir la foto: ${eImg.message}. Ejecute mantenimiento_repuestos_crear.sql en Supabase.`); return false }
             datos.Imagen = nombre
         }
@@ -361,10 +361,19 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                     <input
                         type="text"
                         placeholder="Buscar por descripción, máquina, SKU, marca, proveedor o ubicación..."
-                        className="block w-full pl-11 pr-4 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                        className="block w-full pl-11 pr-11 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Escape') setSearchTerm('') }}
                     />
+                    {searchTerm && (
+                        <button type="button" onClick={() => setSearchTerm('')} title="Borrar búsqueda" aria-label="Borrar búsqueda"
+                            className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-[#324354]">
+                            <span className="w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center">
+                                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" /></svg>
+                            </span>
+                        </button>
+                    )}
                 </div>
 
                 {externalPlantFilter && (
