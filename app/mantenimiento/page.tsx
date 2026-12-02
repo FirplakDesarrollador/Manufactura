@@ -60,8 +60,8 @@ export default function MttoHomePage() {
       isUnderConstruction: true
     },
     { 
-      title: "Almacén", 
-      path: "/mantenimiento/almacen", 
+      title: "Repuestos", 
+      path: "/mantenimiento/gestion-mantenimiento?tab=repuestos", 
       icon: <Archive size={32} />
     },
     { 

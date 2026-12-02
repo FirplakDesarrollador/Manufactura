@@ -87,6 +87,12 @@ import TurnosSemanales, { type PrevistaSemana } from '@/components/mantenimiento
 import EspecialidadesTecnicos from '@/components/mantenimiento/EspecialidadesTecnicos';
 import TecnicosMantenimientoPanel from '@/components/mantenimiento/TecnicosMantenimientoPanel';
 import ResumenDiarioMantenimiento from '@/components/mantenimiento/ResumenDiarioMantenimiento';
+import IndicadoresMantenimiento from '@/components/mantenimiento/IndicadoresMantenimiento';
+import UnifiedInventoryTable from '@/components/almacen/UnifiedInventoryTable';
+import LowStockChart from '@/components/almacen/LowStockChart';
+import IconoRodamiento from '@/components/ui/IconoRodamiento';
+import CarruselPestanas from '@/components/ui/CarruselPestanas';
+import { ShoppingCart, Construction } from 'lucide-react';
 import { BellRing } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { descargarHojaDeVidaEquipo } from '@/lib/mantenimiento/hojaDeVidaEquipo';
@@ -331,7 +337,7 @@ interface CorrectiveRecord {
   tiempo_ejecucion_min?: number | null;
 }
 
-type TabType = 'planificador' | 'novedades' | 'tecnico' | 'total_tareas' | 'preventivo' | 'correctivo' | 'historial' | 'configuracion' | 'indicadores' | 'maquinas' | 'turnos';
+type TabType = 'planificador' | 'novedades' | 'repuestos' | 'pedidos' | 'tecnico' | 'total_tareas' | 'preventivo' | 'correctivo' | 'historial' | 'configuracion' | 'indicadores' | 'maquinas' | 'turnos';
 
 const DAILY_CAPACITY_LIMIT = 7.2;
 
@@ -345,6 +351,8 @@ export default function GestionMantenimientoPage() {
   const [pestanasPermitidas, setPestanasPermitidas] = useState<TabType[] | null>(null);
   // Máquinas y Equipos: "ver" solo consulta; crear, editar y eliminar requieren "Máquinas y Equipos (editar)"
   const [puedeEditarMaquinas, setPuedeEditarMaquinas] = useState(true);
+  // Repuestos: asignar máquinas a un repuesto (permiso "Repuestos (asignar máquinas)")
+  const [puedeAsignarMaquinasRep, setPuedeAsignarMaquinasRep] = useState(true);
   // % del turno de hoy en producción por técnico (Turnos + Horario de plantas) para el reparto real de los NPPR
   const [pctProduccionHoy, setPctProduccionHoy] = useState<Record<number, number | null>>({});
   // Distribución prevista de la próxima semana (Turnos → Cuadrilla, vista "Próxima semana")
@@ -1114,12 +1122,13 @@ export default function GestionMantenimientoPage() {
         const gm = (u?.permisos as Record<string, unknown> | null)?.gestor_mantenimiento;
         const MAPA: Record<string, TabType[]> = {
           planificador: ['planificador', 'novedades'], mis_tareas: ['tecnico', 'total_tareas'], total_tareas: ['total_tareas'], preventivo: ['preventivo'], ordenes_trabajo: ['historial', 'correctivo'],
-          indicadores: ['indicadores'], maquinas: ['maquinas'], maquinas_editar: ['maquinas'], configuracion: ['configuracion'],
+          indicadores: ['indicadores'], maquinas: ['maquinas', 'repuestos', 'pedidos'], maquinas_editar: ['maquinas', 'repuestos', 'pedidos'], repuestos: ['repuestos', 'pedidos'], repuestos_editar: ['repuestos', 'pedidos'], configuracion: ['configuracion'],
         };
         const marcadas = gm && typeof gm === 'object' ? Object.entries(gm as Record<string, boolean>).filter(([, v]) => v).map(([k]) => k) : [];
         if (rol !== 'admin' && rol !== 'desarrollador' && marcadas.length) {
           setPestanasPermitidas(marcadas.flatMap(k => MAPA[k] || []));
           setPuedeEditarMaquinas(marcadas.includes('maquinas_editar'));
+          setPuedeAsignarMaquinasRep(marcadas.includes('repuestos_editar'));
         }
       } catch (err) {
         console.error('Auth verification failed:', err);
@@ -2145,7 +2154,7 @@ export default function GestionMantenimientoPage() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const rawParam = (params.get('tab') || '').toLowerCase();
-      const validTabs: TabType[] = ['planificador', 'novedades', 'tecnico', 'total_tareas', 'preventivo', 'correctivo', 'historial', 'configuracion', 'indicadores', 'maquinas', 'turnos'];
+      const validTabs: TabType[] = ['planificador', 'novedades', 'repuestos', 'pedidos', 'tecnico', 'total_tareas', 'preventivo', 'correctivo', 'historial', 'configuracion', 'indicadores', 'maquinas', 'turnos'];
       if (rawParam && validTabs.includes(rawParam as TabType)) {
         setActiveTab(rawParam === 'correctivo' ? 'historial' : rawParam === 'turnos' ? 'configuracion' : (rawParam as TabType));
       }
@@ -6726,6 +6735,9 @@ export default function GestionMantenimientoPage() {
     );
   };
 
+  // Repuestos (antes Mantenimiento → Almacén): filtro de planta desde la gráfica de Indicadores
+  const [plantaRepuestos, setPlantaRepuestos] = useState<string | null>(null);
+
   // Novedades: círculo con las novedades (altas y medias) del último resumen diario que el usuario aún no ha visto
   const [novedadesPendientes, setNovedadesPendientes] = useState(0);
   const ultimoResumenRef = useRef<string | null>(null);
@@ -6753,10 +6765,12 @@ export default function GestionMantenimientoPage() {
     { id: 'novedades', label: 'Novedades', icon: <BellRing size={14} /> },
     { id: 'tecnico', label: 'Mis Tareas', icon: <User size={14} /> },
     { id: 'total_tareas', label: 'Total Tareas', icon: <Users size={14} /> },
-    { id: 'preventivo', label: 'Preventivo (PMP)', icon: <FileSpreadsheet size={14} /> },
-    { id: 'historial', label: 'Órdenes de Trabajo', icon: <History size={14} /> },
+    { id: 'preventivo', label: 'Preventivo', icon: <FileSpreadsheet size={14} /> },
+    { id: 'historial', label: 'Órdenes', icon: <History size={14} /> },
     { id: 'indicadores', label: 'Indicadores', icon: <BarChart3 size={14} /> },
-    { id: 'maquinas', label: 'Máquinas y Equipos', icon: <Cpu size={14} /> },
+    { id: 'maquinas', label: 'Máquinas', icon: <Cpu size={14} /> },
+    { id: 'repuestos', label: 'Repuestos', icon: <IconoRodamiento size={14} /> },
+    { id: 'pedidos', label: 'Pedidos', icon: <ShoppingCart size={14} /> },
     { id: 'configuracion', label: 'Configuración', icon: <Settings size={14} /> },
   ] as { id: TabType; label: string; icon: React.ReactNode }[]).filter(i => !pestanasPermitidas || pestanasPermitidas.includes(i.id));
 
@@ -6794,7 +6808,9 @@ export default function GestionMantenimientoPage() {
 
       {/* Nivel 2: pestañas del Gestor. "Planificador" despliega u oculta con su flecha el nivel 3 (barra del planificador) */}
       <div className="fixed top-12 left-0 right-0 z-40 h-10 bg-white border-b border-[#e2ded5] px-2 font-sans flex items-center shadow-xs">
-        <div className="max-w-[1700px] mx-auto flex flex-row w-full items-center justify-start sm:justify-center gap-1.5 py-0.5 overflow-x-auto scrollbar-none flex-nowrap">
+        <div className="max-w-[1700px] mx-auto w-full min-w-0">
+          {/* Carrusel: centradas si caben; si no, se desplazan con flechas a los lados (§2.3) */}
+          <CarruselPestanas gap="gap-1">
           {subNavItems.map((item) => {
             const isActive = activeTab === item.id;
             const esPlanificador = item.id === 'planificador';
@@ -6828,7 +6844,7 @@ export default function GestionMantenimientoPage() {
                     }
                   }
                 }}
-                className={`group flex items-center gap-1 h-7 px-3 rounded-lg font-bold transition-all text-[11px] sm:text-xs cursor-pointer whitespace-nowrap flex-shrink-0 ${
+                className={`group flex items-center gap-1 h-7 px-2 rounded-lg font-bold transition-all text-[11px] 2xl:text-xs cursor-pointer whitespace-nowrap flex-shrink-0 ${
                   isActive
                     ? 'bg-[#324354] text-white shadow-md'
                     : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
@@ -6847,6 +6863,7 @@ export default function GestionMantenimientoPage() {
               </button>
             );
           })}
+          </CarruselPestanas>
         </div>
       </div>
 
@@ -6956,7 +6973,7 @@ export default function GestionMantenimientoPage() {
                 <div id="barra-mis-tareas"><div className="bg-[#324354] text-white rounded-2xl px-2 sm:px-3.5 py-1.5 sm:py-2 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-1.5 sm:gap-2.5 shadow-md border border-slate-700/40">
                   
                   {/* Left: Tech Info (Avatar, Name, Turno, ID, Cédula) */}
-                  <div className={`items-center gap-2 sm:gap-2.5 shrink-0 min-w-0 ${verComoTech ? 'flex' : 'hidden sm:flex'}`}>
+                  <div className={`items-center gap-2 sm:gap-2.5 min-w-0 lg:max-w-[38%] ${verComoTech ? 'flex' : 'hidden sm:flex'}`}>
                     <div className="w-8 h-8 rounded-xl bg-white/10 hidden sm:flex items-center justify-center text-white shrink-0">
                       <User className="w-4 h-4" />
                     </div>
@@ -6968,7 +6985,7 @@ export default function GestionMantenimientoPage() {
                         </p>
                       )}
                       <h2 className="text-sm sm:text-base font-bold truncate leading-tight">{currentPortalTech.name}</h2>
-                      <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-300 truncate leading-tight">
+                      <p className="hidden sm:block text-[10px] sm:text-[11px] text-slate-300 truncate leading-tight" title={`Turno: ${getTurnoLabel(currentPortalTech.turno)} · ID: ${currentPortalTech.id}${currentPortalTech.documento ? ` · Cédula: ${currentPortalTech.documento}` : ''}`}>
                         Turno: <strong>{getTurnoLabel(currentPortalTech.turno)}</strong> · ID: {currentPortalTech.id} {currentPortalTech.documento ? `· Cédula: ${currentPortalTech.documento}` : ''}
                       </p>
                     </div>
@@ -6984,7 +7001,7 @@ export default function GestionMantenimientoPage() {
                   <div className="flex items-center gap-1.5 sm:gap-2 flex-1 justify-end flex-nowrap min-w-0">
                     
                     {/* Realtime Search Input (Amplio) */}
-                    <div className="relative flex-1 min-w-0 sm:min-w-[340px] lg:min-w-[420px]">
+                    <div className="relative flex-1 min-w-0 sm:min-w-[240px]">
                       <Search className="w-3.5 h-3.5 text-slate-300 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
@@ -9115,8 +9132,14 @@ export default function GestionMantenimientoPage() {
         {activeTab === 'indicadores' && (
           <div className="flex flex-col gap-6 animate-in fade-in duration-300">
             
-            {/* Top KPI Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Tablero dinámico como Sistema de Producción (02/12/2026); las tarjetas viejas de hoy quedan ocultas */}
+            <IndicadoresMantenimiento />
+
+            {/* Repuestos bajo el mínimo por planta (antes en Almacén): clic en una barra abre Repuestos filtrado */}
+            <LowStockChart selectedPlant={plantaRepuestos} onPlantClick={p => { setPlantaRepuestos(p); if (p) setActiveTab('repuestos'); }} />
+
+            {/* Top KPI Cards (reemplazadas por el tablero de arriba) */}
+            <div className="hidden">
               <div className="bg-white rounded-2xl p-5 border border-[#e2ded5] shadow-xs flex flex-col gap-2">
                 <div className="text-xs font-bold text-gray-500 uppercase">Tasa Cumplimiento Hoy</div>
                 <div className="text-3xl font-bold text-[#324354]">
@@ -9271,6 +9294,24 @@ export default function GestionMantenimientoPage() {
         {/* ========================================================================= */}
         {/* VIEW 9: MÁQUINAS Y EQUIPOS (TAB NATIVO INTEGRADO) */}
         {/* ========================================================================= */}
+        {activeTab === 'pedidos' && (
+          <div className="pt-4 animate-in fade-in duration-300">
+            <div className="bg-white rounded-2xl border border-[#e2ded5] shadow-sm p-8 sm:p-12 flex flex-col items-center text-center gap-3 max-w-2xl mx-auto">
+              <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600"><Construction size={32} /></div>
+              <span className="text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-md bg-amber-100 text-amber-800 border border-amber-200">En construcción</span>
+              <h2 className="text-xl font-black text-[#324354]">Pedidos de repuestos</h2>
+              <p className="text-sm text-slate-500 max-w-md">Aquí se gestionarán las solicitudes y pedidos de repuestos de mantenimiento a partir de lo que está por pedir en el inventario.</p>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'repuestos' && (
+          <div className="flex flex-col gap-3 pt-2 animate-in fade-in duration-300">
+            <UnifiedInventoryTable externalPlantFilter={plantaRepuestos} onClearPlantFilter={() => setPlantaRepuestos(null)}
+              maquinasCatalogo={maquinasCatalogo} puedeAsignarMaquinas={puedeAsignarMaquinasRep} />
+          </div>
+        )}
+
         {activeTab === 'maquinas' && (
           <div className="flex flex-col gap-5 animate-in fade-in duration-300">
             

@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 // Fila única de pestañas (niveles 2 y 3). Centrada si caben; si no, se desplaza en horizontal
 // como carrusel, con flechas a los lados para avanzar.
-export default function CarruselPestanas({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+export default function CarruselPestanas({ children, className = '', gap = 'gap-2 sm:gap-3' }: { children: React.ReactNode; className?: string; gap?: string }) {
     const ref = useRef<HTMLDivElement>(null)
     const [izq, setIzq] = useState(false)
     const [der, setDer] = useState(false)
@@ -39,7 +39,7 @@ export default function CarruselPestanas({ children, className = '' }: { childre
                 </button>
             )}
             <div ref={ref} onScroll={medir} className={`overflow-x-auto scrollbar-hide scroll-smooth ${izq ? 'pl-9' : ''} ${der ? 'pr-9' : ''}`}>
-                <div className="flex flex-nowrap items-center gap-2 sm:gap-3 w-max mx-auto py-0.5">{children}</div>
+                <div className={`flex flex-nowrap items-center ${gap} w-max mx-auto py-0.5`}>{children}</div>
             </div>
             {der && (
                 <button type="button" onClick={() => mover(1)} className={`${flecha} right-0`} aria-label="Ver más pestañas">

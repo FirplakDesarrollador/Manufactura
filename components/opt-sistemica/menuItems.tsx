@@ -59,7 +59,7 @@ const ITEMS_BASE: ItemMenu[] = [
     subItems: [
       { label: 'Gestor de Mantenimiento', path: '/mantenimiento/gestion-mantenimiento' },
       { label: 'Indicadores Mantenimiento', path: '/mantenimiento' },
-      { label: 'Almacén', path: '/mantenimiento/almacen' },
+      { label: 'Repuestos', path: '/mantenimiento/gestion-mantenimiento?tab=repuestos' },
       { label: 'Máquinas', path: '/mantenimiento/gestion-mantenimiento?tab=maquinas' },
       { label: 'Mantenimiento Autónomo LILAC', path: '/mantenimiento/lilac' },
       { label: 'Puestas a Punto', path: '/mantenimiento/puestas-a-punto' },
