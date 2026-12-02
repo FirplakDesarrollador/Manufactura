@@ -102,6 +102,8 @@ import { getNextConsecutiveCode, isCleanConsecutiveCode } from '@/lib/consecutiv
 import { useConfirmarBorrarFoto } from '@/components/mantenimiento/ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta, normalizarPlanta, NomenclaturaPlanta, NOMENCLATURA_PLANTAS_DEFAULT, computeNomenclatura, cleanTaskTitle, obtenerCodigosOficialesPlantas, computeSemanasFromFrecuencia, normalizarEjecutor, EJECUTORES, type Ejecutor } from '@/lib/nomenclaturaPlantas';
 import InputNumero from '@/components/ui/InputNumero'
+import FiltroColumnaExcel, { type Orden as OrdenColumna } from '@/components/ui/FiltroColumnaExcel'
+import { useFiltrosColumnas, type ValorFiltro } from '@/lib/useFiltrosColumnas'
 
 export interface Empleado {
   id: number | string;
@@ -354,6 +356,9 @@ export default function GestionMantenimientoPage() {
   const [puedeEditarMaquinas, setPuedeEditarMaquinas] = useState(true);
   // Repuestos: asignar máquinas a un repuesto (permiso "Repuestos (asignar máquinas)")
   const [puedeAsignarMaquinasRep, setPuedeAsignarMaquinasRep] = useState(true);
+  // Planificador: "Planificador (editar)" reasigna, crea y cierra; el resto lo ve en modo solo vista (03/12/2026).
+  // Solo administradores/desarrolladores o quien tenga marcado "planificador" editan.
+  const [puedeEditarPlanificador, setPuedeEditarPlanificador] = useState(false);
   // % del turno de hoy en producción por técnico (Turnos + Horario de plantas) para el reparto real de los NPPR
   const [pctProduccionHoy, setPctProduccionHoy] = useState<Record<number, number | null>>({});
   // Distribución prevista de la próxima semana (Turnos → Cuadrilla, vista "Próxima semana")
@@ -650,7 +655,7 @@ export default function GestionMantenimientoPage() {
   const [maquinasSearch, setMaquinasSearch] = useState('');
   const [maquinasPlanta, setMaquinasPlanta] = useState('Todas');
   const [maquinasCriticidad, setMaquinasCriticidad] = useState('Todas');
-  const [maquinasEstado, setMaquinasEstado] = useState('Activos');
+  const [maquinasEstado, setMaquinasEstado] = useState('Todos');
   const [maquinasSortColumn, setMaquinasSortColumn] = useState<string>('nombre_equipo');
   const [maquinasSortAsc, setMaquinasSortAsc] = useState<boolean>(true);
   const [maquinasPage, setMaquinasPage] = useState<number>(1);
@@ -1122,10 +1127,12 @@ export default function GestionMantenimientoPage() {
         const rol = String(u?.rol || '').toLowerCase();
         const gm = (u?.permisos as Record<string, unknown> | null)?.gestor_mantenimiento;
         const MAPA: Record<string, TabType[]> = {
-          planificador: ['planificador', 'novedades'], mis_tareas: ['tecnico', 'total_tareas'], total_tareas: ['total_tareas'], preventivo: ['preventivo'], ordenes_trabajo: ['historial', 'correctivo'],
+          planificador: ['planificador', 'novedades'], mis_tareas: ['tecnico', 'planificador'], total_tareas: ['planificador', 'novedades'], preventivo: ['preventivo'], ordenes_trabajo: ['historial', 'correctivo'],
           indicadores: ['indicadores'], maquinas: ['maquinas', 'repuestos', 'pedidos'], maquinas_editar: ['maquinas', 'repuestos', 'pedidos'], repuestos: ['repuestos', 'pedidos'], repuestos_editar: ['repuestos', 'pedidos'], configuracion: ['configuracion'],
         };
         const marcadas = gm && typeof gm === 'object' ? Object.entries(gm as Record<string, boolean>).filter(([, v]) => v).map(([k]) => k) : [];
+        // "total_tareas" en los permisos = Planificador (solo vista)
+        setPuedeEditarPlanificador(rol === 'admin' || rol === 'desarrollador' || marcadas.includes('planificador'));
         if (rol !== 'admin' && rol !== 'desarrollador' && marcadas.length) {
           setPestanasPermitidas(marcadas.flatMap(k => MAPA[k] || []));
           setPuedeEditarMaquinas(marcadas.includes('maquinas_editar'));
@@ -2157,7 +2164,7 @@ export default function GestionMantenimientoPage() {
       const rawParam = (params.get('tab') || '').toLowerCase();
       const validTabs: TabType[] = ['planificador', 'novedades', 'repuestos', 'pedidos', 'tecnico', 'total_tareas', 'preventivo', 'correctivo', 'historial', 'configuracion', 'indicadores', 'maquinas', 'turnos'];
       if (rawParam && validTabs.includes(rawParam as TabType)) {
-        setActiveTab(rawParam === 'correctivo' ? 'historial' : rawParam === 'turnos' ? 'configuracion' : (rawParam as TabType));
+        setActiveTab(rawParam === 'correctivo' ? 'historial' : rawParam === 'turnos' ? 'configuracion' : rawParam === 'total_tareas' ? 'planificador' : (rawParam as TabType));
       }
     }
   }, []);
@@ -5099,7 +5106,7 @@ export default function GestionMantenimientoPage() {
     return ['Todas', ...Array.from(set).sort((a, b) => a - b).map(f => `${f}d`)];
   }, [tasks]);
 
-  const filteredPreventivoTasks = useMemo(() => {
+  const preventivoBase = useMemo(() => {
     const filtered = tasks.filter(task => {
       if (preventivoSearch.trim()) {
         const q = normalize(preventivoSearch);
@@ -5211,6 +5218,31 @@ export default function GestionMantenimientoPage() {
       return 0;
     });
   }, [tasks, preventivoSearch, preventivoPlanta, preventivoFrecuencia, preventivoTurno, pmpSortField, pmpSortAsc]);
+
+  // Filtros por columna estilo Excel (encabezado de la tabla de Preventivo) — 03/12/2026
+  const plantasDePreventivo = (t: MaintenanceTask): string => {
+    const lista = t.plantas && t.plantas.length > 0 ? t.plantas : parseTechPlantas(t.planta || t.especialidad, plantasNomenclatura);
+    const activas = plantasNomenclatura.filter(p => p.activo !== false).length;
+    if (!lista.length) return 'Sin asignar';
+    return activas > 0 && lista.length >= activas ? 'Todas' : lista.join(', ');
+  };
+  const fcPrev = useFiltrosColumnas<MaintenanceTask>(preventivoBase, {
+    id: t => `#${t.id}`,
+    code: t => t.code || `PMP-${String(t.id).padStart(4, '0')}`,
+    nomenclatura: t => computeNomenclatura(t.planta, t.tipoIntervencion, t.durationMinutes, t.nomenclatura || t.code, t.frecuencia, t.ejecutor),
+    title: t => t.title || '',
+    planta: t => obtenerCodigoPlanta(t.planta, plantasNomenclatura) || '',
+    maquina: t => t.maquina || '',
+    frecuencia: t => `${t.frecuencia}d`,
+    refFrecuencia: t => `${t.refFrecuencia}d`,
+    durationMinutes: t => `${t.durationMinutes}m`,
+    tipoIntervencion: t => t.tipoIntervencion || 'Gen',
+    plantas: plantasDePreventivo,
+    activo: t => (t.activo !== false ? 'Activo' : 'Inactivo'),
+  });
+  const filteredPreventivoTasks = fcPrev.filtradas;
+  const ordenPrev: OrdenColumna = pmpSortField === 'id' && pmpSortAsc ? null : { col: pmpSortField, dir: pmpSortAsc ? 'asc' : 'desc' };
+  const onOrdenPrev = (o: OrdenColumna) => { if (!o) { setPmpSortField('id'); setPmpSortAsc(true); } else { setPmpSortField(o.col as PmpSortField); setPmpSortAsc(o.dir === 'asc'); } };
 
   // Active Technicians List memoized (avoids .filter in every row)
   const activeTechniciansList = useMemo(() => {
@@ -5395,7 +5427,7 @@ export default function GestionMantenimientoPage() {
   const deferredHistorySearch = useDeferredValue(historySearch);
 
   // Historial Memoized Filtered & Sorted Records (Fast substring search & zero regex)
-  const filteredHistoryRows = useMemo(() => {
+  const historyBase = useMemo(() => {
     const q = normalize(deferredHistorySearch.trim());
 
     const list = processedHistoryRecords.filter(row => {
@@ -5476,6 +5508,24 @@ export default function GestionMantenimientoPage() {
       return 0;
     });
   }, [processedHistoryRecords, deferredHistorySearch, historyTipo, historyEstado, historyTecnico, historyDesde, historyHasta, historySortField, historySortAsc]);
+
+  // Filtros por columna estilo Excel (encabezado de Órdenes de Trabajo) — 03/12/2026. Fechas: escribir "12/2026" en el filtro marca el mes
+  const fcHist = useFiltrosColumnas<any>(historyBase, {
+    codigo: r => r._codeDisplay || '',
+    tipo: r => r._category || '',
+    titulo: r => r._cleanDesc || '',
+    planta: r => r._plantaCode || '',
+    maquina: r => r._resolvedMachine?.name || 'General',
+    tecnico: r => (r._isUnassignedTech ? 'Sin asignar' : r._techName || ''),
+    estado: r => r._estadoDisplay || 'Pendiente',
+    apertura: r => r._fechaAperturaDDMM || '',
+    plazo: r => (r._fechaPlazoDDMM && r._fechaPlazoDDMM !== '—' ? r._fechaPlazoDDMM : ''),
+    cierre: r => r._fechaCierreDDMM || '',
+  }, { fechas: ['apertura', 'plazo', 'cierre'] });
+  const filteredHistoryRows = fcHist.filtradas;
+  useEffect(() => { setHistoryPage(1); }, [fcHist.filtros]);
+  const ordenHist: OrdenColumna = historySortField === 'apertura' && !historySortAsc ? null : { col: historySortField, dir: historySortAsc ? 'asc' : 'desc' };
+  const onOrdenHist = (o: OrdenColumna) => { if (!o) { setHistorySortField('apertura'); setHistorySortAsc(false); } else { setHistorySortField(o.col as HistorySortField); setHistorySortAsc(o.dir === 'asc'); } };
 
   // Total pages and paginated slice for buttery smooth rendering
   const totalHistoryPages = useMemo(() => {
@@ -5577,7 +5627,7 @@ export default function GestionMantenimientoPage() {
     return counts;
   }, [tasks, maquinasCatalogo]);
 
-  const filteredMaquinasList = useMemo(() => {
+  const maquinasBase = useMemo(() => {
     const q = maquinasSearch.trim().toLowerCase();
 
     const list = maquinasCatalogo.filter(m => {
@@ -5682,6 +5732,10 @@ export default function GestionMantenimientoPage() {
           valA = (a.estado || '').toLowerCase();
           valB = (b.estado || '').toLowerCase();
           break;
+        case 'pmp':
+          valA = machinePmpCountsMap.get(a.id) || 0;
+          valB = machinePmpCountsMap.get(b.id) || 0;
+          break;
         default:
           valA = (a.nombre_equipo || '').toLowerCase();
           valB = (b.nombre_equipo || '').toLowerCase();
@@ -5690,7 +5744,36 @@ export default function GestionMantenimientoPage() {
       if (valA > valB) return maquinasSortAsc ? 1 : -1;
       return 0;
     });
-  }, [maquinasCatalogo, maquinasSearch, maquinasPlanta, maquinasCriticidad, maquinasEstado, maquinasSortColumn, maquinasSortAsc]);
+  }, [maquinasCatalogo, maquinasSearch, maquinasPlanta, maquinasCriticidad, maquinasEstado, maquinasSortColumn, maquinasSortAsc, machinePmpCountsMap]);
+
+  // Filtros por columna estilo Excel (encabezado de Máquinas y Equipos) — 03/12/2026. Por defecto: solo activos
+  const estadoMaquina = (m: any) => {
+    const est = (m.estado || '').trim().toUpperCase();
+    const baja = est.includes('BAJA') || est.includes('OBSOLET');
+    if (baja) return 'De baja / Obsoleto';
+    return est.includes('INACTIVO') || est.includes('INACTIVA') || est.includes('FUERA') ? 'Inactivo' : 'Activo';
+  };
+  const fcMaq = useFiltrosColumnas<any>(maquinasBase, {
+    codigo_equipo: m => m.codigo_equipo || '',
+    nombre_equipo: m => m.nombre_equipo || '',
+    marca: m => m.marca || '',
+    planta: m => obtenerCodigoPlanta(m.planta, plantasNomenclatura) || '',
+    fecha_equipo: m => fechaEquipo(m)?.iso?.slice(0, 4) || '',
+    criticidad: m => (m.criticidad ? `${m.criticidad} · ${m.criticidad === 'A' ? 'Alta' : m.criticidad === 'B' ? 'Media' : 'Baja'}` : ''),
+    estado: estadoMaquina,
+    pmp: m => ((machinePmpCountsMap.get(m.id) || 0) > 0 ? 'Con rutinas' : 'Sin rutinas'),
+  }, { inicial: { estado: ['Activo'] } });
+  const filteredMaquinasList = fcMaq.filtradas;
+  useEffect(() => { setMaquinasPage(1); }, [fcMaq.filtros]);
+  const ordenMaq: OrdenColumna = maquinasSortColumn === 'nombre_equipo' && maquinasSortAsc ? null : { col: maquinasSortColumn, dir: maquinasSortAsc ? 'asc' : 'desc' };
+  const onOrdenMaq = (o: OrdenColumna) => { if (!o) { setMaquinasSortColumn('nombre_equipo'); setMaquinasSortAsc(true); } else { setMaquinasSortColumn(o.col); setMaquinasSortAsc(o.dir === 'asc'); } };
+
+  // Encabezado de columna con filtro y orden (mismo patrón de Repuestos)
+  const cabExcel = (fc: { valores: Record<string, ValorFiltro[]>; filtros: Record<string, string[]>; setFiltro: (c: string, v: string[]) => void },
+    col: string, titulo: string, orden: OrdenColumna, onOrden: (o: OrdenColumna) => void, alinear: 'left' | 'center' = 'left') => (
+    <FiltroColumnaExcel col={col} titulo={titulo} valores={fc.valores[col] || []} seleccion={fc.filtros[col] || []}
+      onSeleccion={v => fc.setFiltro(col, v)} orden={orden} onOrden={onOrden} alinear={alinear} />
+  );
 
   const totalMaquinasPages = Math.ceil(filteredMaquinasList.length / maquinasPageSize) || 1;
 
@@ -6771,7 +6854,6 @@ export default function GestionMantenimientoPage() {
     { id: 'planificador', label: 'Planificador', icon: <Layers size={14} /> },
     { id: 'novedades', label: 'Novedades', icon: <BellRing size={14} /> },
     { id: 'tecnico', label: 'Mis Tareas', icon: <User size={14} /> },
-    { id: 'total_tareas', label: 'Total Tareas', icon: <Users size={14} /> },
     { id: 'preventivo', label: 'Preventivo', icon: <FileSpreadsheet size={14} /> },
     { id: 'historial', label: 'Órdenes', icon: <History size={14} /> },
     { id: 'indicadores', label: 'Indicadores', icon: <BarChart3 size={14} /> },
@@ -6876,13 +6958,13 @@ export default function GestionMantenimientoPage() {
 
       {/* Main Content Area: el Header ya deja su espacio (48); aquí se suman el nivel 2 (40) y, en el planificador, el nivel 3 (40) */}
       <main className={`relative z-10 max-w-[1700px] w-full mx-auto px-2 sm:px-4 lg:px-6 flex-1 flex flex-col gap-1.5 transition-all duration-300 ${
-        (activeTab === 'planificador' && isSubHeaderOpen) || activeTab === 'total_tareas' ? 'pt-[88px]' : 'pt-[48px]'
+        activeTab === 'planificador' && isSubHeaderOpen ? 'pt-[88px]' : 'pt-[48px]'
       }`}>
 
         {/* ========================================================================= */}
         {/* VIEW 1: PLANIFICADOR (ADMIN PLANNER DASHBOARD) */}
         {/* ========================================================================= */}
-        {activeTab === 'planificador' && (
+        {activeTab === 'planificador' && puedeEditarPlanificador && (
           <div className="flex flex-col gap-2 animate-in fade-in duration-300">
             <PlannerTecnicosColumnas
               technicians={technicians}
@@ -6916,14 +6998,15 @@ export default function GestionMantenimientoPage() {
         {/* ========================================================================= */}
         {activeTab === 'novedades' && <ResumenDiarioMantenimiento />}
 
-        {activeTab === 'total_tareas' && (
+        {/* Planificador en modo solo vista (permiso "Planificador (solo vista)" y técnicos) */}
+        {activeTab === 'planificador' && !puedeEditarPlanificador && (
           <div className="flex flex-col gap-2 animate-in fade-in duration-300">
             <PlannerTecnicosColumnas
               technicians={technicians}
               tasks={tareasConOrdenes.planificador}
               correctiveRecords={correctiveRecords}
               preventivosCompletados={preventivosCompletadosTodos}
-              isSubHeaderOpen={true}
+              isSubHeaderOpen={isSubHeaderOpen}
               soloLectura
               onUpdateTaskTech={() => {}}
               onUpdateCorrectivoTech={() => {}}
@@ -7336,105 +7419,58 @@ export default function GestionMantenimientoPage() {
         {/* VIEW 3: PREVENTIVO (PMP) - BASE MAESTRA DE PROGRAMACIÓN FIJA */}
         {/* ========================================================================= */}
         {activeTab === 'preventivo' && (
-          <div className="flex flex-col gap-6 animate-in fade-in duration-300">
-            {/* Filter Bar */}
-            <div className="bg-white rounded-3xl p-5 border border-[#e2ded5] shadow-xs flex flex-col gap-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="font-bold text-[#324354] text-sm sm:text-base flex items-center gap-2">
-                  <Filter className="w-4 h-4 text-[#7B8E90]" />
-                  <span>Filtros de Catálogo ({filteredPreventivoTasks.length} de {tasks.length} estándares)</span>
-                </h3>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    onClick={() => setShowTaskModal(true)}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#324354] hover:bg-[#324354]/90 text-white font-bold rounded-xl text-xs transition-all shadow-xs cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Nuevo Mantenimiento</span>
+          <div className="flex flex-col gap-3 animate-in fade-in duration-300">
+            {/* Barra compacta (03/12/2026): buscador, contador y acciones en una fila; los filtros están en el encabezado de la tabla */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px] max-w-[560px]">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input type="text" value={preventivoSearch} onChange={(e) => { setPreventivoSearch(e.target.value); }} onKeyDown={(e) => { if (e.key === 'Escape') { setPreventivoSearch(''); } }}
+                  placeholder="Buscar por título, código, máquina, detalle..."
+                  className="w-full h-9 pl-9 pr-9 bg-white rounded-xl border border-[#e2ded5] text-xs text-[#324354] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#324354]/20" />
+                {preventivoSearch && (
+                  <button type="button" onClick={() => { setPreventivoSearch(''); }} title="Borrar búsqueda" className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center cursor-pointer">
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                  <button
-                    onClick={handleDownloadPreventivoExcel}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-xl text-xs transition-all shadow-xs cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Exportar Excel</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setPreventivoSearch('');
-                      setPreventivoPlanta('Todas');
-                      setPreventivoFrecuencia('Todas');
-                      setPreventivoTurno('Todos');
-                    }}
-                    className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1 whitespace-nowrap"
-                    title="Limpiar filtros"
-                  >
-                    <span className="hidden sm:inline">Limpiar Filtros</span><span className="sm:hidden">Limpiar</span>
-                  </button>
-                </div>
+                )}
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {/* Search */}
-                <div className="relative">
-                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    value={preventivoSearch}
-                    onChange={(e) => setPreventivoSearch(e.target.value)}
-                    placeholder="Buscar por título, código, máquina, detalle..."
-                    className="w-full pl-9 pr-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs focus:outline-none focus:border-[#324354]"
-                  />
-                </div>
-
-                {/* Planta */}
-                <div>
-                  <select
-                    value={preventivoPlanta}
-                    onChange={(e) => setPreventivoPlanta(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none cursor-pointer"
-                  >
-                    <option value="Todas">Planta: Todas</option>
-                    {plantOptions.filter(p => p !== 'Todas').map(p => (
-                      <option key={p} value={p}>{p}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Frecuencia */}
-                <div>
-                  <select
-                    value={preventivoFrecuencia}
-                    onChange={(e) => setPreventivoFrecuencia(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none cursor-pointer"
-                  >
-                    {frecuenciaOptions.map(f => (
-                      <option key={f} value={f}>Frecuencia: {f}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Turno Requerido */}
-                <div>
-                  <select
-                    value={preventivoTurno}
-                    onChange={(e) => setPreventivoTurno(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none cursor-pointer"
-                  >
-                    <option value="Todos">Turno: Todos</option>
-                    <option value="PR">Producción (PR)</option>
-                    <option value="NP">Paro de Planta (NP)</option>
-                    <option value="PRNP">Producción y Paro (PRNP)</option>
-                  </select>
-                </div>
+              <span className="text-xs text-slate-500 whitespace-nowrap"><strong className="text-[#324354]">{filteredPreventivoTasks.length}</strong> de {tasks.length} estándares</span>
+              {(fcPrev.activos > 0) && (
+                <button type="button" onClick={() => { fcPrev.limpiar(); }} className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer whitespace-nowrap">
+                  Quitar filtros ({fcPrev.activos})
+                </button>
+              )}
+              <div className="ml-auto flex items-center gap-2">
+                <button onClick={handleDownloadPreventivoExcel} className="h-9 flex items-center gap-1.5 px-3.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold rounded-xl text-xs transition-all shadow-2xs cursor-pointer">
+                  <Download className="w-3.5 h-3.5" /> <span>Excel</span>
+                </button>
+                <button onClick={() => setShowTaskModal(true)} className="h-9 flex items-center gap-1.5 px-3.5 bg-[#324354] hover:bg-[#25323f] text-white font-bold rounded-xl text-xs transition-all shadow-2xs cursor-pointer whitespace-nowrap">
+                  <Plus className="w-3.5 h-3.5" /> <span>Nuevo Mantenimiento</span>
+                </button>
               </div>
             </div>
 
             {/* Preventivo Master Table with Full Columns & Column Sorting */}
             <div className="bg-white rounded-3xl border border-[#e2ded5] shadow-xs overflow-hidden">
-              <div className="w-full overflow-x-hidden max-h-[700px] overflow-y-auto">
-                <table className="w-full table-fixed text-left text-[11px] border-collapse">
+              {/* Celular: una tarjeta por mantenimiento (como Órdenes) */}
+              <div className="md:hidden divide-y divide-gray-100">
+                {filteredPreventivoTasks.length === 0 ? (
+                  <p className="py-10 text-center text-gray-400 text-sm">No se encontraron mantenimientos con los filtros seleccionados.</p>
+                ) : filteredPreventivoTasks.map((task, idx) => (
+                  <button key={`m_${task.id || idx}`} type="button" onClick={() => setViewingTask(task)} className="w-full text-left px-3 py-2.5 active:bg-slate-100">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-900 rounded font-mono text-[10px] font-bold">{task.code || `PMP-${String(task.id).padStart(4, '0')}`}</span>
+                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono bg-[#F6F3EE] text-[#324354] border border-[#e2ded5]">{obtenerCodigoPlanta(task.planta, plantasNomenclatura)}</span>
+                      <span className="px-1.5 py-0.5 bg-slate-100 font-bold text-[#324354] border border-slate-200 rounded text-[10px]">{task.tipoIntervencion || 'Gen'}</span>
+                      <span className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold border ${task.activo !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-500 border-gray-300'}`}>{task.activo !== false ? 'Activo' : 'Inactivo'}</span>
+                    </div>
+                    <p className="text-[13px] font-bold text-[#324354] leading-snug mt-1">{task.title}</p>
+                    <p className="text-[11px] text-slate-500 leading-snug">{task.codigoMaquina ? `${task.codigoMaquina} · ` : ''}{task.maquina}</p>
+                    <p className="text-[11px] mt-0.5 text-slate-600">Cada <strong className="text-[#324354]">{task.frecuencia} días</strong> · {task.durationMinutes} min · contador {task.refFrecuencia}d · {plantasDePreventivo(task)}</p>
+                  </button>
+                ))}
+              </div>
+              <div className="hidden md:block w-full overflow-auto max-h-[700px]">
+                <table className="w-full min-w-[1100px] table-fixed text-left text-[11px] border-collapse">
                   <colgroup>
                     <col className="w-[3.5%]" />
                     <col className="w-[8.5%]" />
@@ -7451,197 +7487,18 @@ export default function GestionMantenimientoPage() {
                   </colgroup>
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
                     <tr>
-                      {/* ID */}
-                      <th
-                        onClick={() => handlePmpSort('id')}
-                        className="py-2.5 px-1 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por ID en base de datos"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>#</span>
-                          {pmpSortField === 'id' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Código Único (PMP-XXXX) */}
-                      <th
-                        onClick={() => handlePmpSort('code')}
-                        className="py-2.5 px-1.5 font-bold cursor-pointer select-none hover:bg-[#3d5166] transition-colors truncate"
-                        title="Clic para ordenar por Código Único (PMP-XXXX)"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span className="truncate">Código</span>
-                          {pmpSortField === 'code' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300 shrink-0" /> : <ArrowDown className="w-3 h-3 text-amber-300 shrink-0" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40 shrink-0" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Nomenclatura Estándar ([S...]) */}
-                      <th
-                        onClick={() => handlePmpSort('nomenclatura')}
-                        className="py-2.5 px-1.5 font-bold cursor-pointer select-none hover:bg-[#3d5166] transition-colors truncate"
-                        title="Clic para ordenar por Nomenclatura ([S...])"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span className="truncate">Nomenclatura</span>
-                          {pmpSortField === 'nomenclatura' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300 shrink-0" /> : <ArrowDown className="w-3 h-3 text-amber-300 shrink-0" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40 shrink-0" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Título */}
-                      <th
-                        onClick={() => handlePmpSort('title')}
-                        className="py-2.5 px-2 font-bold cursor-pointer select-none hover:bg-[#3d5166] transition-colors truncate"
-                        title="Clic para ordenar por Título del Mantenimiento"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span className="truncate">Título del Mantenimiento</span>
-                          {pmpSortField === 'title' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300 shrink-0" /> : <ArrowDown className="w-3 h-3 text-amber-300 shrink-0" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40 shrink-0" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Planta */}
-                      <th
-                        onClick={() => handlePmpSort('planta')}
-                        className="py-2.5 px-1 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Planta"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>Planta</span>
-                          {pmpSortField === 'planta' || pmpSortField === 'plantas' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Máquina */}
-                      <th
-                        onClick={() => handlePmpSort('maquina')}
-                        className="py-2.5 px-2 font-bold cursor-pointer select-none hover:bg-[#3d5166] transition-colors min-w-[150px] max-w-[240px]"
-                        title="Clic para ordenar por Máquinas y Equipos"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Máquinas / Equipos</span>
-                          {pmpSortField === 'maquina' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300 shrink-0" /> : <ArrowDown className="w-3 h-3 text-amber-300 shrink-0" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40 shrink-0" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Frecuencia Base */}
-                      <th
-                        onClick={() => handlePmpSort('frecuencia')}
-                        className="py-2.5 px-0.5 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Frecuencia Base en Días"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>Frec.</span>
-                          {pmpSortField === 'frecuencia' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Contador */}
-                      <th
-                        onClick={() => handlePmpSort('refFrecuencia')}
-                        className="py-2.5 px-0.5 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Contador de días transcurridos desde el último mantenimiento"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>Contador</span>
-                          {pmpSortField === 'refFrecuencia' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3.5 h-3.5 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Duración Estándar */}
-                      <th
-                        onClick={() => handlePmpSort('durationMinutes')}
-                        className="py-2.5 px-0.5 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Duración Estándar (Minutos)"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>Dur.</span>
-                          {pmpSortField === 'durationMinutes' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Turno */}
-                      <th
-                        onClick={() => handlePmpSort('tipoIntervencion')}
-                        className="py-2.5 px-0.5 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Turno Requerido (PR / NP / PRNP)"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>Turno</span>
-                          {pmpSortField === 'tipoIntervencion' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Planta / Especialidad */}
-                      <th
-                        onClick={() => handlePmpSort('plantas')}
-                        className="py-2.5 px-1 font-bold cursor-pointer select-none hover:bg-[#3d5166] transition-colors truncate"
-                        title="Planta / Especialidad Asignada (Múltiple selección)"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span className="truncate">Planta / Especialidad</span>
-                          {pmpSortField === 'plantas' || pmpSortField === 'tecnicos' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300 shrink-0" /> : <ArrowDown className="w-3 h-3 text-amber-300 shrink-0" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40 shrink-0" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Estado */}
-                      <th
-                        onClick={() => handlePmpSort('activo')}
-                        className="py-2.5 px-0.5 font-bold text-center cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Estado Activo / Inactivo"
-                      >
-                        <div className="flex items-center justify-center gap-0.5">
-                          <span>Estado</span>
-                          {pmpSortField === 'activo' ? (
-                            pmpSortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'id', '#', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'code', 'Código', ordenPrev, onOrdenPrev)}</th>
+                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'nomenclatura', 'Nomenclatura', ordenPrev, onOrdenPrev)}</th>
+                      <th className="py-2.5 px-1.5 font-bold px-2">{cabExcel(fcPrev, 'title', 'Título del mantenimiento', ordenPrev, onOrdenPrev)}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'planta', 'Planta', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold px-2 min-w-[150px] max-w-[240px]">{cabExcel(fcPrev, 'maquina', 'Máquinas / Equipos', ordenPrev, onOrdenPrev)}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'frecuencia', 'Frec.', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'refFrecuencia', 'Contador', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'durationMinutes', 'Dur.', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'tipoIntervencion', 'Turno', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'plantas', 'Planta / Especialidad', ordenPrev, onOrdenPrev)}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'activo', 'Estado', ordenPrev, onOrdenPrev, 'center')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
@@ -8073,19 +7930,29 @@ export default function GestionMantenimientoPage() {
         {/* VIEW 5: HISTORIAL DE EJECUCIONES */}
         {/* ========================================================================= */}
         {activeTab === 'historial' && (
-          <div className="flex flex-col gap-6 animate-in fade-in duration-300">
+          <div className="flex flex-col gap-3 animate-in fade-in duration-300">
             
-            {/* Filter Bar for Órdenes de Trabajo */}
-            <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-5 border border-[#e2ded5] shadow-xs flex flex-col gap-2.5 sm:gap-4">
-              <div className="flex items-center justify-between gap-2 flex-wrap min-[1200px]:flex-nowrap">
-                <div className="flex items-center gap-2 flex-wrap min-[1200px]:flex-nowrap min-w-0">
-                  <h3 className="font-bold text-[#324354] text-sm sm:text-base flex items-center gap-2 whitespace-nowrap" title={`${filteredHistoryRows.length} registros`}>
-                    <Filter className="w-4 h-4 text-[#7B8E90]" />
-                    <span>Órdenes de Trabajo ({filteredHistoryRows.length})</span>
-                  </h3>
-
-                  {/* Resumen dinámico de órdenes generadas (Ayer / Hoy) */}
-                  <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl text-xs text-[#324354] shadow-2xs whitespace-nowrap">
+            {/* Barra compacta (03/12/2026): buscador, contador, resumen Ayer/Hoy y acciones en una fila; filtros en el encabezado */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px] max-w-[560px]">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input type="text" value={historySearch} onChange={(e) => { setHistorySearch(e.target.value); setHistoryPage(1); }} onKeyDown={(e) => { if (e.key === 'Escape') { setHistorySearch(''); setHistoryPage(1); } }}
+                  placeholder="Buscar OT, máquina, técnico, síntoma..."
+                  className="w-full h-9 pl-9 pr-9 bg-white rounded-xl border border-[#e2ded5] text-xs text-[#324354] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#324354]/20" />
+                {historySearch && (
+                  <button type="button" onClick={() => { setHistorySearch(''); setHistoryPage(1); }} title="Borrar búsqueda" className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center cursor-pointer">
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <span className="text-xs text-slate-500 whitespace-nowrap"><strong className="text-[#324354]">{filteredHistoryRows.length}</strong> órdenes</span>
+              {(fcHist.activos > 0) && (
+                <button type="button" onClick={() => { fcHist.limpiar(); setHistorySortField('apertura'); setHistorySortAsc(false); setHistoryPage(1); }} className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer whitespace-nowrap">
+                  Quitar filtros ({fcHist.activos})
+                </button>
+              )}
+              {/* Resumen dinámico de órdenes generadas (Ayer / Hoy) */}
+                  <div className="hidden xl:flex items-center gap-2 px-2.5 py-1 bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl text-xs text-[#324354] shadow-2xs whitespace-nowrap">
                     <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-xl border border-[#e2ded5] text-[11px] font-semibold text-[#7B8E90]">
                       <button
                         type="button"
@@ -8134,9 +8001,7 @@ export default function GestionMantenimientoPage() {
                       </span>
                     </div>
                   </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap shrink-0">
+              <div className="ml-auto flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
                   {/* + Correctivo Button */}
                   <button
                     type="button"
@@ -8180,108 +8045,6 @@ export default function GestionMantenimientoPage() {
                     <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
                     <span className="hidden sm:inline">Actualizar</span>
                   </button>
-
-                  {/* Limpiar Filtros */}
-                  <button
-                    onClick={() => {
-                      setHistorySearch('');
-                      setHistoryTipo('Todos');
-                      setHistoryEstado('Todos');
-                      setHistoryTecnico('Todos');
-                      setHistoryDesde('');
-                      setHistoryHasta('');
-                      setHistorySortField('apertura');
-                      setHistorySortAsc(false);
-                      setHistoryPage(1);
-                    }}
-                    className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1 whitespace-nowrap"
-                  >
-                    Limpiar Filtros
-                  </button>
-                </div>
-              </div>
-
-              {/* Enhanced Wider Search & Filter Bar */}
-              <div className="flex flex-col md:flex-row md:flex-wrap min-[1400px]:flex-nowrap items-center gap-2 sm:gap-3 w-full">
-                {/* Wider Search Input (en celular, con el botón Filtros al lado) */}
-                <div className="flex-[2.5] md:min-w-[260px] w-full flex items-center gap-2">
-                <div className="flex-1 min-w-0 relative">
-                  <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
-                  <input
-                    type="text"
-                    value={historySearch}
-                    onChange={(e) => setHistorySearch(e.target.value)}
-                    placeholder="Búsqueda global (OT, máquina, técnico, síntoma, estado, fecha...)"
-                    className="w-full pl-10 pr-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-medium focus:outline-none focus:border-[#324354] transition-all"
-                  />
-                </div>
-                {(() => {
-                  const n = [historyDesde, historyHasta].filter(Boolean).length + [historyTipo, historyEstado, historyTecnico].filter(v => v !== 'Todos').length;
-                  return (
-                    <button type="button" onClick={() => setFiltrosOtAbiertos(v => !v)}
-                      className={`md:hidden shrink-0 h-[34px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1 ${filtrosOtAbiertos || n ? 'bg-[#324354] text-white border-[#324354]' : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'}`}>
-                      <Filter className="w-3.5 h-3.5" /> Filtros{n ? ` (${n})` : ''}
-                    </button>
-                  );
-                })()}
-                </div>
-
-                <div className={`${filtrosOtAbiertos ? 'flex' : 'hidden'} md:contents flex-col gap-2 w-full`}>
-
-                {/* Rango de fechas (apertura) */}
-                <div className="grid grid-cols-[auto_1fr_auto_1fr] md:flex items-center gap-1.5 w-full md:w-auto shrink-0" title="Filtra por fecha de apertura">
-                  <span className="text-[10px] font-black text-[#7B8E90] uppercase">Desde</span>
-                  <input type="date" value={historyDesde} max={historyHasta || undefined}
-                    onChange={(e) => { setHistoryDesde(e.target.value); setHistoryPage(1); }}
-                    className="h-[34px] px-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none focus:border-[#324354] w-full md:w-[128px] min-w-0" />
-                  <span className="text-[10px] font-black text-[#7B8E90] uppercase">Hasta</span>
-                  <input type="date" value={historyHasta} min={historyDesde || undefined}
-                    onChange={(e) => { setHistoryHasta(e.target.value); setHistoryPage(1); }}
-                    className="h-[34px] px-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none focus:border-[#324354] w-full md:w-[128px] min-w-0" />
-                </div>
-
-                {/* Origen / Tipo */}
-                <div className="flex-1 min-w-[130px] w-full">
-                  <select
-                    value={historyTipo}
-                    onChange={(e) => setHistoryTipo(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none cursor-pointer"
-                  >
-                    <option value="Todos">Origen: Todos</option>
-                    <option value="TPM">🟣 TPM</option>
-                    <option value="Correctivo">🚨 Correctivo</option>
-                    <option value="Preventivo">📋 Preventivo</option>
-                  </select>
-                </div>
-
-                {/* Estado */}
-                <div className="flex-1 min-w-[130px] w-full">
-                  <select
-                    value={historyEstado}
-                    onChange={(e) => setHistoryEstado(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none cursor-pointer"
-                  >
-                    <option value="Todos">Estado: Todos</option>
-                    <option value="Completado">✅ Completado</option>
-                    <option value="Pendiente">⏳ Pendiente</option>
-                    <option value="Incompleto">⚠️ Incompleto</option>
-                  </select>
-                </div>
-
-                {/* Técnico */}
-                <div className="flex-1 min-w-[150px] w-full">
-                  <select
-                    value={historyTecnico}
-                    onChange={(e) => setHistoryTecnico(e.target.value)}
-                    className="w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none cursor-pointer"
-                  >
-                    <option value="Todos">Técnico: Todos</option>
-                    {technicians.map(t => (
-                      <option key={t.id} value={t.name}>{t.name}</option>
-                    ))}
-                  </select>
-                </div>
-                </div>
               </div>
             </div>
 
@@ -8324,170 +8087,17 @@ export default function GestionMantenimientoPage() {
                 <table className="w-full min-w-[1180px] text-left text-xs border-collapse table-fixed">
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
                     <tr>
-                      {/* Foto Miniatura */}
-                      <th className="py-3 px-2 font-bold text-center w-[5%] select-none">
-                        <span>Foto</span>
-                      </th>
-
-                      {/* Orden de Trabajo */}
-                      <th
-                        onClick={() => handleHistorySort('codigo')}
-                        className="py-3 px-2 font-bold text-center w-[11%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Orden de Trabajo"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Orden de Trabajo</span>
-                          {historySortField === 'codigo' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Origen (TPM, Correctivo, Preventivo) */}
-                      <th 
-                        onClick={() => handleHistorySort('tipo')}
-                        className="py-3 px-2 font-bold text-center w-[9%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Origen"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Origen</span>
-                          {historySortField === 'tipo' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Descripción (Antes Título de Mantenimiento) */}
-                      <th 
-                        onClick={() => handleHistorySort('titulo')}
-                        className="py-3 px-3 font-bold w-[18%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Descripción"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span>Descripción</span>
-                          {historySortField === 'titulo' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Planta */}
-                      <th 
-                        onClick={() => handleHistorySort('planta')}
-                        className="py-3 px-2 font-bold w-[10%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors text-center"
-                        title="Clic para ordenar por Planta"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Planta</span>
-                          {historySortField === 'planta' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Máquinas / Equipos */}
-                      <th 
-                        onClick={() => handleHistorySort('maquina')}
-                        className="py-3 px-3 font-bold w-[14%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Máquina / Equipo"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span>Máquinas / Equipos</span>
-                          {historySortField === 'maquina' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Técnico Responsable */}
-                      <th 
-                        onClick={() => handleHistorySort('tecnico')}
-                        className="py-3 px-3 font-bold w-[13%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Técnico"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span>Técnico Responsable</span>
-                          {historySortField === 'tecnico' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Estado */}
-                      <th 
-                        onClick={() => handleHistorySort('estado')}
-                        className="py-3 px-2 font-bold text-center w-[8%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Estado"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Estado</span>
-                          {historySortField === 'estado' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Fecha Apertura */}
-                      <th 
-                        onClick={() => handleHistorySort('apertura')}
-                        className="py-3 px-2 font-bold w-[8%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Fecha Apertura"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Fecha Apertura</span>
-                          {historySortField === 'apertura' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Plazo */}
-                      <th 
-                        onClick={() => handleHistorySort('plazo')}
-                        className="py-3 px-2 font-bold w-[8%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Plazo"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Plazo</span>
-                          {historySortField === 'plazo' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Fecha Cierre */}
-                      <th 
-                        onClick={() => handleHistorySort('cierre')}
-                        className="py-3 px-2 font-bold w-[8%] cursor-pointer select-none hover:bg-[#3d5166] transition-colors"
-                        title="Clic para ordenar por Fecha Cierre"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Fecha Cierre</span>
-                          {historySortField === 'cierre' ? (
-                            historySortAsc ? <ArrowUp className="w-3 h-3 text-amber-300" /> : <ArrowDown className="w-3 h-3 text-amber-300" />
-                          ) : (
-                            <ArrowUpDown className="w-2.5 h-2.5 text-white/40" />
-                          )}
-                        </div>
-                      </th>
+                      <th className="py-3 px-2 font-bold text-center w-[5%] select-none text-[10px] uppercase tracking-wider">Foto</th>
+                      <th className="py-3 px-2 font-bold text-center w-[11%]">{cabExcel(fcHist, 'codigo', 'Orden de trabajo', ordenHist, onOrdenHist, 'center')}</th>
+                      <th className="py-3 px-2 font-bold text-center w-[9%]">{cabExcel(fcHist, 'tipo', 'Origen', ordenHist, onOrdenHist, 'center')}</th>
+                      <th className="py-3 px-2 font-bold px-3 w-[18%]">{cabExcel(fcHist, 'titulo', 'Descripción', ordenHist, onOrdenHist)}</th>
+                      <th className="py-3 px-2 font-bold text-center w-[10%]">{cabExcel(fcHist, 'planta', 'Planta', ordenHist, onOrdenHist, 'center')}</th>
+                      <th className="py-3 px-2 font-bold px-3 w-[14%]">{cabExcel(fcHist, 'maquina', 'Máquinas / Equipos', ordenHist, onOrdenHist)}</th>
+                      <th className="py-3 px-2 font-bold px-3 w-[13%]">{cabExcel(fcHist, 'tecnico', 'Técnico', ordenHist, onOrdenHist)}</th>
+                      <th className="py-3 px-2 font-bold text-center w-[8%]">{cabExcel(fcHist, 'estado', 'Estado', ordenHist, onOrdenHist, 'center')}</th>
+                      <th className="py-3 px-2 font-bold w-[8%]">{cabExcel(fcHist, 'apertura', 'Apertura', ordenHist, onOrdenHist)}</th>
+                      <th className="py-3 px-2 font-bold w-[8%]">{cabExcel(fcHist, 'plazo', 'Plazo', ordenHist, onOrdenHist)}</th>
+                      <th className="py-3 px-2 font-bold w-[8%]">{cabExcel(fcHist, 'cierre', 'Cierre', ordenHist, onOrdenHist)}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
@@ -9368,209 +8978,85 @@ export default function GestionMantenimientoPage() {
         )}
 
         {activeTab === 'maquinas' && (
-          <div className="flex flex-col gap-5 animate-in fade-in duration-300">
+          <div className="flex flex-col gap-3 animate-in fade-in duration-300">
             
-            {/* Filter and Search Bar */}
-            <div className="bg-white rounded-3xl p-5 sm:p-6 border border-[#e2ded5] shadow-xs flex flex-col gap-3.5">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
-                {/* Search Input */}
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={maquinasSearch}
-                    onChange={(e) => {
-                      setMaquinasSearch(e.target.value);
-                      setMaquinasPage(1);
-                    }}
-                    placeholder="Buscar por código, nombre de equipo, marca, modelo o proceso..."
-                    className="w-full pl-10 pr-10 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-xs sm:text-sm text-[#324354] placeholder-gray-400 focus:outline-none focus:border-[#324354] transition-all"
-                  />
-                  {maquinasSearch && (
-                    <button
-                      onClick={() => {
-                        setMaquinasSearch('');
-                        setMaquinasPage(1);
-                      }}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Dropdowns */}
-                <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3">
-                  {/* Planta */}
-                  <select
-                    value={maquinasPlanta}
-                    onChange={(e) => {
-                      setMaquinasPlanta(e.target.value);
-                      setMaquinasPage(1);
-                    }}
-                    className="px-3 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-xs font-semibold text-[#324354] focus:outline-none"
-                  >
-                    <option value="Todas">Planta: Todas</option>
-                    {uniqueMaquinasPlantas.map(planta => (
-                      <option key={planta} value={planta}>{planta}</option>
-                    ))}
-                  </select>
-
-                  {/* Criticidad */}
-                  <select
-                    value={maquinasCriticidad}
-                    onChange={(e) => {
-                      setMaquinasCriticidad(e.target.value);
-                      setMaquinasPage(1);
-                    }}
-                    className="px-3 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-xs font-semibold text-[#324354] focus:outline-none"
-                  >
-                    <option value="Todas">Criticidad: Todas</option>
-                    <option value="A">Criticidad A (Alta)</option>
-                    <option value="B">Criticidad B (Media)</option>
-                    <option value="C">Criticidad C (Baja)</option>
-                  </select>
-
-                  {/* Estado */}
-                  <select
-                    value={maquinasEstado}
-                    onChange={(e) => {
-                      setMaquinasEstado(e.target.value);
-                      setMaquinasPage(1);
-                    }}
-                    className="px-3 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-xs font-semibold text-[#324354] focus:outline-none"
-                  >
-                    <option value="Todos">Estado: Todos</option>
-                    <option value="Activos">Solo Activos</option>
-                    <option value="Inactivos">Solo Inactivos</option>
-                    <option value="Baja">Solo De Baja / Obsoleto</option>
-                  </select>
-
-                  {/* Descargar Excel */}
-                  <button
-                    type="button"
-                    onClick={handleDownloadMaquinasExcel}
-                    title="Descargar en Excel las máquinas filtradas con toda la información de su ficha"
-                    className="px-4 py-2.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>Excel</span>
+            {/* Barra compacta (03/12/2026): buscador, contador y acciones en una fila; filtros en el encabezado (Estado = Activo por defecto) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 min-w-[220px] max-w-[560px]">
+                <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input type="text" value={maquinasSearch} onChange={(e) => { setMaquinasSearch(e.target.value); setMaquinasPage(1); }} onKeyDown={(e) => { if (e.key === 'Escape') { setMaquinasSearch(''); setMaquinasPage(1); } }}
+                  placeholder="Buscar por código, nombre, marca, modelo o proceso..."
+                  className="w-full h-9 pl-9 pr-9 bg-white rounded-xl border border-[#e2ded5] text-xs text-[#324354] shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#324354]/20" />
+                {maquinasSearch && (
+                  <button type="button" onClick={() => { setMaquinasSearch(''); setMaquinasPage(1); }} title="Borrar búsqueda" className="absolute right-2 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center cursor-pointer">
+                    <X className="w-3.5 h-3.5" />
                   </button>
-
-                  {/* Nueva Máquina Button */}
-                  {puedeEditarMaquinas && <button
-                    type="button"
-                    onClick={handleOpenCreateMachine}
-                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 shadow-xs"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Nueva Máquina</span>
-                  </button>}
-                </div>
+                )}
               </div>
-
-              {/* Status counter */}
-              <div className="flex items-center justify-between text-xs text-gray-500 pt-1 border-t border-gray-100">
-                <span>
-                  Mostrando <strong className="text-[#324354]">{filteredMaquinasList.length}</strong> de <strong className="text-[#324354]">{maquinasCatalogo.length}</strong> máquinas y equipos registrados
-                </span>
+              <span className="text-xs text-slate-500 whitespace-nowrap"><strong className="text-[#324354]">{filteredMaquinasList.length}</strong> de {maquinasCatalogo.length} máquinas y equipos</span>
+              {(fcMaq.activos > 0) && (
+                <button type="button" onClick={() => { fcMaq.limpiar(); setMaquinasPage(1); }} className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer whitespace-nowrap">
+                  Quitar filtros ({fcMaq.activos})
+                </button>
+              )}
+              <div className="ml-auto flex items-center gap-2">
+                <button type="button" onClick={handleDownloadMaquinasExcel} title="Descargar en Excel las máquinas filtradas con toda la información de su ficha"
+                  className="h-9 px-3.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs">
+                  <Download className="w-3.5 h-3.5" /> <span>Excel</span>
+                </button>
+                {puedeEditarMaquinas && <button type="button" onClick={handleOpenCreateMachine}
+                  className="h-9 px-3.5 bg-[#324354] hover:bg-[#25323f] text-white font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer shrink-0 shadow-2xs">
+                  <Plus className="w-3.5 h-3.5" /> <span>Nueva Máquina</span>
+                </button>}
               </div>
             </div>
 
             {/* Machines Table */}
             <div className="bg-white rounded-3xl border border-[#e2ded5] shadow-xs overflow-hidden">
-              <div className="overflow-x-auto">
+              {/* Celular: una tarjeta por máquina (como Órdenes) */}
+              <div className="md:hidden divide-y divide-gray-100">
+                {paginatedMaquinasList.length === 0 ? (
+                  <p className="py-10 text-center text-gray-400 text-sm">No se encontraron máquinas ni equipos con los filtros seleccionados.</p>
+                ) : paginatedMaquinasList.map((m, idx) => {
+                  const est = estadoMaquina(m);
+                  const nPmp = machinePmpCountsMap.get(m.id) || 0;
+                  const fe = fechaEquipo(m);
+                  return (
+                    <button key={`mm_${m.id || idx}`} type="button" onClick={() => setSelectedMachineModal(m)} className="w-full text-left px-3 py-2.5 flex gap-2.5 active:bg-[#F6F3EE]">
+                      {m.fotos
+                        ? <img src={m.fotos.split(',')[0].trim()} alt="" className="w-12 h-12 rounded-full object-cover border border-[#e2ded5] shrink-0" onError={(e) => { (e.currentTarget as HTMLImageElement).style.visibility = 'hidden'; }} />
+                        : <div className="w-12 h-12 rounded-full bg-[#F6F3EE] border border-[#e2ded5] flex items-center justify-center shrink-0"><Cpu className="w-5 h-5 text-[#7B8E90]" /></div>}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 bg-slate-100 font-mono font-bold text-slate-800 rounded text-[10px] border border-slate-200">{m.codigo_equipo || '-'}</span>
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono bg-[#F6F3EE] text-[#324354] border border-[#e2ded5]">{obtenerCodigoPlanta(m.planta, plantasNomenclatura) || '—'}</span>
+                          {m.criticidad && <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border ${m.criticidad === 'A' ? 'bg-rose-50 text-rose-700 border-rose-200' : m.criticidad === 'B' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}`}>{m.criticidad}</span>}
+                          <span className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold ${est === 'Activo' ? 'bg-emerald-100 text-emerald-800' : est === 'Inactivo' ? 'bg-amber-100 text-amber-800' : 'bg-gray-200 text-gray-600'}`}>{est}</span>
+                        </div>
+                        <p className="text-[13px] font-bold text-[#324354] leading-snug mt-1">{m.nombre_equipo}</p>
+                        {m.nombre_alterno && <p className="text-[11px] text-slate-500 leading-snug">Alt: {m.nombre_alterno}</p>}
+                        <p className="text-[11px] mt-0.5 text-slate-600 flex flex-wrap gap-x-2">
+                          {(m.marca || m.modelo) && <span>{[m.marca, m.modelo].filter(Boolean).join(' · ')}</span>}
+                          {fe && <span className="text-slate-400">{fe.origen} {fe.fecha}</span>}
+                          {nPmp > 0 && <span className="text-sky-700 font-semibold">{nPmp} rutina(s) PMP</span>}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-[#F6F3EE] text-[#324354] text-xs font-bold uppercase tracking-wider border-b border-[#e2ded5]">
-                      <th 
-                        onClick={() => {
-                          if (maquinasSortColumn === 'codigo_equipo') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('codigo_equipo'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors w-28"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Código</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th 
-                        onClick={() => {
-                          if (maquinasSortColumn === 'nombre_equipo') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('nombre_equipo'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Máquinas y Equipos</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th 
-                        onClick={() => {
-                          if (maquinasSortColumn === 'marca') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('marca'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Marca / Modelo</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th 
-                        onClick={() => {
-                          if (maquinasSortColumn === 'planta') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('planta'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors"
-                      >
-                        <div className="flex items-center gap-1">
-                          <span>Planta / Proceso</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th
-                        onClick={() => {
-                          if (maquinasSortColumn === 'fecha_equipo') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('fecha_equipo'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors text-center w-32"
-                        title="Fecha de compra; si no tiene, la de instalación"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Fecha Compra</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th 
-                        onClick={() => {
-                          if (maquinasSortColumn === 'criticidad') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('criticidad'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors text-center w-28"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Criticidad</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th 
-                        onClick={() => {
-                          if (maquinasSortColumn === 'estado') setMaquinasSortAsc(!maquinasSortAsc);
-                          else { setMaquinasSortColumn('estado'); setMaquinasSortAsc(true); }
-                        }}
-                        className="py-3.5 px-4 cursor-pointer hover:bg-gray-200/60 transition-colors text-center w-28"
-                      >
-                        <div className="flex items-center justify-center gap-1">
-                          <span>Estado</span>
-                          <ArrowUpDown className="w-3 h-3 text-gray-400" />
-                        </div>
-                      </th>
-                      <th className="py-3.5 px-4 text-center w-28">
-                        <span>Rutinas PMP</span>
-                      </th>
+                  <thead className="bg-[#324354] text-white">
+                    <tr>
+                      <th className="py-3 px-4 w-28">{cabExcel(fcMaq, 'codigo_equipo', 'Código', ordenMaq, onOrdenMaq)}</th>
+                      <th className="py-3 px-4">{cabExcel(fcMaq, 'nombre_equipo', 'Máquinas y equipos', ordenMaq, onOrdenMaq)}</th>
+                      <th className="py-3 px-4">{cabExcel(fcMaq, 'marca', 'Marca / Modelo', ordenMaq, onOrdenMaq)}</th>
+                      <th className="py-3 px-4">{cabExcel(fcMaq, 'planta', 'Planta / Proceso', ordenMaq, onOrdenMaq)}</th>
+                      <th className="py-3 px-4 text-center w-32" title="Fecha de compra; si no tiene, la de instalación (el filtro agrupa por año)">{cabExcel(fcMaq, 'fecha_equipo', 'Fecha compra', ordenMaq, onOrdenMaq, 'center')}</th>
+                      <th className="py-3 px-4 text-center w-28">{cabExcel(fcMaq, 'criticidad', 'Criticidad', ordenMaq, onOrdenMaq, 'center')}</th>
+                      <th className="py-3 px-4 text-center w-28">{cabExcel(fcMaq, 'estado', 'Estado', ordenMaq, onOrdenMaq, 'center')}</th>
+                      <th className="py-3 px-4 text-center w-28">{cabExcel(fcMaq, 'pmp', 'Rutinas PMP', ordenMaq, onOrdenMaq, 'center')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#e2ded5] text-xs sm:text-sm">
@@ -12115,7 +11601,7 @@ export default function GestionMantenimientoPage() {
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#e2ded5]">
                 {detalleSoloLectura && (
                   <span className="mr-auto flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-500">
-                    <Eye className="w-4 h-4" /> Solo consulta (Total Tareas)
+                    <Eye className="w-4 h-4" /> Solo consulta (Planificador solo vista)
                   </span>
                 )}
                 <button
@@ -12501,7 +11987,7 @@ export default function GestionMantenimientoPage() {
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#e2ded5]">
                 {detalleSoloLectura && (
                   <span className="mr-auto flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-slate-500">
-                    <Eye className="w-4 h-4" /> Solo consulta (Total Tareas)
+                    <Eye className="w-4 h-4" /> Solo consulta (Planificador solo vista)
                   </span>
                 )}
                 <button
