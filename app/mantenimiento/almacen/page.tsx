@@ -1,54 +1,16 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+// Mantenimiento → Almacén (02/12/2026): el inventario de repuestos pasó a ser una pestaña del Gestor de Mantenimiento
+// ("Repuestos") y su gráfica de bajo mínimo está en Indicadores. Esta dirección queda para los enlaces viejos.
+import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { supabase } from '@/lib/supabase'
-import Header from '@/components/opt-sistemica/Header'
-import DashboardContent from '@/components/almacen/DashboardContent'
 
-export default function AlmacenPage() {
+export default function AlmacenRedirect() {
   const router = useRouter()
-  const [loading, setLoading] = useState(true)
-  const [userEmail, setUserEmail] = useState('')
-
-  useEffect(() => {
-    const checkUser = async () => {
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) {
-        router.push('/login')
-        return
-      }
-      setUserEmail(user.email || '')
-      setLoading(false)
-    }
-    checkUser()
-  }, [router])
-
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#F6F3EE] flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#324354]"></div>
-      </div>
-    )
-  }
-
+  useEffect(() => { router.replace('/mantenimiento/gestion-mantenimiento?tab=repuestos') }, [router])
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F3EE] font-sans text-[#000000] selection:bg-[#324354] selection:text-white">
-      <Header
-        title="Mantenimiento"
-        subtitle="Módulo Almacén"
-        userEmail={userEmail}
-        showLogout={true}
-        onLogout={async () => {
-          await supabase.auth.signOut()
-          router.push('/login')
-        }}
-      />
-
-      {/* Main Content */}
-      <main className="flex-1 w-full p-4 sm:p-6 md:p-10 animate-in fade-in duration-300">
-        <DashboardContent />
-      </main>
+    <div className="min-h-screen bg-[#F6F3EE] flex items-center justify-center">
+      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#324354]"></div>
     </div>
   )
 }

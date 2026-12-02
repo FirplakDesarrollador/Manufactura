@@ -44,7 +44,7 @@ const AVAILABLE_PERMISSIONS: Record<string, string[] | boolean> = {
     asistencia: true,
     mantenimiento: ['acceso_general', 'editar_estandares', 'autorizar_editar', 'administrador'],
     // Pestañas del Gestor de Mantenimiento: sin ninguna marcada se ven todas (como antes); con alguna, solo esas
-    gestor_mantenimiento: ['planificador', 'mis_tareas', 'total_tareas', 'preventivo', 'ordenes_trabajo', 'indicadores', 'maquinas', 'maquinas_editar', 'configuracion'],
+    gestor_mantenimiento: ['planificador', 'mis_tareas', 'total_tareas', 'preventivo', 'ordenes_trabajo', 'indicadores', 'maquinas', 'maquinas_editar', 'repuestos', 'repuestos_editar', 'configuracion'],
     esquema_personal: ['editar'],
     inventarios_ciclicos: true
 };
@@ -94,6 +94,8 @@ const SUBMODULO_LABELS: Record<string, string> = {
     indicadores: 'Indicadores',
     maquinas: 'Máquinas y Equipos (ver)',
     maquinas_editar: 'Máquinas y Equipos (editar)',
+    repuestos: 'Repuestos (ver y mover stock)',
+    repuestos_editar: 'Repuestos (asignar máquinas)',
     configuracion: 'Configuración (turnos y cuadrilla)',
     cajas_corte: 'Cajas · Corte', cajas_digitado: 'Cajas · Digitado', cajas_transito: 'Cajas · Tránsito', cajas_almacen: 'Cajas · Almacén',
     herrajes_herrajes: 'Herrajes FV · Herrajes', herrajes_digitado: 'Herrajes FV · Digitado', herrajes_transito: 'Herrajes FV · Tránsito', herrajes_almacen: 'Herrajes FV · Almacén',
