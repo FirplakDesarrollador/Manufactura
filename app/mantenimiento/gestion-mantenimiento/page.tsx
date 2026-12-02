@@ -97,6 +97,7 @@ import { BellRing } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { descargarHojaDeVidaEquipo } from '@/lib/mantenimiento/hojaDeVidaEquipo';
 import RelacionadosMaquina from '@/components/mantenimiento/RelacionadosMaquina';
+import RepuestosDeMaquina from '@/components/mantenimiento/RepuestosDeMaquina';
 import { getNextConsecutiveCode, isCleanConsecutiveCode } from '@/lib/consecutivos';
 import { useConfirmarBorrarFoto } from '@/components/mantenimiento/ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta, normalizarPlanta, NomenclaturaPlanta, NOMENCLATURA_PLANTAS_DEFAULT, computeNomenclatura, cleanTaskTitle, obtenerCodigosOficialesPlantas, computeSemanasFromFrecuencia, normalizarEjecutor, EJECUTORES, type Ejecutor } from '@/lib/nomenclaturaPlantas';
@@ -2308,7 +2309,8 @@ export default function GestionMantenimientoPage() {
       const bestCandidate: number = asignacionSugerida.id ?? 9999;
       const bestErrors: string[] = asignacionSugerida.motivo === 'sin_tecnico' ? ['requiere_asignacion_manual'] : [];
 
-      const matchingLocal = localTasks.find(t => t.id === id || t.title === title);
+      // Copia local del navegador: solo del MISMO plan (por título se cruzaban planes distintos con el mismo nombre)
+      const matchingLocal = localTasks.find(t => t.id === id);
       // La orden más reciente DEL PLAN (vienen de la más nueva a la más vieja); por título solo si no hay ninguna ligada
       const matchingOrden = ordenesRaw.find(o => o.id_plan_preventivo === id) || ordenesRaw.find(o => !o.id_plan_preventivo && o.titulo === title);
 
@@ -2317,7 +2319,8 @@ export default function GestionMantenimientoPage() {
       const isDueFinal = p.activo !== false && (isValidFrequency || wasAdelantada);
       const finalCandidate = (matchingOrden && matchingOrden.id_tecnico) 
         ? matchingOrden.id_tecnico 
-        : ((matchingLocal && matchingLocal.idtecs && matchingLocal.idtecs !== 9999) ? matchingLocal.idtecs : bestCandidate);
+        // Una asignación vieja del navegador solo vale si el técnico es compatible (ejecutor, planta, turno); si no, las reglas
+        : ((matchingLocal && matchingLocal.idtecs && matchingLocal.idtecs !== 9999 && idtecsList.includes(matchingLocal.idtecs)) ? matchingLocal.idtecs : bestCandidate);
 
       if (isDueFinal && finalCandidate !== 9999) {
         techHoursMap[finalCandidate] = (techHoursMap[finalCandidate] || 0) + (tiempoMinutos / 60);
@@ -2464,8 +2467,9 @@ export default function GestionMantenimientoPage() {
             titulo: task.title,
             maquina: task.maquina,
             planta: obtenerCodigoPlanta(task.planta, plantasNomenclatura),
-            id_tecnico: tech?.id !== 9999 ? tech?.id : null,
-            tecnico_nombre: techName,
+            // Solo un técnico compatible con el plan (ejecutor, planta, turno); si no, queda en Pendientes por Asignar
+            id_tecnico: tech && tech.id !== 9999 && (task.idtecsCandidates || []).includes(tech.id) ? tech.id : null,
+            tecnico_nombre: tech && tech.id !== 9999 && (task.idtecsCandidates || []).includes(tech.id) ? techName : 'Sin asignar',
             turno: tech?.turno || 'General',
             fecha_programada: new Date().toISOString().slice(0, 10),
             duracion_estimada_min: task.durationMinutes,
@@ -2523,8 +2527,8 @@ export default function GestionMantenimientoPage() {
           titulo: task.title,
           maquina: task.maquina,
           planta: obtenerCodigoPlanta(task.planta, plantasNomenclatura),
-          id_tecnico: tech?.id !== 9999 ? tech?.id : null,
-          tecnico_nombre: techName,
+          id_tecnico: tech && tech.id !== 9999 && (task.idtecsCandidates || []).includes(tech.id) ? tech.id : null,
+          tecnico_nombre: tech && tech.id !== 9999 && (task.idtecsCandidates || []).includes(tech.id) ? techName : 'Sin asignar',
           turno: tech?.turno || 'General',
           fecha_programada: new Date().toISOString().slice(0, 10),
           duracion_estimada_min: task.durationMinutes,
@@ -3995,8 +3999,8 @@ export default function GestionMantenimientoPage() {
           titulo: updatedTask.title,
           maquina: updatedTask.maquina,
           planta: updatedTask.planta,
-          id_tecnico: tech?.id !== 9999 ? tech?.id : null,
-          tecnico_nombre: techName,
+          id_tecnico: tech && tech.id !== 9999 && (updatedTask.idtecsCandidates || []).includes(tech.id) ? tech.id : null,
+          tecnico_nombre: tech && tech.id !== 9999 && (updatedTask.idtecsCandidates || []).includes(tech.id) ? techName : 'Sin asignar',
           turno: tech?.turno || 'General',
           fecha_programada: new Date().toISOString().slice(0, 10),
           duracion_estimada_min: updatedTask.durationMinutes,
@@ -6737,6 +6741,9 @@ export default function GestionMantenimientoPage() {
 
   // Repuestos (antes Mantenimiento → Almacén): filtro de planta desde la gráfica de Indicadores
   const [plantaRepuestos, setPlantaRepuestos] = useState<string | null>(null);
+  // Órdenes de Trabajo en celular: los filtros (fechas, origen, estado, técnico) se despliegan con un botón
+  const [filtrosOtAbiertos, setFiltrosOtAbiertos] = useState(false);
+  const [busquedaRepuestos, setBusquedaRepuestos] = useState<string>('');
 
   // Novedades: círculo con las novedades (altas y medias) del último resumen diario que el usuario aún no ha visto
   const [novedadesPendientes, setNovedadesPendientes] = useState(0);
@@ -7361,8 +7368,9 @@ export default function GestionMantenimientoPage() {
                       setPreventivoTurno('Todos');
                     }}
                     className="text-xs text-[#7B8E90] hover:text-[#324354] font-semibold underline cursor-pointer ml-1 whitespace-nowrap"
+                    title="Limpiar filtros"
                   >
-                    Limpiar Filtros
+                    <span className="hidden sm:inline">Limpiar Filtros</span><span className="sm:hidden">Limpiar</span>
                   </button>
                 </div>
               </div>
@@ -8068,7 +8076,7 @@ export default function GestionMantenimientoPage() {
           <div className="flex flex-col gap-6 animate-in fade-in duration-300">
             
             {/* Filter Bar for Órdenes de Trabajo */}
-            <div className="bg-white rounded-3xl p-5 border border-[#e2ded5] shadow-xs flex flex-col gap-4">
+            <div className="bg-white rounded-2xl sm:rounded-3xl p-3 sm:p-5 border border-[#e2ded5] shadow-xs flex flex-col gap-2.5 sm:gap-4">
               <div className="flex items-center justify-between gap-2 flex-wrap min-[1200px]:flex-nowrap">
                 <div className="flex items-center gap-2 flex-wrap min-[1200px]:flex-nowrap min-w-0">
                   <h3 className="font-bold text-[#324354] text-sm sm:text-base flex items-center gap-2 whitespace-nowrap" title={`${filteredHistoryRows.length} registros`}>
@@ -8077,7 +8085,7 @@ export default function GestionMantenimientoPage() {
                   </h3>
 
                   {/* Resumen dinámico de órdenes generadas (Ayer / Hoy) */}
-                  <div className="flex items-center gap-2 px-2.5 py-1 bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl text-xs text-[#324354] shadow-2xs whitespace-nowrap">
+                  <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl text-xs text-[#324354] shadow-2xs whitespace-nowrap">
                     <div className="flex items-center gap-0.5 bg-white p-0.5 rounded-xl border border-[#e2ded5] text-[11px] font-semibold text-[#7B8E90]">
                       <button
                         type="button"
@@ -8137,7 +8145,7 @@ export default function GestionMantenimientoPage() {
                     title="Reportar y generar nueva orden de mantenimiento correctivo"
                   >
                     <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-                    <span>Correctivo</span>
+                    <span className="hidden sm:inline">Correctivo</span><span className="sm:hidden">Corr.</span>
                   </button>
 
                   {/* + TPM Button */}
@@ -8158,7 +8166,7 @@ export default function GestionMantenimientoPage() {
                     title="Exportar a Excel"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Excel</span>
+                    <span className="hidden sm:inline">Excel</span>
                   </button>
 
                   {/* Refrescar / Actualizar Datos */}
@@ -8194,9 +8202,10 @@ export default function GestionMantenimientoPage() {
               </div>
 
               {/* Enhanced Wider Search & Filter Bar */}
-              <div className="flex flex-col md:flex-row items-center gap-3 w-full">
-                {/* Wider Search Input */}
-                <div className="flex-[2.5] min-w-[260px] w-full relative">
+              <div className="flex flex-col md:flex-row md:flex-wrap min-[1400px]:flex-nowrap items-center gap-2 sm:gap-3 w-full">
+                {/* Wider Search Input (en celular, con el botón Filtros al lado) */}
+                <div className="flex-[2.5] md:min-w-[260px] w-full flex items-center gap-2">
+                <div className="flex-1 min-w-0 relative">
                   <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
                   <input
                     type="text"
@@ -8206,17 +8215,29 @@ export default function GestionMantenimientoPage() {
                     className="w-full pl-10 pr-3 py-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-medium focus:outline-none focus:border-[#324354] transition-all"
                   />
                 </div>
+                {(() => {
+                  const n = [historyDesde, historyHasta].filter(Boolean).length + [historyTipo, historyEstado, historyTecnico].filter(v => v !== 'Todos').length;
+                  return (
+                    <button type="button" onClick={() => setFiltrosOtAbiertos(v => !v)}
+                      className={`md:hidden shrink-0 h-[34px] px-3 rounded-xl border text-xs font-bold flex items-center gap-1 ${filtrosOtAbiertos || n ? 'bg-[#324354] text-white border-[#324354]' : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'}`}>
+                      <Filter className="w-3.5 h-3.5" /> Filtros{n ? ` (${n})` : ''}
+                    </button>
+                  );
+                })()}
+                </div>
+
+                <div className={`${filtrosOtAbiertos ? 'flex' : 'hidden'} md:contents flex-col gap-2 w-full`}>
 
                 {/* Rango de fechas (apertura) */}
-                <div className="flex items-center gap-1.5 w-full md:w-auto shrink-0" title="Filtra por fecha de apertura">
+                <div className="grid grid-cols-[auto_1fr_auto_1fr] md:flex items-center gap-1.5 w-full md:w-auto shrink-0" title="Filtra por fecha de apertura">
                   <span className="text-[10px] font-black text-[#7B8E90] uppercase">Desde</span>
                   <input type="date" value={historyDesde} max={historyHasta || undefined}
                     onChange={(e) => { setHistoryDesde(e.target.value); setHistoryPage(1); }}
-                    className="h-[34px] px-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none focus:border-[#324354] w-[128px]" />
+                    className="h-[34px] px-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none focus:border-[#324354] w-full md:w-[128px] min-w-0" />
                   <span className="text-[10px] font-black text-[#7B8E90] uppercase">Hasta</span>
                   <input type="date" value={historyHasta} min={historyDesde || undefined}
                     onChange={(e) => { setHistoryHasta(e.target.value); setHistoryPage(1); }}
-                    className="h-[34px] px-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none focus:border-[#324354] w-[128px]" />
+                    className="h-[34px] px-2 bg-[#F6F3EE] rounded-xl border border-[#e2ded5] text-xs font-semibold text-[#324354] focus:outline-none focus:border-[#324354] w-full md:w-[128px] min-w-0" />
                 </div>
 
                 {/* Origen / Tipo */}
@@ -8260,13 +8281,47 @@ export default function GestionMantenimientoPage() {
                     ))}
                   </select>
                 </div>
+                </div>
               </div>
             </div>
 
             {/* Historial Table with 100% full width, Column Sorting and In-Header Search Filters */}
             <div className="bg-white rounded-3xl border border-[#e2ded5] shadow-xs overflow-hidden w-full">
-              <div className="w-full max-h-[680px] overflow-y-auto">
-                <table className="w-full text-left text-xs border-collapse table-fixed">
+              {/* Celular: una tarjeta por orden (la tabla de 11 columnas no cabe) */}
+              <div className="md:hidden divide-y divide-gray-100">
+                {paginatedHistoryRows.length === 0 ? (
+                  <p className="py-10 text-center text-gray-400 text-sm">{historyLoading ? 'Cargando registros...' : 'No se encontraron órdenes con los filtros aplicados.'}</p>
+                ) : paginatedHistoryRows.map((row: any, idx: number) => {
+                  const estado = row._estadoDisplay || row['ESTADO'] || 'Pendiente';
+                  const color = row._isTpm ? 'bg-purple-50 text-purple-800 border-purple-200' : row._isCorrectivo ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-sky-50 text-sky-800 border-sky-200';
+                  return (
+                    <button key={`m_${row.id || 'noid'}_${row.codigo || ''}_${idx}`} type="button" onClick={() => handleOpenHistoryRowDetail(row)}
+                      className="w-full text-left px-3 py-2.5 flex gap-2.5 active:bg-amber-50/70">
+                      {row._photoUrl
+                        ? <img src={row._photoUrl} alt="" className="w-11 h-11 rounded-full object-cover border border-[#e2ded5] shrink-0" />
+                        : <div className="w-11 h-11 rounded-full bg-[#F6F3EE] border border-[#e2ded5] flex items-center justify-center shrink-0"><Camera className="w-4 h-4 text-[#7B8E90]" /></div>}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border ${color}`}>{row._codeDisplay}</span>
+                          <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono bg-[#F6F3EE] text-[#324354] border border-[#e2ded5]">{row._plantaCode || obtenerCodigoPlanta(row.planta || row['Planta'], plantasNomenclatura)}</span>
+                          <span className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold ${row._isComplete ? 'bg-emerald-100 text-emerald-800' : row._isIncomplete ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{estado}</span>
+                        </div>
+                        <p className="text-[13px] font-bold text-[#324354] leading-snug mt-1">{row._cleanDesc || cleanDescriptionText(row['Título'] || row.sintoma || row.titulo)}</p>
+                        <p className="text-[11px] text-slate-500 leading-snug">{row._resolvedMachine?.name || 'General'}</p>
+                        <p className="text-[11px] mt-0.5 flex flex-wrap gap-x-2">
+                          <span className={row._isUnassignedTech ? 'text-rose-700 font-bold' : 'text-[#324354] font-semibold'}>{row._isUnassignedTech ? 'Sin asignar' : row._techName}</span>
+                          <span className="text-slate-400">Abre {row._fechaAperturaDDMM || formatFechaDDMMAAAA(row['FECHA DE APERTURA'] || row.fecha_apertura)}</span>
+                          {(row._fechaCierreDDMM || row.fecha_cierre) && <span className="text-slate-400">Cierra {row._fechaCierreDDMM || formatFechaDDMMAAAA(row['FECHA DE CIERRE'] || row.fecha_cierre)}</span>}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="hidden md:block w-full max-h-[680px] overflow-auto">
+                {/* Ancho mínimo: en pantallas intermedias se desplaza de lado en vez de aplastar los títulos */}
+                <table className="w-full min-w-[1180px] text-left text-xs border-collapse table-fixed">
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
                     <tr>
                       {/* Foto Miniatura */}
@@ -9308,7 +9363,7 @@ export default function GestionMantenimientoPage() {
         {activeTab === 'repuestos' && (
           <div className="flex flex-col gap-3 pt-2 animate-in fade-in duration-300">
             <UnifiedInventoryTable externalPlantFilter={plantaRepuestos} onClearPlantFilter={() => setPlantaRepuestos(null)}
-              maquinasCatalogo={maquinasCatalogo} puedeAsignarMaquinas={puedeAsignarMaquinasRep} />
+              maquinasCatalogo={maquinasCatalogo} puedeAsignarMaquinas={puedeAsignarMaquinasRep} busquedaInicial={busquedaRepuestos} />
           </div>
         )}
 
@@ -13555,6 +13610,9 @@ export default function GestionMantenimientoPage() {
 
               {/* Tarjetas TPM y auditorías OPT de Mantenimiento Autónomo ligadas a la máquina */}
               <RelacionadosMaquina maquina={selectedMachineModal} />
+
+              {/* Repuestos asociados a la máquina (pestaña Repuestos → Máquinas asignadas) */}
+              <RepuestosDeMaquina maquinaId={selectedMachineModal?.id} onVerRepuesto={desc => { setSelectedMachineModal(null); setBusquedaRepuestos(desc); setActiveTab('repuestos'); }} />
 
               {/* Complete Intervention History for this Machine */}
               {selectedMachineModal && (() => {

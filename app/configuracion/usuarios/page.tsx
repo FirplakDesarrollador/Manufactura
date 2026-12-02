@@ -95,7 +95,7 @@ const SUBMODULO_LABELS: Record<string, string> = {
     maquinas: 'Máquinas y Equipos (ver)',
     maquinas_editar: 'Máquinas y Equipos (editar)',
     repuestos: 'Repuestos (ver y mover stock)',
-    repuestos_editar: 'Repuestos (asignar máquinas)',
+    repuestos_editar: 'Repuestos (crear y asignar máquinas)',
     configuracion: 'Configuración (turnos y cuadrilla)',
     cajas_corte: 'Cajas · Corte', cajas_digitado: 'Cajas · Digitado', cajas_transito: 'Cajas · Tránsito', cajas_almacen: 'Cajas · Almacén',
     herrajes_herrajes: 'Herrajes FV · Herrajes', herrajes_digitado: 'Herrajes FV · Digitado', herrajes_transito: 'Herrajes FV · Tránsito', herrajes_almacen: 'Herrajes FV · Almacén',

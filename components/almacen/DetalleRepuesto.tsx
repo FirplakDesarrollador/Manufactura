@@ -6,7 +6,7 @@
 
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Package } from 'lucide-react'
+import { X, Package, Trash2, Pencil, Save, ImagePlus, Loader2 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { TIPOS_MOVIMIENTO } from '@/components/almacen/ConfirmarMovimiento'
 
@@ -19,13 +19,17 @@ const texto = (v: unknown) => (v == null || String(v).trim() === '' ? '' : Strin
 type MaquinaCat = { id: number; codigo_equipo?: string; nombre_equipo: string; nombre_alterno?: string; planta?: string; estado?: string }
 const normal = (v: unknown) => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
-export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, onClose, onCambiarStock, maquinasAsignadas = [], catalogo = [], puedeAsignar = false, onAsignarMaquina, onQuitarMaquina }: {
+export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, onClose, onCambiarStock, maquinasAsignadas = [], catalogo = [], puedeAsignar = false, onAsignarMaquina, onQuitarMaquina, onEliminar, onGuardar }: {
     repuestoId: number
     maquinasAsignadas?: MaquinaCat[]
     catalogo?: MaquinaCat[]
     puedeAsignar?: boolean
     onAsignarMaquina?: (id: number) => void
     onQuitarMaquina?: (id: number) => void
+    /** Eliminar el repuesto (con doble confirmación). Solo con el permiso "Repuestos (crear y asignar máquinas)" */
+    onEliminar?: () => Promise<void> | void
+    /** Guardar los cambios de la ficha (modo edición): recibe las columnas cambiadas y, si se cambió, la foto nueva */
+    onGuardar?: (cambios: Record<string, string | null>, foto: File | null) => Promise<boolean>
     repuesto: Record<string, any>
     stock: string | number
     campo: (nombre: string) => unknown
@@ -34,6 +38,44 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
     onCambiarStock?: (nuevo: number) => void
 }) {
     const [zoom, setZoom] = useState(false)
+    // Eliminar: paso 1 pregunta, paso 2 pide escribir ELIMINAR
+    // Modo edición (§3.1 del estándar): el mismo panel cambia a campos editables, borde ámbar
+    const [editando, setEditando] = useState(false)
+    const [borrador, setBorrador] = useState<Record<string, string>>({})
+    const [fotoNueva, setFotoNueva] = useState<File | null>(null)
+    const [guardandoEd, setGuardandoEd] = useState(false)
+    const fotoRef = React.useRef<HTMLInputElement>(null)
+    // Nombre real de cada columna (algunas traen espacios, saltos de línea o signos en el nombre)
+    const claveReal = (n: string) => Object.keys(repuesto).find(k => k.replace(/\s+/g, ' ').trim().toLowerCase().startsWith(n.toLowerCase())) || n
+    const CAMPOS_ED: { n: string; t: string; ancho?: boolean; num?: boolean }[] = [
+        { n: 'Descripcion', t: 'Descripción', ancho: true }, { n: 'Sku/Modelo', t: 'SKU / Modelo' }, { n: 'Marca', t: 'Marca' },
+        { n: 'Tipo', t: 'Tipo' }, { n: 'Minimo', t: 'Mínimo', num: true }, { n: 'Maximo', t: 'Máximo', num: true },
+        { n: 'Criticidad', t: 'Criticidad' }, { n: 'Frecuencia de cambio', t: 'Frecuencia de cambio' }, { n: 'Ubicación', t: 'Ubicación' },
+        { n: 'Almacén', t: 'Almacén' }, { n: 'Taller', t: 'Planta' }, { n: 'Maquina', t: 'Máquina (texto)' }, { n: 'Subconjunto', t: 'Subconjunto' },
+        { n: 'Proveedor', t: 'Proveedor' }, { n: 'Otros proveedores', t: 'Otros proveedores' }, { n: 'Costo unitario', t: 'Costo unitario' },
+        { n: 'Lead Time', t: 'Lead time (días)' }, { n: 'Observacion', t: 'Observación', ancho: true },
+    ]
+    const iniciarEdicion = () => {
+        const b: Record<string, string> = {}
+        CAMPOS_ED.forEach(c => { const v = repuesto[claveReal(c.n)]; b[c.n] = v == null ? '' : String(v) })
+        setBorrador(b); setFotoNueva(null); setEditando(true)
+    }
+    const guardarEdicion = async () => {
+        if (!onGuardar) return
+        if (!borrador.Descripcion?.trim()) { alert('La descripción no puede quedar vacía.'); return }
+        const cambios: Record<string, string | null> = {}
+        CAMPOS_ED.forEach(c => {
+            const antes = repuesto[claveReal(c.n)] == null ? '' : String(repuesto[claveReal(c.n)])
+            const ahora = (borrador[c.n] || '').trim()
+            if (ahora !== antes.trim()) cambios[claveReal(c.n)] = ahora === '' ? null : ahora
+        })
+        if (!Object.keys(cambios).length && !fotoNueva) { setEditando(false); return }
+        setGuardandoEd(true)
+        try { if (await onGuardar(cambios, fotoNueva)) setEditando(false) } finally { setGuardandoEd(false) }
+    }
+    const [borrarPaso, setBorrarPaso] = useState<0 | 1 | 2>(0)
+    const [borrarTexto, setBorrarTexto] = useState('')
+    const [borrando, setBorrando] = useState(false)
     // Buscar máquinas del catálogo para asignar
     const [qMaq, setQMaq] = useState('')
     const sugeridas = (() => {
@@ -99,11 +141,12 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
     return createPortal(
         <div className="fixed inset-0 z-[10000] bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-4 overflow-y-auto"
             onMouseDown={e => { if (e.target === e.currentTarget) cerrar() }}>
-            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-6xl max-h-[96vh] flex flex-col overflow-hidden">
+            <div className={`bg-white rounded-3xl shadow-2xl w-full max-w-6xl max-h-[96vh] flex flex-col overflow-hidden ${editando ? 'border-2 border-amber-500 ring-4 ring-amber-100' : ''}`}>
                 {/* Encabezado */}
                 <div className="px-5 sm:px-8 pt-5 pb-4 border-b border-[#e2ded5] flex items-start justify-between gap-3">
                     <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2 text-sm">
+                            {editando && <span className="px-2.5 py-1 rounded-md text-xs font-black uppercase text-amber-800 bg-amber-100 border border-amber-300">Modo edición</span>}
                             {texto(repuesto.Taller) && <span className="px-3 py-1 rounded-full bg-slate-100 font-black text-[#324354]">{repuesto.Taller}</span>}
                             {texto(repuesto.Maquina) && <span className="px-3 py-1 rounded-full bg-[#F6F3EE] border border-[#e2ded5] font-bold text-[#324354]">{repuesto.Maquina}</span>}
                             {texto(repuesto.Subconjunto) && <span className="text-slate-500">· {repuesto.Subconjunto}</span>}
@@ -119,8 +162,11 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
                 {/* Cuerpo */}
                 <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-5 space-y-5">
                     <div className="grid grid-cols-1 lg:grid-cols-[320px_1fr] gap-5">
-                        <div className="bg-[#F6F3EE] border border-[#e2ded5] rounded-3xl p-4 flex items-center justify-center min-h-[260px]">
-                            {repuesto.Imagen ? (
+                        <div className="bg-[#F6F3EE] border border-[#e2ded5] rounded-3xl p-4 flex flex-col items-center justify-center gap-3 min-h-[260px]">
+                            {editando && fotoNueva ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={URL.createObjectURL(fotoNueva)} alt="Foto nueva" className="max-h-[260px] w-auto object-contain rounded-xl" />
+                            ) : repuesto.Imagen ? (
                                 <button type="button" onClick={() => setZoom(true)} className="relative group">
                                     {/* eslint-disable-next-line @next/next/no-img-element */}
                                     <img src={URL_IMG(repuesto.Imagen)} alt={repuesto.Descripcion} className="max-h-[300px] w-auto object-contain rounded-xl" />
@@ -129,7 +175,25 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
                             ) : (
                                 <div className="flex flex-col items-center gap-2 text-slate-400"><Package size={48} /><span className="text-sm font-bold">Sin imagen</span></div>
                             )}
+                            {editando && (<>
+                                <button type="button" onClick={() => fotoRef.current?.click()} className="h-9 px-4 rounded-lg bg-[#324354] text-white text-xs font-bold flex items-center gap-1.5"><ImagePlus size={14} /> Cambiar foto</button>
+                                <input ref={fotoRef} type="file" accept="image/*" className="hidden" onChange={e => { const fl = e.target.files?.[0]; if (fl) setFotoNueva(fl); e.target.value = '' }} />
+                            </>)}
                         </div>
+                        {editando ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 content-start">
+                                {CAMPOS_ED.map(c => (
+                                    <label key={c.n} className={`bg-[#F6F3EE] border border-[#e2ded5] rounded-2xl px-3 py-2 ${c.ancho ? 'sm:col-span-3' : ''}`}>
+                                        <span className="text-[11px] font-bold uppercase text-slate-500">{c.t}{c.n === 'Descripcion' && <span className="text-rose-600"> *</span>}</span>
+                                        {c.n === 'Observacion'
+                                            ? <textarea rows={2} value={borrador[c.n] || ''} onChange={e => setBorrador(p => ({ ...p, [c.n]: e.target.value }))} className="w-full mt-1 px-2 py-1.5 text-sm font-semibold text-[#324354] rounded-lg bg-white border border-amber-300 outline-none focus:ring-2 focus:ring-amber-200" />
+                                            : <input type={c.num ? 'number' : 'text'} min={c.num ? 0 : undefined} value={borrador[c.n] || ''} onChange={e => setBorrador(p => ({ ...p, [c.n]: e.target.value }))}
+                                                className="w-full mt-1 h-9 px-2 text-sm font-semibold text-[#324354] rounded-lg bg-white border border-amber-300 outline-none focus:ring-2 focus:ring-amber-200" />}
+                                    </label>
+                                ))}
+                                <p className="sm:col-span-3 text-[11px] text-slate-500">El stock se cambia fuera del modo edición (en la tarjeta “Stock actual”), para que quede en el histórico de movimientos.</p>
+                            </div>
+                        ) : (
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 content-start">
                             <Tarjeta t="Stock actual" v={<span className="flex items-center gap-2">{onCambiarStock ? <input type="number" min={0} value={stockTxt} onChange={e => setStockTxt(e.target.value)} onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === 'Enter') aplicarStock() }} title="Escriba el nuevo stock y pulse Guardar cambios (o Enter)" className={`w-20 h-9 px-2 text-center text-lg font-black text-[#324354] rounded-xl border ${cambioPendiente ? 'border-amber-500 ring-2 ring-amber-200' : 'border-[#c9c3b6]'} bg-white outline-none focus:ring-2 focus:ring-[#7B8E90]`} /> : stockN}<span className={`text-[11px] font-black px-2 py-0.5 rounded-full border ${estado.c}`}>{estado.t}</span></span>} />
                             <Tarjeta t="Mínimo / Máximo" v={`${texto(repuesto.Minimo) || '—'} / ${texto(campo('Maximo')) || '—'}`} />
@@ -144,6 +208,7 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
                             <Tarjeta t="Máquina" v={texto(repuesto.Maquina)} />
                             <Tarjeta t="Subconjunto" v={texto(repuesto.Subconjunto)} />
                         </div>
+                        )}
                     </div>
 
                     {/* Máquinas del catálogo donde se usa el repuesto (como los planes PMP) */}
@@ -188,6 +253,7 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
                         )}
                     </div>
 
+                    {!editando && (<>
                     <div className="bg-[#F6F3EE] border border-[#e2ded5] rounded-3xl p-4 sm:p-5 space-y-3">
                         <p className="text-sm font-black uppercase tracking-wide text-[#324354]">Compra y proveedores</p>
                         <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
@@ -209,6 +275,7 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
                         <p className="text-sm font-black uppercase tracking-wide text-[#324354]">Observaciones</p>
                         <div className="bg-white border border-[#e2ded5] rounded-2xl px-4 py-3 text-sm text-slate-700 min-h-[52px] whitespace-pre-wrap">{texto(campo('Observacion')) || 'Sin observaciones'}</div>
                     </div>
+                    </>)}
 
                     {/* Consumo real e histórico de movimientos */}
                     <div className="bg-[#F6F3EE] border border-[#e2ded5] rounded-3xl p-4 sm:p-5 space-y-3">
@@ -257,15 +324,58 @@ export default function DetalleRepuesto({ repuestoId, repuesto, stock, campo, on
                 </div>
 
                 {/* Pie */}
-                <div className="bg-[#F6F3EE] border-t border-[#e2ded5] px-5 sm:px-8 py-3 flex justify-end">
+                <div className="bg-[#F6F3EE] border-t border-[#e2ded5] px-5 sm:px-8 py-3 flex flex-wrap items-center justify-end gap-2">
+                    {editando ? (<>
+                        <span className="mr-auto text-xs font-bold text-amber-800">Editando la ficha del repuesto</span>
+                        <button type="button" onClick={() => setEditando(false)} disabled={guardandoEd} className="h-11 px-6 rounded-full bg-slate-100 border border-slate-300 text-slate-700 font-bold hover:bg-slate-200">Cancelar</button>
+                        <button type="button" onClick={guardarEdicion} disabled={guardandoEd} className="h-11 px-6 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold flex items-center gap-2 disabled:opacity-60">
+                            {guardandoEd ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Guardar
+                        </button>
+                    </>) : (<>
+                    {puedeAsignar && onEliminar && (
+                        <div className="mr-auto flex flex-wrap items-center gap-2">
+                            {borrarPaso === 0 && (
+                                <button type="button" onClick={() => setBorrarPaso(1)}
+                                    className="h-11 px-5 rounded-full bg-slate-100 border border-slate-300 text-slate-600 font-bold hover:bg-slate-200 flex items-center gap-2">
+                                    <Trash2 size={16} /> Eliminar repuesto
+                                </button>
+                            )}
+                            {borrarPaso === 1 && (
+                                <div className="flex flex-wrap items-center gap-2 bg-rose-50 border border-rose-300 rounded-2xl px-3 py-2">
+                                    <span className="text-sm font-bold text-rose-800">¿Eliminar “{repuesto.Descripcion}”?</span>
+                                    <button type="button" onClick={() => setBorrarPaso(0)} className="h-9 px-4 rounded-full bg-white border border-[#e2ded5] text-slate-700 text-sm font-bold">No</button>
+                                    <button type="button" onClick={() => { setBorrarPaso(2); setBorrarTexto('') }} className="h-9 px-4 rounded-full bg-rose-600 text-white text-sm font-bold">Sí, continuar</button>
+                                </div>
+                            )}
+                            {borrarPaso === 2 && (
+                                <div className="flex flex-wrap items-center gap-2 bg-rose-600 rounded-2xl px-3 py-2">
+                                    <span className="text-sm font-bold text-white">Segunda confirmación: escriba <b>ELIMINAR</b></span>
+                                    <input autoFocus value={borrarTexto} onChange={e => setBorrarTexto(e.target.value)}
+                                        placeholder="Escriba aquí" style={{ backgroundColor: "#ffffff", color: "#be123c" }} className="h-10 w-44 px-3 rounded-xl text-base font-black text-rose-700 uppercase tracking-wider bg-white border-2 border-white shadow-inner placeholder:text-rose-300 placeholder:normal-case placeholder:font-semibold placeholder:tracking-normal outline-none focus:ring-4 focus:ring-white/60" />
+                                    <button type="button" onClick={() => setBorrarPaso(0)} className="h-9 px-4 rounded-full bg-white/20 text-white text-sm font-bold">Cancelar</button>
+                                    <button type="button" disabled={borrarTexto.trim().toUpperCase() !== 'ELIMINAR' || borrando}
+                                        onClick={async () => { setBorrando(true); try { await onEliminar() } finally { setBorrando(false) } }}
+                                        className="h-9 px-4 rounded-full bg-white text-rose-700 text-sm font-black disabled:opacity-50 flex items-center gap-1.5">
+                                        <Trash2 size={14} /> {borrando ? 'Eliminando…' : 'Eliminar definitivamente'}
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
                     <div className="flex items-center gap-2">
                         {cambioPendiente && (<>
                             <span className="text-xs font-bold text-amber-800 mr-1">Stock {Number(stock) || 0} → {Number(stockTxt)} sin guardar</span>
                             <button onClick={() => setStockTxt(String(Number(stock) || 0))} className="h-11 px-5 rounded-full bg-white border border-[#e2ded5] text-slate-600 font-bold hover:bg-slate-50">Descartar</button>
                             <button onClick={aplicarStock} className="h-11 px-6 rounded-full bg-[#324354] hover:bg-[#25323f] text-white font-bold">Guardar cambios</button>
                         </>)}
+                        {puedeAsignar && onGuardar && !cambioPendiente && borrarPaso === 0 && (
+                            <button type="button" onClick={iniciarEdicion} className="h-11 px-6 rounded-full bg-amber-400 hover:bg-amber-500 text-[#3b2a00] font-bold flex items-center gap-2">
+                                <Pencil size={16} /> Editar
+                            </button>
+                        )}
                         <button onClick={cerrar} className="h-11 px-6 rounded-full bg-white border border-[#e2ded5] text-[#324354] font-bold hover:bg-slate-50">Cerrar</button>
                     </div>
+                    </>)}
                 </div>
             </div>
 

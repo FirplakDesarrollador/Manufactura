@@ -57,13 +57,13 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
             <span className={`inline-flex items-center gap-0.5 whitespace-nowrap ${alinear === 'center' ? 'justify-center' : ''}`}>
                 <button type="button" title={ayuda ? `${ayuda}. Clic para ordenar` : `Ordenar por ${titulo}`}
                     onClick={() => onOrden(ordenada === 'asc' ? { col, dir: 'desc' } : ordenada === 'desc' ? null : { col, dir: 'asc' })}
-                    className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded px-1 py-0.5 hover:bg-slate-200/60 ${activo || ordenada ? 'text-[#324354]' : 'text-gray-400'}`}>
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded px-1 py-0.5 hover:bg-white/10 ${activo || ordenada ? 'text-amber-300' : 'text-white'}`}>
                     {titulo}
                     {ordenada === 'asc' ? <ArrowUp size={12} /> : ordenada === 'desc' ? <ArrowDown size={12} /> : <ArrowUpDown size={11} className="opacity-60" />}
                 </button>
                 <button ref={btn} type="button" onClick={abrir} title={`Filtrar ${titulo}`}
-                    className={`p-0.5 rounded hover:bg-slate-200/60 ${activo ? 'text-[#324354]' : 'text-gray-400'}`}>
-                    <Filter size={11} className={activo ? 'fill-[#324354]' : 'opacity-60'} />
+                    className={`p-0.5 rounded hover:bg-white/10 ${activo ? 'text-amber-300' : 'text-white/70'}`}>
+                    <Filter size={11} className={activo ? 'fill-amber-300' : 'opacity-70'} />
                 </button>
             </span>
             {abierto && typeof document !== 'undefined' && createPortal(
