@@ -1,7 +1,8 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, ChevronDown, ChevronUp, Loader2, RefreshCw, Search } from 'lucide-react'
+import { AlertTriangle, ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, ChevronDown, ChevronUp, ClipboardCheck, Clock, Loader2, RefreshCw, Search } from 'lucide-react'
+import RecepcionFisicaModal, { cargarRecibos, ETIQUETA_RECIBO, type ReciboFisico } from './RecepcionFisica'
 
 // Traslados diarios (Muebles / CEFI, 30/11/2026): los traslados de SAP que entran o salen de la bodega de la planta,
 // organizados por fecha. En estas plantas la materia prima se traslada mezclada (el comentario casi nunca trae la OF),
@@ -27,6 +28,11 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
     const [modo, setModo] = useState<'documento' | 'articulo'>('documento')
     const [q, setQ] = useState('')
     const [abiertos, setAbiertos] = useState<Set<number>>(new Set())
+    // Recibo físico en planta de cada traslado de entrada (foto del documento firmado)
+    const [recibos, setRecibos] = useState<Map<number, ReciboFisico>>(new Map())
+    const [errRecibos, setErrRecibos] = useState<string | null>(null)
+    const [validando, setValidando] = useState<Doc | null>(null)
+    const [soloPendientes, setSoloPendientes] = useState(false)
 
     const consultar = useCallback(async () => {
         setCargando(true); setError(null)
@@ -35,6 +41,9 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
             const d = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(d.error || `Error ${r.status}`)
             setDocs(d.documentos || []); setBodega(d.bodega || '')
+            const ent = ((d.documentos || []) as Doc[]).filter(x => x.sentido === 'entrada').map(x => x.docNum)
+            const rr = await cargarRecibos(ent)
+            setRecibos(rr.recibos); setErrRecibos(rr.error)
         } catch (e) {
             setError(e instanceof Error ? e.message : 'No se pudieron consultar los traslados'); setDocs([])
         } finally { setCargando(false) }
@@ -57,10 +66,14 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
 
     const visibles = useMemo(() => {
         const t = q.trim().toLowerCase()
-        return (docs || []).filter(d => !sentido || d.sentido === sentido).filter(d => !t
+        return (docs || []).filter(d => !sentido || d.sentido === sentido)
+            .filter(d => !soloPendientes || (d.sentido === 'entrada' && !recibos.has(d.docNum)))
+            .filter(d => !t
             || String(d.docNum).includes(t) || d.comentario.toLowerCase().includes(t) || String(d.solicitudBase || '').includes(t)
             || d.lineas.some(l => l.item.toLowerCase().includes(t) || l.descripcion.toLowerCase().includes(t)))
-    }, [docs, sentido, q])
+    }, [docs, sentido, q, soloPendientes, recibos])
+    const pendientesRecibo = useMemo(() => (docs || []).filter(d => d.sentido === 'entrada' && !recibos.has(d.docNum)).length, [docs, recibos])
+    const diasDesde = (iso: string) => Math.max(0, Math.round((new Date(`${hoy}T12:00:00`).getTime() - new Date(`${iso}T12:00:00`).getTime()) / 86400000))
     const porDia = useMemo(() => {
         const m = new Map<string, Doc[]>()
         for (const d of visibles) { const l = m.get(d.fecha) || []; l.push(d); m.set(d.fecha, l) }
@@ -117,6 +130,10 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
                             <button key={id} onClick={() => setModo(id)} className={`px-2.5 ${modo === id ? 'bg-[#324354] text-white' : 'bg-white text-[#324354] hover:bg-[#F6F3EE]'}`}>{l}</button>
                         ))}
                     </div>
+                    <button onClick={() => setSoloPendientes(v => !v)} title="Traslados de entrada sin recibo físico validado"
+                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold flex items-center gap-1.5 ${soloPendientes ? 'bg-[#deb841] border-[#deb841] text-[#4a3a08]' : 'bg-white border-[#e2ded5] text-[#324354] hover:bg-[#F6F3EE]'}`}>
+                        <Clock size={14} /> Pendientes de recibo{docs ? ` (${pendientesRecibo})` : ''}
+                    </button>
                     <button onClick={consultar} disabled={cargando}
                         className="flex items-center gap-1.5 px-3 bg-[#324354] text-white rounded-lg hover:bg-[#254153] shadow-sm disabled:opacity-50 text-[11px] font-bold uppercase tracking-wider h-8"
                         title="Consultar los traslados en SAP">
@@ -128,6 +145,7 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
             {/* Lista por día */}
             <div className="flex-1 overflow-y-auto p-2 sm:p-4">
                 <div className="max-w-7xl mx-auto space-y-2">
+                    {errRecibos && <div className="px-3 py-2 bg-amber-50 border border-amber-300 text-amber-900 text-xs font-bold rounded-lg">{errRecibos}</div>}
                     {error ? (
                         <div className="px-4 py-6 bg-red-50 border border-red-400 text-red-800 text-sm font-bold rounded-xl flex items-center gap-2" role="alert">
                             <AlertTriangle className="w-5 h-5 shrink-0 text-red-600" /> {error}
@@ -152,6 +170,7 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
                                     <span className="text-xs font-black uppercase tracking-wide">{dia === hoy ? 'Hoy · ' : ''}{fechaLarga(dia)}</span>
                                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/15">{lista.length} traslado(s)</span>
                                     <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-white/15">{articulos.size} artículo(s)</span>
+                                    {(() => { const p = lista.filter(d => d.sentido === 'entrada' && !recibos.has(d.docNum)).length; return p > 0 ? <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#deb841] text-[#4a3a08]">{p} sin recibo físico</span> : null })()}
                                 </div>
                                 {modo === 'articulo' ? (
                                     <div className="bg-white rounded-xl border border-[#e2ded5] shadow-sm overflow-x-auto">
@@ -183,7 +202,7 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
                                     const ofsComentario = (d.comentario.match(/(?<!\d)\d{7,8}(?!\d)/g) || []).filter(o => ofsAbiertas.has(o))
                                     return (
                                         <section key={d.docNum} className="bg-white rounded-xl border border-[#e2ded5] shadow-sm">
-                                            <button onClick={() => alternar(d.docNum)} className="w-full text-left flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+                                            <div role="button" tabIndex={0} onClick={() => alternar(d.docNum)} onKeyDown={e => { if (e.key === 'Enter') alternar(d.docNum) }} className="w-full text-left flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 cursor-pointer">
                                                 <span className={`flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-md border whitespace-nowrap ${d.sentido === 'entrada' ? 'bg-[#59a96a]/10 text-[#2f7a40] border-[#59a96a]/40' : 'bg-[#deb841]/20 text-[#7a5f0e] border-[#deb841]'}`}>
                                                     {d.sentido === 'entrada' ? <ArrowDownToLine size={12} /> : <ArrowUpFromLine size={12} />} {d.sentido === 'entrada' ? 'Entrada' : 'Salida'}
                                                 </span>
@@ -193,8 +212,23 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
                                                 <span className="flex-1 min-w-[160px] text-[11px] font-semibold text-slate-500 truncate" title={d.comentario}>{d.comentario || 'Sin comentario'}</span>
                                                 {ofsComentario.length > 0 && <span className="text-[10px] font-black px-2 py-0.5 rounded bg-[#324354]/10 text-[#324354] whitespace-nowrap">OF {ofsComentario.join(', ')}</span>}
                                                 <span className="text-[11px] font-black text-[#324354] whitespace-nowrap">{d.lineas.length} art.</span>
+                                                {d.sentido === 'entrada' && (() => {
+                                                    const r = recibos.get(d.docNum)
+                                                    return r ? (
+                                                        <button type="button" onClick={e => { e.stopPropagation(); setValidando(d) }}
+                                                            title={`${ETIQUETA_RECIBO[r.estado].texto} · ${r.recibido_por} · ${new Date(r.recibido_at).toLocaleString('es-CO')}${r.comentario ? `\n${r.comentario}` : ''}\nClic para ver o corregir`}
+                                                            className={`flex items-center gap-1 text-[10px] font-black uppercase px-2 py-0.5 rounded-md border whitespace-nowrap ${ETIQUETA_RECIBO[r.estado].clase}`}>
+                                                            <ClipboardCheck size={12} /> {ETIQUETA_RECIBO[r.estado].texto} · {r.recibido_por.split(' ')[0]} {new Date(r.recibido_at).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })}
+                                                        </button>
+                                                    ) : (
+                                                        <button type="button" onClick={e => { e.stopPropagation(); setValidando(d) }} title="Validar que la materia prima llegó físicamente a la planta (foto del documento firmado)"
+                                                            className="flex items-center gap-1 text-[10px] font-black uppercase px-2 py-1 rounded-md bg-[#324354] text-white hover:bg-[#254153] whitespace-nowrap">
+                                                            <ClipboardCheck size={12} /> Validar recibo{diasDesde(d.fecha) > 0 ? <span className="ml-1 px-1 rounded bg-[#deb841] text-[#4a3a08]">{diasDesde(d.fecha)} d</span> : null}
+                                                        </button>
+                                                    )
+                                                })()}
                                                 {abierto ? <ChevronUp size={16} className="text-[#7B8E90]" /> : <ChevronDown size={16} className="text-[#7B8E90]" />}
-                                            </button>
+                                            </div>
                                             {abierto && (
                                                 <div className="border-t border-[#e2ded5] overflow-x-auto">
                                                     <table className="w-full text-xs min-w-[720px]">
@@ -228,6 +262,11 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
                     {docs && docs.length > 0 && <p className="text-[10px] text-slate-400 font-semibold pt-2">Bodega {bodega}. "OF abiertas que lo piden" sale de la última revisión de Traslados vs orden (en rojo lo que a cada OF le falta trasladar).</p>}
                 </div>
             </div>
+            {validando && (
+                <RecepcionFisicaModal docNum={validando.docNum} planta={planta} desde={validando.desde} hacia={validando.hacia} fecha={validando.fecha}
+                    lineas={validando.lineas} previo={recibos.get(validando.docNum) || null} onClose={() => setValidando(null)}
+                    onGuardado={r => { setRecibos(m => new Map(m).set(r.doc_num, r)); setValidando(null) }} />
+            )}
         </div>
     )
 }
