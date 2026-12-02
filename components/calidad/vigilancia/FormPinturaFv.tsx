@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface FormPinturaFvProps {
     onCancel: () => void;
@@ -185,7 +186,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Abanico
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={abanico}
@@ -200,7 +201,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presion}
@@ -215,7 +216,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión Estática
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presionEstatica}
@@ -230,7 +231,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         % Catalizador
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={porcCatalizador}
@@ -245,7 +246,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Temp. Ambiente
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={tempAmbiente}
@@ -260,7 +261,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Superior
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaSuperior}
@@ -275,7 +276,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Paredes
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaParedes}
@@ -290,7 +291,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Piso
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaPiso}
@@ -305,7 +306,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Galga Pestañas
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={galgaPestanas}
@@ -362,7 +363,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Tiempo de Espera (min)
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={tiempoEspera}

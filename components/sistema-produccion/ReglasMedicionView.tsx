@@ -8,6 +8,7 @@ import { PLANTAS_SP, cargarPlantasSP } from '@/lib/sistema-produccion/cumplimien
 import { actualizarTrabajoEstandarizado } from '@/lib/sistema-produccion/trabajoEstandarizado';
 import { supabaseTalentoHumano } from '@/lib/supabase_talento_humano';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import InputNumero from '@/components/ui/InputNumero'
 
 // Planta de Talento Humano → planta del Sistema de Producción (para prellenar la planta de quien se agrega)
 const PLANTA_TH_A_SP: Record<string, string> = {
@@ -204,7 +205,7 @@ export default function ReglasMedicionView() {
         <div className="px-3 py-2 rounded-xl border border-slate-200 bg-white min-w-0" title={ayuda}>
             <div className="text-[10px] font-black uppercase text-slate-500">{label}</div>
             {editando ? (
-                <input type="number" min={0} max={100} value={r[campo]} onChange={e => cambiarNum(campo, e.target.value)}
+                <InputNumero type="number" min={0} max={100} value={r[campo]} onChange={e => cambiarNum(campo, e.target.value)}
                     className="mt-0.5 w-20 h-7 px-2 bg-white border border-amber-300 rounded-lg text-sm font-black text-[#324354] focus:ring-2 focus:ring-amber-200 outline-none" />
             ) : <div className="text-xl font-black text-[#324354]">{r[campo]} %</div>}
         </div>
@@ -353,7 +354,7 @@ export default function ReglasMedicionView() {
                                         <td key={rol} className="px-2 py-1.5 text-center">
                                             {editando ? (
                                                 <div className="inline-flex items-center gap-1">
-                                                    <input type="number" min={0} max={20} value={fr?.semana ?? ''} placeholder="—" title="Por semana"
+                                                    <InputNumero type="number" min={0} max={20} value={fr?.semana ?? ''} placeholder="—" title="Por semana"
                                                         onChange={e => cambiarFrecuencia(i, rol, 'semana', e.target.value)}
                                                         className="w-12 h-6 px-1 text-center bg-white border border-amber-300 rounded text-xs font-black outline-none focus:ring-2 focus:ring-amber-200" />
                                                     <select value={fr?.periodo || 'semana'} disabled={!fr} onChange={e => cambiarPeriodo(i, rol, e.target.value as 'semana' | 'mes')} title="Periodo"
@@ -363,7 +364,7 @@ export default function ReglasMedicionView() {
                                                     </select>
                                                     {fr?.periodo !== 'mes' && <>
                                                         <span className="text-[10px] text-slate-500">festivo</span>
-                                                        <input type="number" min={0} max={20} value={fr?.festivo ?? ''} placeholder="—" title="En semanas con festivo" disabled={!fr}
+                                                        <InputNumero type="number" min={0} max={20} value={fr?.festivo ?? ''} placeholder="—" title="En semanas con festivo" disabled={!fr}
                                                             onChange={e => cambiarFrecuencia(i, rol, 'festivo', e.target.value)}
                                                             className="w-12 h-6 px-1 text-center bg-white border border-amber-300 rounded text-xs font-black outline-none focus:ring-2 focus:ring-amber-200 disabled:opacity-40" />
                                                     </>}

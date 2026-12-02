@@ -24,6 +24,7 @@ import {
     Loader2
 } from 'lucide-react'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 export interface ConteoItem {
     id: string
@@ -1153,7 +1154,7 @@ export default function InventariosCiclicosPage() {
                                 <label className="text-xs font-bold text-[#324354] block">
                                     Conteo Físico Verificado ({modalConteo.unidad}):
                                 </label>
-                                <input
+                                <InputNumero
                                     type="number"
                                     min="0"
                                     step="any"

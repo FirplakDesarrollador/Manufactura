@@ -9,6 +9,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGri
 import { supabase } from '@/lib/supabase';
 import { PLANTAS_IFI_MANUALES, PlantaIfi } from '@/lib/calidad/ifiGeneral';
 import FiltroPbi, { semanaIso } from '@/components/calidad/FiltroPbi';
+import InputNumero from '@/components/ui/InputNumero'
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
@@ -743,7 +744,7 @@ export default function CalidadGeneralIFI() {
                                     <div key={p.codigo} className="flex items-center gap-3">
                                         <span className="flex-1 text-xs font-bold text-slate-700">{p.nombre} <span className="text-slate-400">({p.codigo})</span></span>
                                         <div className="relative w-28">
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 inputMode="decimal"
                                                 min={0}

@@ -7,6 +7,7 @@ import { setTareaActiva } from '@/lib/supabase/queries/usuarios'
 import { TareaMuebleActiva, TareaMuebleActivaOrden } from '@/types/muebles'
 import ModalReportarDefectoMueble from './ModalReportarDefectoMueble'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface ActiveTaskOverlayProps {
     tarea: TareaMuebleActiva
@@ -366,7 +367,7 @@ export default function ActiveTaskOverlay({ tarea, userEmail, usuarioNombre, onF
                                                 >
                                                     <span className="text-xl font-bold">-</span>
                                                 </button>
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     value={cantidad === 0 ? '' : cantidad}
                                                     placeholder="0"
@@ -440,7 +441,7 @@ export default function ActiveTaskOverlay({ tarea, userEmail, usuarioNombre, onF
                                                                             >
                                                                                 -
                                                                             </button>
-                                                                            <input
+                                                                            <InputNumero
                                                                                 type="number"
                                                                                 min={0}
                                                                                 max={p.cantidad}

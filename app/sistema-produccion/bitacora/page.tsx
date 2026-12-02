@@ -33,6 +33,7 @@ import {
   Legend,
   ReferenceLine
 } from 'recharts'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface Actividad {
   id: string;
@@ -2749,7 +2750,7 @@ export default function BitacoraPage() {
                 </div>
                 <div>
                   <label className="font-bold text-gray-700 uppercase block mb-1">Duración (Minutos) *</label>
-                  <input
+                  <InputNumero
                     type="number"
                     min="1"
                     required

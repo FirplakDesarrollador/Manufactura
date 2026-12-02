@@ -6,6 +6,7 @@ import { Loader2, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { OrdenMueble } from '@/types/muebles'
 import { supabase } from '@/lib/supabase'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Devolver unidades al proceso anterior desde los módulos de Muebles / CEFI (queda en la trazabilidad a su nombre):
 //  - destino 'inspeccion' (desde Digitado): lo que espera digitado vuelve a Inspección → −Inspección.
@@ -69,7 +70,7 @@ export default function DevolverInspeccionMuebles({ orden, usuarioNombre, userEm
                 </div>
                 <label className="block">
                     <span className="block text-[10px] font-black uppercase text-slate-500 mb-1">Cantidad (máx. {maximo} {cfg.desde})</span>
-                    <input type="number" min={1} max={maximo} value={cantidad} disabled={maximo <= 0}
+                    <InputNumero type="number" min={1} max={maximo} value={cantidad} disabled={maximo <= 0}
                         onChange={e => setCantidad(Number(e.target.value))}
                         className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-[#F6F3EE] text-lg font-black text-[#254153] text-center disabled:opacity-50" />
                 </label>

@@ -17,6 +17,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { obtenerCodigoPlanta } from '@/lib/nomenclaturaPlantas';
 import type { PrevistaSemana } from './TurnosSemanales';
+import InputNumero from '@/components/ui/InputNumero'
 
 export type ModalityType = 'PR' | 'NP' | 'PRNP' | 'INACTIVO';
 
@@ -810,7 +811,7 @@ export default function MatrizHorariosTurnos({ technicians: propTechnicians, onT
                 </div>
                 <div>
                   <label className="text-xs font-bold text-gray-700 block mb-1">Capacidad Diaria (Horas):</label>
-                  <input
+                  <InputNumero
                     type="number"
                     step="0.1"
                     value={techFormData.capacidad_horas}

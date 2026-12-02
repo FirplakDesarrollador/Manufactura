@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import { X, Save, Search, Trash2 } from 'lucide-react'
 import ConfirmarBorradoDefecto from './ConfirmarBorradoDefecto'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface DefectoMS {
     id: number
@@ -182,7 +183,7 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
                                                 </div>
                                             </td>
                                             <td className="px-4 py-2 text-center">
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     min="0"
                                                     value={defect.Al_amarilla || 0}
@@ -191,7 +192,7 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
                                                 />
                                             </td>
                                             <td className="px-4 py-2 text-center">
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     min="0"
                                                     value={defect.Al_azul || 0}
@@ -200,7 +201,7 @@ export const DefectsSettingsModal: React.FC<DefectsSettingsModalProps> = ({
                                                 />
                                             </td>
                                             <td className="px-4 py-2 text-center">
-                                                <input
+                                                <InputNumero
                                                     type="number"
                                                     min="0"
                                                     value={defect.Al_roja || 0}

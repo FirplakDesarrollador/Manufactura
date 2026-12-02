@@ -23,6 +23,7 @@ import {
   Building2,
   Eye,
 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 // Arrastrar tarjetas (27/11/2026): con clic sostenido una tarjeta se lleva a otro técnico, a otro día o a Pendientes
 const isoLocal = (v: Date | number | string) => { const d = new Date(v); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
@@ -1316,7 +1317,7 @@ export default function PlannerTecnicosColumnas({
                         </div>
                         <div>
                           <label className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Duración (minutos)</label>
-                          <input type="number" min={5} step={5} value={prevEditForm.durationMinutes || 60}
+                          <InputNumero type="number" min={5} step={5} value={prevEditForm.durationMinutes || 60}
                             onChange={(e) => setPrevEditForm(f => ({ ...f, durationMinutes: parseInt(e.target.value) }))}
                             className="w-full px-3.5 py-2.5 bg-[#F6F3EE] rounded-xl border border-gray-200 text-sm font-bold text-[#324354] focus:outline-none focus:border-[#324354] transition-all"
                           />
@@ -1447,7 +1448,7 @@ export default function PlannerTecnicosColumnas({
                         <div className="grid grid-cols-2 gap-3 mb-3">
                           <label className="block">
                             <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Tiempo asignado (min) <span className="text-red-500">*</span></span>
-                            <input type="number" min={1} value={corrEditForm.duracion_estimada_min ?? ''}
+                            <InputNumero type="number" min={1} value={corrEditForm.duracion_estimada_min ?? ''}
                               onChange={e => setCorrEditForm(f => ({ ...f, duracion_estimada_min: e.target.value ? Number(e.target.value) : null }))}
                               className={`w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border text-xs font-semibold text-[#324354] ${faltaTiempoCorr && !(Number(corrEditForm.duracion_estimada_min) > 0) ? 'border-red-400 ring-2 ring-red-200' : 'border-gray-200'}`} placeholder="Ej. 60" />
                           </label>
@@ -1455,7 +1456,7 @@ export default function PlannerTecnicosColumnas({
                           {corrEditForm.estado === 'Resuelta' && (
                           <label className="block">
                             <span className="text-[9px] font-bold text-gray-500 uppercase tracking-widest block mb-1">Tiempo ejecutado (min){corrEditForm.estado === 'Resuelta' && <span className="text-red-500"> *</span>}</span>
-                            <input type="number" min={1} value={corrEditForm.tiempo_ejecucion_min ?? ''}
+                            <InputNumero type="number" min={1} value={corrEditForm.tiempo_ejecucion_min ?? ''}
                               onChange={e => setCorrEditForm(f => ({ ...f, tiempo_ejecucion_min: e.target.value ? Number(e.target.value) : null }))}
                               className={`w-full px-3 py-2 bg-[#F6F3EE] rounded-xl border text-xs font-semibold text-[#324354] ${faltaTiempoCorr && corrEditForm.estado === 'Resuelta' && !(Number(corrEditForm.tiempo_ejecucion_min) > 0) ? 'border-red-400 ring-2 ring-red-200' : 'border-gray-200'}`} placeholder="Ej. 90" />
                           </label>

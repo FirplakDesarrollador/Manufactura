@@ -15,6 +15,7 @@ import {
   rutaPlanta,
   tamanoControl,
 } from '@/lib/controles-visuales';
+import InputNumero from '@/components/ui/InputNumero'
 
 type Orientacion = 'landscape' | 'portrait';
 
@@ -138,7 +139,7 @@ function ImprimirPliego() {
         <div className="flex flex-wrap items-center gap-4">
           <label className="flex items-center gap-2">
             Copias de cada uno
-            <input
+            <InputNumero
               type="number"
               min={1}
               max={50}

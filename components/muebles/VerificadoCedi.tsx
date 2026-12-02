@@ -6,6 +6,7 @@ import { Loader2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { OrdenMueble } from '@/types/muebles'
 import { supabase } from '@/lib/supabase'
+import InputNumero from '@/components/ui/InputNumero'
 
 // CEDI Muebles / CEFI (27/11/2026): el operario de CEDI marca "Verificado" mientras revisa físicamente la entrega de
 // cada OF y confirma la cantidad. Tabla cedi_verificaciones_muebles (cedi_verificaciones_muebles.sql).
@@ -130,7 +131,7 @@ export function ConfirmarVerificado({ orden, planta, verificado, usuario, onCerr
                 </div>
                 <label className="block">
                     <span className="block text-[10px] font-black uppercase text-slate-500 mb-1">Cantidad verificada ahora</span>
-                    <input type="number" min={1} max={maximo} value={cantidad} onChange={e => setCantidad(Number(e.target.value))}
+                    <InputNumero type="number" min={1} max={maximo} value={cantidad} onChange={e => setCantidad(Number(e.target.value))}
                         className="w-full h-11 px-3 rounded-lg border border-gray-300 bg-[#F6F3EE] text-lg font-black text-[#254153] text-center" />
                 </label>
                 <div className="flex justify-end gap-2 pt-1">

@@ -8,6 +8,7 @@ import {
     CORTES_CALIDAD_MS, CorteCalidadMs, DatosCalidadMs, InformeCalidadMsGuardado, ManualCalidadMs, cargarDatosCalidadMs, cargarInformesCalidadMs,
     armarDefectos, claveDefecto, construirTextoCalidadMs, cortePorHora, guardarInformeCalidadMs, manualCalidadVacio
 } from '@/lib/informe-turno/calidadMs';
+import InputNumero from '@/components/ui/InputNumero'
 
 // Informe de Turno → Calidad MS: reporte hora a hora del supervisor de calidad, armado con los datos de la app de Calidad MS
 export default function FormularioCalidadMs() {
@@ -241,7 +242,7 @@ export default function FormularioCalidadMs() {
                             <div className="flex-1 min-w-[200px]">
                                 <ConSugerencias value={nuevo.nombre} onChange={v => setNuevo(p => ({ ...p, nombre: v }))} opciones={sugerencias} placeholder="Busque un defecto del día o escríbalo…" />
                             </div>
-                            <input type="number" inputMode="numeric" min={1} step={1} value={nuevo.cantidad} onChange={e => setNuevo(p => ({ ...p, cantidad: e.target.value }))}
+                            <InputNumero type="number" inputMode="numeric" min={1} step={1} value={nuevo.cantidad} onChange={e => setNuevo(p => ({ ...p, cantidad: e.target.value }))}
                                 onKeyDown={e => { if (e.key === 'Enter') agregarDefecto(); }} className={`${campo} w-16`} title="Piezas" />
                             <label className="flex items-center gap-1 text-xs font-bold text-[#d14747] cursor-pointer select-none" title="La pieza va a reparación especial">
                                 <input type="checkbox" checked={nuevo.reparacion} onChange={e => setNuevo(p => ({ ...p, reparacion: e.target.checked }))} className="accent-[#d14747]" /> (R)

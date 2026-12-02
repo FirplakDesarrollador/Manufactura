@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import Header from "@/components/opt-sistemica/Header";
+import InputNumero from '@/components/ui/InputNumero'
 
 interface MaquinaEquipo {
   id: number;
@@ -1534,7 +1535,7 @@ export default function MaquinasPage() {
                           </div>
                           <div>
                             <label className="block text-xs font-bold text-[#324354] uppercase mb-1.5">Valor Compra (COP)</label>
-                            <input
+                            <InputNumero
                               type="number"
                               placeholder="Ej. 3500000"
                               value={formData.valor_compra}
@@ -1544,7 +1545,7 @@ export default function MaquinasPage() {
                           </div>
                           <div>
                             <label className="block text-xs font-bold text-[#324354] uppercase mb-1.5">Valor Nuevo de Reposición (COP)</label>
-                            <input
+                            <InputNumero
                               type="number"
                               placeholder="Ej. 3800000"
                               value={formData.valor_nuevo}

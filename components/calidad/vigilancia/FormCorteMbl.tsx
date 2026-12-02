@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface FormCorteMblProps {
     onCancel: () => void;
@@ -93,7 +94,7 @@ export default function FormCorteMbl({ onCancel, onSuccess }: FormCorteMblProps)
                 {/* Velocidad de la Maquina */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-slate-200 focus-within:border-[#0099e5]">
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/2">Velocidad de la Maquina</label>
-                    <input
+                    <InputNumero
                         type="number" step="any" value={velocidadMaquina}
                         onChange={(e) => setVelocidadMaquina(e.target.value)}
                         placeholder=""
@@ -104,7 +105,7 @@ export default function FormCorteMbl({ onCancel, onSuccess }: FormCorteMblProps)
                 {/* Cantidad de Tableros */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 py-1 border-b border-slate-200 focus-within:border-[#0099e5]">
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/2">Cantidad de Tableros (max 4)</label>
-                    <input
+                    <InputNumero
                         type="number" step="1" min="0" max="4" value={cantTableros}
                         onChange={(e) => setCantTableros(e.target.value)}
                         placeholder=""

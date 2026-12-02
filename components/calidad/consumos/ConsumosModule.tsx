@@ -35,6 +35,7 @@ import {
     User,
     Lock
 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface ConsumosModuleProps {
     userEmail?: string;
@@ -813,7 +814,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                         <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 block">
                                             Peso SAP ({procesoConfig.unidad}) *
                                         </label>
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             step="any"
                                             min="0"
@@ -828,7 +829,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                         <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 block">
                                             Peso Real ({procesoConfig.unidad}) *
                                         </label>
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             step="any"
                                             min="0"
@@ -872,7 +873,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                                     <label className="text-[11px] font-bold text-slate-600 uppercase">
                                                         Peso SAP 1 (kg) *
                                                     </label>
-                                                    <input
+                                                    <InputNumero
                                                         type="number"
                                                         step="any"
                                                         min="0"
@@ -887,7 +888,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                                         <label className="text-[11px] font-bold text-slate-600 uppercase">
                                                             Peso Real 1 (kg) *
                                                         </label>
-                                                        <input
+                                                        <InputNumero
                                                             type="number"
                                                             step="any"
                                                             min="0"
@@ -933,7 +934,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                                     <label className="text-[11px] font-bold text-slate-600 uppercase">
                                                         Peso SAP 2 (kg)
                                                     </label>
-                                                    <input
+                                                    <InputNumero
                                                         type="number"
                                                         step="any"
                                                         min="0"
@@ -948,7 +949,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                                         <label className="text-[11px] font-bold text-slate-600 uppercase">
                                                             Peso Real 2 (kg)
                                                         </label>
-                                                        <input
+                                                        <InputNumero
                                                             type="number"
                                                             step="any"
                                                             min="0"
@@ -969,7 +970,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                             <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 block mb-1">
                                                 {tienePieza2Activa ? 'Peso Real Total (Pieza 1 + Pieza 2 en kg) *' : 'Peso Real (kg) *'}
                                             </label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 step="any"
                                                 min="0"
@@ -1063,7 +1064,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                             <label className="text-[11px] font-bold text-slate-600 uppercase">
                                                 Galga Pared (mils)
                                             </label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 step="any"
                                                 value={galgaPared}
@@ -1076,7 +1077,7 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
                                             <label className="text-[11px] font-bold text-slate-600 uppercase">
                                                 Galga Piso (mils)
                                             </label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 step="any"
                                                 value={galgaPiso}

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface FormVaciadoFvProps {
     onCancel: () => void;
@@ -318,7 +319,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión Resina
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presionResina}
@@ -333,7 +334,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión Chopper
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presionChopper}
@@ -348,7 +349,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         % Catalizador
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={porcCatalizador}
@@ -377,7 +378,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Temp. Ambiente
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={tempAmbiente}
@@ -420,7 +421,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Cantidad de Masilla
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={cantidadMasilla}
@@ -435,7 +436,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Peso Resina (15s)
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={pesoResina}
@@ -450,7 +451,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Peso Fibra (15s)
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={pesoFibra}

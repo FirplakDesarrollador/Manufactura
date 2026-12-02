@@ -2,6 +2,7 @@
 
 import { createClient } from '@/lib/supabase/client'
 import { useEffect, useState, useMemo } from 'react'
+import InputNumero from '@/components/ui/InputNumero'
 
 interface SparePart {
     Modified: number
@@ -266,7 +267,7 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                                         <tr key={part.Modified} className="hover:bg-indigo-50/10 transition-colors border-b border-gray-100 last:border-0">
                                             <td className="px-4 py-3 whitespace-nowrap text-center">
                                                 <div className="relative inline-block group">
-                                                    <input
+                                                    <InputNumero
                                                         type="number"
                                                         value={localStocks[part.Modified] || ''}
                                                         disabled={isUpdating}

@@ -31,6 +31,7 @@ import {
     PackageCheck
 } from 'lucide-react'
 import { toast } from 'sonner'
+import InputNumero from '@/components/ui/InputNumero'
 
 // Procesos del Mapa de procesos FV (mismo orden del flujo); una OF está en un proceso si tiene al menos una pieza ahí
 const PROCESOS_FILTRO: { id: string; label: string; etapas: string[] }[] = [
@@ -674,7 +675,7 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
                                     <div className="grid grid-cols-2 gap-4">
                                         <div>
                                             <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">Cantidad</label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={editModal.item.cantidad || 0}
                                                 onChange={(e) => setEditModal({ ...editModal, item: { ...editModal.item, cantidad: parseInt(e.target.value) } })}
@@ -683,7 +684,7 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
                                         </div>
                                         <div>
                                             <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">Saldo</label>
-                                            <input
+                                            <InputNumero
                                                 type="number"
                                                 value={editModal.item.saldo || 0}
                                                 onChange={(e) => setEditModal({ ...editModal, item: { ...editModal.item, saldo: parseInt(e.target.value) } })}
@@ -721,7 +722,7 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
                                     </div>
                                     <div>
                                         <label className="text-[10px] font-black text-slate-400 uppercase mb-1 block">Kilos Vaciados</label>
-                                        <input
+                                        <InputNumero
                                             type="number"
                                             step="0.1"
                                             value={editModal.item.kilos_vaciados || 0}

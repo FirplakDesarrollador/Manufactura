@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { Timer } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 /** "90" → 90; vacío o inválido → null */
 export const minutosValidos = (v: string | number | null | undefined): number | null => {
@@ -36,7 +37,7 @@ export default function TiempoEjecucionInput({ value, onChange, falta, etiqueta,
         <span>{etiqueta || 'Tiempo de Ejecución (minutos)'} <span className="text-[#d14747]">*</span></span>
       </label>
       <div className="flex items-center gap-2">
-        <input
+        <InputNumero
           type="number" inputMode="numeric" min={1} step={1}
           value={value}
           onChange={e => onChange(e.target.value)}

@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import InputNumero from '@/components/ui/InputNumero'
 
 interface FormVaciadoMsProps {
     onCancel: () => void;
@@ -271,7 +272,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Presión
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={presion}
@@ -286,7 +287,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Carga
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={carga}
@@ -301,7 +302,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         % Catalizador
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={porcCatalizador}
@@ -330,7 +331,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Temp. Ambiente
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={tempAmbiente}
@@ -387,7 +388,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Resina Inicial
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={resinaInicial}
@@ -402,7 +403,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Resina Final
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={resinaFinal}
@@ -427,7 +428,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Peso de la Pieza
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={pesoPieza}
@@ -442,7 +443,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         % Resina
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={porcResina}
@@ -464,7 +465,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Kilos por minuto
                     </label>
-                    <input
+                    <InputNumero
                         type="number"
                         step="any"
                         value={kilosMinuto}

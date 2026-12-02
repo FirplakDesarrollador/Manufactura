@@ -8,6 +8,7 @@ import type { EstadisticaDefectoMs } from '@/lib/calidad/msCalidad';
 import PhotoAnnotationEditor from '@/components/mantenimiento/PhotoAnnotationEditor';
 import LiveCameraModal from '@/components/mantenimiento/LiveCameraModal';
 import type { CriterioCalidad } from '@/lib/calidad/criterios';
+import InputNumero from '@/components/ui/InputNumero'
 
 const MAX_FOTOS = 5;
 const STORAGE_BUCKET = 'fichas-media';
@@ -420,7 +421,7 @@ export default function CriterioDetallePanel({
           <div key={a.key} className={`p-3 border-l-4 rounded-xl space-y-0.5 ${a.cls}`}>
             <span className="text-[10px] font-black uppercase">{a.label}</span>
             {editConfig ? (
-              <input
+              <InputNumero
                 type="number"
                 min={0}
                 value={cfgForm[a.key] ?? 0}
