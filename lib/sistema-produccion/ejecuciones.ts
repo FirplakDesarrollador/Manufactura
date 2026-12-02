@@ -25,7 +25,38 @@ export type Ejecucion = { herr: HerrAuto; fecha: string; quien: string; email?: 
 // ejecución; vacía = sin planta. Con varias plantas el cupo cuenta en cada una (el total FIRPLAK lo cuenta una vez).
 // extra: ejecución de más (por encima de lo exigido en el periodo): se muestra como ejecutada, pero no suma al
 // cumplimiento (que no pasa de 100 %)
-export type Cupo = { herr: HerrAuto; persona: string; rol: RolSP; plantas: string[]; fecha: string; ejec: 0 | 1; extra?: boolean }
+// ejec: 1 hecha; 0 no hecha; RECUPERACION (0,5) no hecha a tiempo pero recuperada con una ejecución de más posterior.
+// recuperadaCon: fecha de la ejecución de más que la recuperó; recupera: (en la de más) fecha de la que recuperó.
+// mensual: frecuencia por mes (no entra en la recuperación, que es entre semanas del mismo mes).
+export type Cupo = { herr: HerrAuto; persona: string; rol: RolSP; plantas: string[]; fecha: string; ejec: number; extra?: boolean; recuperadaCon?: string; recupera?: string; mensual?: boolean }
+
+// Recuperación parcial de atrasos (decisión 02/12/2026): cada ejecución de más recupera el 50 % de UNA vez exigida que
+// no se hizo, solo hacia atrás (una semana ya pasada) y dentro del mismo mes. Nunca llega a 100 %: se nota el atraso.
+// Bitácora no aplica (es diaria: no se puede hacer "de más" el mismo día).
+export const RECUPERACION_ATRASO = 0.5
+const HERR_SIN_RECUPERACION: HerrAuto[] = ['BIT']
+
+export function recuperarAtrasos(cupos: Cupo[]): Cupo[] {
+    const grupos = new Map<string, Cupo[]>()
+    cupos.forEach(c => {
+        if (c.mensual || HERR_SIN_RECUPERACION.includes(c.herr)) return
+        const k = `${c.persona}|${c.herr}|${c.fecha.slice(0, 7)}`
+        if (!grupos.has(k)) grupos.set(k, [])
+        grupos.get(k)!.push(c)
+    })
+    grupos.forEach(l => {
+        const faltas = l.filter(c => !c.extra && c.ejec === 0).sort((a, b) => a.fecha.localeCompare(b.fecha))
+        const extras = l.filter(c => c.extra).sort((a, b) => a.fecha.localeCompare(b.fecha))
+        for (const e of extras) {
+            const f = faltas.find(x => !x.recuperadaCon && x.fecha < e.fecha)
+            if (!f) continue
+            f.ejec = RECUPERACION_ATRASO
+            f.recuperadaCon = e.fecha
+            e.recupera = f.fecha
+        }
+    })
+    return cupos
+}
 
 const norm = (s: string | null | undefined) =>
     String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
@@ -192,7 +223,9 @@ export function calcularCupos(ejecuciones: Ejecucion[], reglas: ReglasSP, desde:
                     const fin = isoUtc(new Date(Date.UTC(y, mo, 0)))
                     const enMes = hechas.filter(e => e.fecha.slice(0, 7) === m)
                     const exigidos = fin < hoy ? fr.semana : Math.min(enMes.length, fr.semana)
+                    const antes = cupos.length
                     empujar(herr, nombre, rol, exigidos, enMes, fin < hoy ? fin : hoy, [], plantasP)
+                    for (let i = antes; i < cupos.length; i++) cupos[i].mensual = true
                     m = isoUtc(new Date(Date.UTC(y, mo, 1))).slice(0, 7)
                 }
                 continue
@@ -246,5 +279,6 @@ export function calcularCuposVersiones(ejecuciones: Ejecucion[], versiones: Vers
         cupos.push(...r.cupos)
         sinPersona += r.sinPersona
     })
-    return { cupos, sinPersona }
+    // La recuperación se hace con todos los tramos juntos: un mes que cruza un cambio de reglas se mira completo
+    return { cupos: recuperarAtrasos(cupos), sinPersona }
 }

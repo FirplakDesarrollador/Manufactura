@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   ChevronRight,
+  ChevronLeft,
   Briefcase,
   CalendarDays,
   ChevronsUpDown,
@@ -129,9 +130,11 @@ interface PlannerTecnicosColumnasProps {
   onOpenPreventivoDetail?: (task: MaintenanceTask) => void;
   /** Visor (pestaña Total Tareas): sin reasignar, sin crear, sin abrir ni cerrar órdenes */
   soloLectura?: boolean;
+  /** Órdenes PREV cerradas en los últimos 30 días (todas las personas): sección "Completadas" de cada técnico, igual que Mis Tareas */
+  preventivosCompletados?: MaintenanceTask[];
 }
 
-export type TaskTimeCategory = 'atrasadas' | 'hoy' | 'proximas';
+export type TaskTimeCategory = 'atrasadas' | 'hoy' | 'proximas' | 'completadas';
 
 /** Llave única de una tarjeta preventiva: la orden PREV si la tiene (un plan puede tener varias abiertas), si no el plan */
 export const claveTarea = (t: { id: number; ordenId?: number | null }) => (t.ordenId ? `prev-o${t.ordenId}` : `prev-p${t.id}`);
@@ -184,8 +187,16 @@ export default function PlannerTecnicosColumnas({
   onOpenPreventivoDetail,
   onCambiarFechaCierre,
   soloLectura = false,
+  preventivosCompletados = [],
 }: PlannerTecnicosColumnasProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  // Tablero: flechas para pasar de técnico en técnico (la barra de desplazamiento de abajo queda lejos en pantallas bajas)
+  const tableroRef = React.useRef<HTMLDivElement>(null);
+  const desplazarTablero = (dir: 1 | -1) => {
+    const el = tableroRef.current; if (!el) return;
+    const col = el.firstElementChild as HTMLElement | null;
+    el.scrollBy({ left: dir * ((col?.offsetWidth || 320) + 10), behavior: 'smooth' });
+  };
   // El portal del nivel 3 solo se monta en el navegador (document.body)
   const [montado, setMontado] = useState(false);
   useEffect(() => setMontado(true), []);
@@ -549,6 +560,38 @@ export default function PlannerTecnicosColumnas({
       const prevCount = techItems.filter(i => i.tipo === 'preventivo').length;
       const corrCount = techItems.filter(i => i.tipo === 'correctivo').length;
 
+      // Completadas (últimos 30 días, por fecha de cierre): las mismas que ve el técnico en Mis Tareas
+      const desde30 = new Date(); desde30.setHours(0, 0, 0, 0); desde30.setDate(desde30.getDate() - 30);
+      const completadas: EnrichedTaskCardData[] = [];
+      preventivosCompletados.forEach(t => {
+        if (t.idtecs !== tech.id) return;
+        if (!matchesSearch({ code: `${t.code || t.csvId || ''} ${t.codigoOT || ''}`, title: t.title, maquina: t.maquina, planta: t.planta, tecnico: tech.name })) return;
+        const cierre = parseLocalDate(t.fechaCierre || t.fechaCompromiso || t.fechaApertura || '');
+        const codeStr = t.codigoOT || t.code || t.csvId || `MP-${t.id}`;
+        completadas.push({
+          uniqueKey: `done-${claveTarea(t)}`, tipo: 'preventivo', item: t, category: 'completadas', rawTimestamp: cierre.getTime(),
+          dateLabel: `${cierre.getDate()} ${cierre.toLocaleDateString('es-ES', { month: 'short' })}`, dateStatus: 'today',
+          code: codeStr, cleanCode: codeStr.replace(/^\[+|\]+$/g, '').trim(), codigoOT: t.codigoOT, title: t.title, maquina: t.maquina, planta: t.planta,
+          durationHours: Math.round((((t as any).tiempoEjecucionMin ? (t as any).tiempoEjecucionMin / 60 : t.durationHours) || 0.5) * 10) / 10, currentTechId: tech.id,
+        });
+      });
+      correctiveRecords.forEach((c, cIdx) => {
+        if (c.estado !== 'Resuelta' || !c.tecnico_asignado) return;
+        const n = normalize(c.tecnico_asignado), tn = normalize(tech.name);
+        if (!(n === tn || n.includes(tn) || tn.includes(n))) return;
+        if (!matchesSearch({ code: c.codigo, sintoma: c.sintoma, maquina: c.maquina, planta: c.planta, tecnico: tech.name })) return;
+        const cierre = parseLocalDate(c.fecha_cierre || c.fecha_limite || c.fecha_reporte || '');
+        if (cierre < desde30) return;
+        const codeStr = c.codigo || `CORR-${c.id}`;
+        completadas.push({
+          uniqueKey: `done-corr-${c.codigo || ''}-${c.id}-${cIdx}`, tipo: 'correctivo', item: c, category: 'completadas', rawTimestamp: cierre.getTime(),
+          dateLabel: `${cierre.getDate()} ${cierre.toLocaleDateString('es-ES', { month: 'short' })}`, dateStatus: 'today',
+          code: codeStr, cleanCode: codeStr.replace(/^\[+|\]+$/g, '').trim(), title: c.sintoma, maquina: c.maquina, planta: c.planta,
+          durationHours: c.duracion_estimada_min ? c.duracion_estimada_min / 60 : 0.5, prioridad: c.prioridad, currentTechId: tech.id,
+        });
+      });
+      completadas.sort((a, b) => b.rawTimestamp - a.rawTimestamp);
+
       // Carga del día: se calcula ÚNICAMENTE con las órdenes asignadas a "Hoy"
       const activeWorkloadHours = hoy.reduce((sum, i) => sum + i.durationHours, 0);
       const totalHoras = Math.round(activeWorkloadHours * 10) / 10;
@@ -563,6 +606,7 @@ export default function PlannerTecnicosColumnas({
         atrasadas,
         hoy,
         proximas,
+        completadas,
         prevCount,
         corrCount,
         totalCount: techItems.length,
@@ -580,7 +624,7 @@ export default function PlannerTecnicosColumnas({
       }
       return a.tech.name.localeCompare(b.tech.name, 'es', { sensitivity: 'base' });
     });
-  }, [allValidTechs, tasks, correctiveRecords, searchQuery]);
+  }, [allValidTechs, tasks, correctiveRecords, searchQuery, preventivosCompletados]);
 
   // Overall stats
   const totalOrdersAssigned = useMemo(() => {
@@ -803,23 +847,7 @@ export default function PlannerTecnicosColumnas({
           </div>
           )}
 
-          {/* Right Group: Status Indicators Row (Compact & Cleaned) */}
-          <div className="hidden lg:flex flex-row items-center gap-1.5 text-[11px] text-gray-600 shrink-0 flex-nowrap whitespace-nowrap">
-            <span className="flex items-center gap-1 font-medium bg-[#F6F3EE] px-2 py-0.5 rounded-lg border border-[#e2ded5] whitespace-nowrap">
-              <Users className="w-3 h-3 text-[#324354]" />
-              <strong className="text-[#324354]">{techColumnsData.filter(t => !t.isInactive).length}</strong> Técnicos Activos
-            </span>
-            <span className="text-gray-300">|</span>
-            <span className="flex items-center gap-1 text-emerald-800 font-medium bg-emerald-50/80 px-2 py-0.5 rounded-lg border border-emerald-200 whitespace-nowrap">
-              <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-              <strong className="text-emerald-800">{totalOrdersAssigned}</strong> OT Asignadas
-            </span>
-            <span className="text-gray-300">|</span>
-            <span className="flex items-center gap-1 text-amber-900 font-medium bg-amber-50/80 px-2 py-0.5 rounded-lg border border-amber-200 whitespace-nowrap">
-              <Clock className="w-3 h-3 text-amber-600" />
-              <strong className="text-amber-900">{unassignedData.totalCount}</strong> Pendientes por Asignar <span className="text-amber-700">({unassignedData.totalHours}h)</span>
-            </span>
-          </div>
+          {/* (02/12/2026) Se quitaron Técnicos Activos / OT Asignadas / Pendientes por Asignar: el resumen de ejecución va en la pestaña Novedades */}
 
         </div>
       </div>,
@@ -830,7 +858,17 @@ export default function PlannerTecnicosColumnas({
       {/* HORIZONTAL PLANNER BOARD COLUMNS (WITH COLLAPSIBLE SUBTITLE ACCORDIONS) */}
       {/* --------------------------------------------------------------------- */}
       <ArrastreCtx.Provider value={ctxArrastre}>
-      <div className="flex gap-2.5 overflow-x-auto pb-4 pt-1 items-start select-none scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x snap-mandatory sm:snap-none">
+      <div className="relative group/tablero">
+      {/* Flechas a los lados del tablero, a media altura: siempre a la vista */}
+      <button type="button" onClick={() => desplazarTablero(-1)} title="Técnicos anteriores"
+        className="hidden sm:flex absolute left-1 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-[#324354]/85 hover:bg-[#324354] text-white items-center justify-center shadow-lg">
+        <ChevronLeft className="w-5 h-5" />
+      </button>
+      <button type="button" onClick={() => desplazarTablero(1)} title="Siguientes técnicos"
+        className="hidden sm:flex absolute right-1 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-[#324354]/85 hover:bg-[#324354] text-white items-center justify-center shadow-lg">
+        <ChevronRight className="w-5 h-5" />
+      </button>
+      <div ref={tableroRef} className="flex gap-2.5 overflow-x-auto pb-2 pt-1 items-start select-none scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x snap-mandatory sm:snap-none">
         
         {/* =================================================================== */}
         {/* COLUMN 1: PENDIENTES POR ASIGNAR (UNASSIGNED POOL) */}
@@ -838,7 +876,7 @@ export default function PlannerTecnicosColumnas({
         <div
           {...zonaColumna('9999')}
           className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col rounded-2xl border-2 border-dashed border-amber-300 overflow-hidden shadow-2xs transition-shadow ${arrastre && colSobre === '9999' ? 'ring-4 ring-amber-300/70' : ''}`}
-          style={{ height: isSubHeaderOpen ? 'calc(100vh - 150px)' : 'calc(100vh - 110px)' }}
+          style={{ height: isSubHeaderOpen ? 'calc(100dvh - 190px)' : 'calc(100dvh - 150px)' }}
         >
           
           {/* Column Header - fixed at top, cards scroll below */}
@@ -953,7 +991,7 @@ export default function PlannerTecnicosColumnas({
         {/* =================================================================== */}
         {/* COLUMNS 2..N: EACH TECHNICIAN COLUMN (ORDERED BY ATRASADAS DESC, INACTIVES LAST) */}
         {/* =================================================================== */}
-        {techColumnsData.map(({ tech, palette, isInactive, atrasadas, hoy, proximas, prevCount, corrCount, totalCount, totalHoras, capacityBase, pctCarga }) => {
+        {techColumnsData.map(({ tech, palette, isInactive, atrasadas, hoy, proximas, completadas, prevCount, corrCount, totalCount, totalHoras, capacityBase, pctCarga }) => {
           
           let semaforoBadgeClass = 'bg-[#59a96a] text-white';
           let progressBarClass = 'bg-[#59a96a]';
@@ -977,7 +1015,7 @@ export default function PlannerTecnicosColumnas({
               className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col ${palette.border} border rounded-2xl overflow-hidden shadow-2xs ${
                 isInactive ? 'opacity-85 hover:opacity-100 transition-opacity' : ''
               } ${arrastre && colSobre === String(tech.id) ? 'ring-4 ring-[#324354]/30' : ''}`}
-              style={{ height: isSubHeaderOpen ? 'calc(100vh - 150px)' : 'calc(100vh - 110px)' }}
+              style={{ height: isSubHeaderOpen ? 'calc(100dvh - 190px)' : 'calc(100dvh - 150px)' }}
             >
               
               {/* Column Header - fixed at top */}
@@ -1076,7 +1114,7 @@ export default function PlannerTecnicosColumnas({
 
               {/* Cards body — internal scroll */}
               <div className="flex-1 overflow-y-auto p-2 flex flex-col gap-2 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-                {totalCount === 0 ? (
+                {totalCount === 0 && completadas.length === 0 ? (
                   <div className="py-8 px-2 bg-white rounded-2xl border border-slate-200 text-center flex flex-col items-center justify-center gap-1 text-gray-400">
                     <Briefcase className="w-5 h-5 text-gray-300" />
                     <p className="text-[10px] font-medium text-gray-400">Sin tareas asignadas</p>
@@ -1145,6 +1183,25 @@ export default function PlannerTecnicosColumnas({
                         techDestino={String(tech.id)}
                       />
                     )}
+
+                    {/* 4. COMPLETADAS (últimos 30 días) - igual que en Mis Tareas; solo consulta (no se reasignan) */}
+                    {completadas.length > 0 && (
+                      <TaskGroupSection
+                        soloLectura
+                        title="Completadas"
+                        count={completadas.length}
+                        variant="completadas"
+                        items={completadas}
+                        technicians={technicians}
+                        isOpen={isSectionOpen(`tech-${tech.id}-completadas`)}
+                        onToggle={() => toggleSection(`tech-${tech.id}-completadas`)}
+                        capacidadDia={capacityBase}
+                        animatingCardId={animatingCardId}
+                        onReassignTask={handleTaskReassign}
+                        onReassignCorrectivo={handleCorrectivoReassign}
+                        onOpenDetail={(tipo, item) => handleOpenEdit(tipo, item)}
+                      />
+                    )}
                   </>
                 )}
               </div>
@@ -1153,6 +1210,7 @@ export default function PlannerTecnicosColumnas({
           );
         })}
 
+      </div>
       </div>
       </ArrastreCtx.Provider>
 
@@ -1503,7 +1561,7 @@ export default function PlannerTecnicosColumnas({
 interface TaskGroupSectionProps {
   title: 'Atrasadas' | 'Hoy' | 'Próximas' | string;
   count: number;
-  variant: 'atrasadas' | 'hoy' | 'proximas';
+  variant: 'atrasadas' | 'hoy' | 'proximas' | 'completadas';
   items: EnrichedTaskCardData[];
   technicians: Technician[];
   isOpen: boolean;
@@ -1545,7 +1603,7 @@ function TaskGroupSection({
   }
   const resaltaDia = (iso: string) => !!ctx?.arrastre && ctx.diaSobre === `${techDestino}|${iso}`
   // Próximas (27/11/2026): las tarjetas se separan por día con una línea que muestra la carga de ese día
-  const porDia = variant === 'proximas'
+  const porDia = (variant === 'proximas' || variant === 'completadas')
     ? items.reduce<{ clave: string; fecha: Date; items: EnrichedTaskCardData[]; horas: number }[]>((grupos, it) => {
         const d = new Date(it.rawTimestamp); d.setHours(0, 0, 0, 0)
         const clave = String(d.getTime())
@@ -1553,7 +1611,7 @@ function TaskGroupSection({
         if (!g) { g = { clave, fecha: d, items: [], horas: 0 }; grupos.push(g) }
         g.items.push(it); g.horas += it.durationHours || 0
         return grupos
-      }, []).sort((a, b) => a.fecha.getTime() - b.fecha.getTime())
+      }, []).sort((a, b) => variant === 'completadas' ? b.fecha.getTime() - a.fecha.getTime() : a.fecha.getTime() - b.fecha.getTime())
     : null
   // Horas de mantenimiento de la sección y su % de carga: Atrasadas y Hoy contra un día del técnico; Próximas contra
   // los días que abarca
@@ -1577,6 +1635,11 @@ function TaskGroupSection({
       badge: 'bg-sky-600 text-white',
       icon: '📅'
     },
+    completadas: {
+      bg: 'bg-slate-50/90 hover:bg-slate-100/90 text-slate-700 border-slate-200',
+      badge: 'bg-slate-500 text-white',
+      icon: '✅'
+    },
   }[variant];
 
   const hoyIsoSec = isoLocal(new Date())
@@ -1596,12 +1659,18 @@ function TaskGroupSection({
           <span className="text-[10.5px] font-bold tracking-tight truncate">
             {title} ({count})
           </span>
+          {variant === 'completadas' ? (
+            <span className="text-[9.5px] font-black whitespace-nowrap px-1.5 rounded-md bg-white/70 text-[#324354]" title="Últimos 30 días, por fecha de cierre">
+              {horasSeccion.toFixed(1)}h · 30 días
+            </span>
+          ) : (
           <span className={`text-[9.5px] font-black whitespace-nowrap px-1.5 rounded-md bg-white/70 ${pctSeccion > 100 ? 'text-rose-700' : pctSeccion >= 85 ? 'text-amber-700' : 'text-[#324354]'}`}
             title={variant === 'proximas'
               ? `${horasSeccion.toFixed(1)} h de mantenimiento en ${diasSeccion} día(s): ${pctSeccion}% de ${(capacidadDia * diasSeccion).toFixed(1)} h`
               : `${horasSeccion.toFixed(1)} h de mantenimiento: ${pctSeccion}% de un día (${capacidadDia} h)`}>
             {horasSeccion.toFixed(1)}h · {pctSeccion}%
           </span>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -1631,10 +1700,15 @@ function TaskGroupSection({
                   <span className="text-[9.5px] font-black uppercase tracking-wide text-[#324354] whitespace-nowrap">
                     {g.fecha.toLocaleDateString('es-CO', { weekday: 'short' }).replace('.', '')} {g.fecha.getDate()} {g.fecha.toLocaleDateString('es-CO', { month: 'short' }).replace('.', '')}
                   </span>
+                  {variant === 'completadas' ? (<>
+                    <div className="flex-1 h-px bg-slate-200 min-w-[30px]" />
+                    <span className="text-[9.5px] font-black whitespace-nowrap text-slate-600">{g.items.length} · {g.horas.toFixed(1)}h</span>
+                  </>) : (<>
                   <div className="flex-1 h-1.5 rounded-full bg-slate-200 overflow-hidden min-w-[30px]">
                     <div className={`h-full ${color}`} style={{ width: `${Math.min(100, pct)}%` }} />
                   </div>
                   <span className={`text-[9.5px] font-black whitespace-nowrap ${texto}`}>{pct}% ({g.horas.toFixed(1)}h)</span>
+                  </>)}
                 </div>
                 {g.items.map(cardData => (
             <MaintenanceCard

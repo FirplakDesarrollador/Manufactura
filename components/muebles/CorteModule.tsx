@@ -182,6 +182,9 @@ export default function CorteModule({ userEmail, turno, usuarioNombre, plantaMue
                                     <p className="text-sm font-black text-gray-900">{selectedOrdenes.length} orden{selectedOrdenes.length === 1 ? '' : 'es'} seleccionada{selectedOrdenes.length === 1 ? '' : 's'}</p>
                                     <p className="text-[10px] text-gray-400 font-bold uppercase">
                                         Total disponible: {selectedOrdenes.reduce((sum, item) => sum + (item.por_cortar || 0), 0)} piezas
+                                        {selectedOrdenes.some(item => (item.reponer_corte || 0) > 0) && (
+                                            <span className="text-red-600"> · a reponer: {selectedOrdenes.reduce((sum, item) => sum + (item.reponer_corte || 0), 0)}</span>
+                                        )}
                                     </p>
                                 </div>
                             </div>

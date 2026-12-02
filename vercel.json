@@ -47,6 +47,10 @@
     {
       "path": "/api/cron/sku-sap-ms",
       "schedule": "0 12 * * 1"
+    },
+    {
+      "path": "/api/cron/mant-resumen-diario",
+      "schedule": "0 11 * * *"
     }
   ]
 }

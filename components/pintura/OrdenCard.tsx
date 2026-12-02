@@ -156,15 +156,17 @@ export default function OrdenCard({ orden, isActive, onClick, moldes, planta, co
                 : (planta === 'fv' ? 'bg-white border-[#e2ded5] hover:bg-[#F6F3EE]/60' : 'bg-white border-gray-300 hover:bg-gray-50')
                 }`}
         >
-            {isExcedido && (
-                <div className="absolute -top-2.5 right-4 bg-red-600 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full shadow flex items-center gap-1 z-10">
-                    <AlertTriangle size={12} />
-                    ¡Alerta: Suma en etapas ({sumEtapas}) excede cantidad ({cantidadTotal})!
-                </div>
-            )}
             {/* Left Section: Basic Info */}
             <div className={`w-full ${planta === 'fv' ? 'lg:w-[42%]' : 'lg:w-[28%]'} lg:pr-2 lg:border-r ${planta === 'fv' ? 'border-[#e2ded5]' : 'border-gray-300'} flex flex-col justify-between min-w-0`}>
                 <div className="min-w-0">
+                    {/* Alerta dentro de la tarjeta (antes sobresalía por arriba y la cortaban los contenedores con overflow) */}
+                    {isExcedido && (
+                        <div className="mb-1 w-fit max-w-full bg-red-600 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full shadow flex items-center gap-1"
+                            title="La suma de las piezas en las etapas es mayor que la cantidad de la OF: revise la trazabilidad">
+                            <AlertTriangle size={12} className="shrink-0" />
+                            <span className="truncate">Alerta: etapas suman {sumEtapas} y la OF es de {cantidadTotal}</span>
+                        </div>
+                    )}
                     {/* FV: la descripción del producto y el SKU van arriba y resaltados */}
                     {planta === 'fv' ? (
                         // FV: 2 renglones en paralelo, a la izquierda OF y Pedido, a la derecha la descripción (resaltada) y el SKU

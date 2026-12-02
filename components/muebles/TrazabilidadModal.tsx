@@ -1,9 +1,9 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { OrdenMueble, TareaMuebleActiva } from '@/types/muebles'
-import { X, Copy, MinusSquare, PlusSquare, AlertTriangle, Send, Loader2 } from 'lucide-react'
-import { registrarTrazabilidadMueble } from '@/lib/supabase/queries/muebles'
+import { OrdenMueble, TareaMuebleActiva, ReposicionMueble } from '@/types/muebles'
+import { X, Copy, MinusSquare, PlusSquare, AlertTriangle, Send, Loader2, RotateCcw } from 'lucide-react'
+import { registrarTrazabilidadMueble, getReposicionesPendientes, avanzarReposiciones } from '@/lib/supabase/queries/muebles'
 import { toast } from 'sonner'
 
 interface TrazabilidadModalProps {
@@ -45,6 +45,42 @@ export default function TrazabilidadModal({
         [orden, ordenes]
     )
 
+    // Reposiciones (piezas sueltas a rehacer) pendientes en esta etapa: se registran aparte, pieza por pieza, porque
+    // no son muebles completos (antes no había cómo registrarlas y quedaban pegadas en "Piezas a reponer")
+    const etapaRepo = proceso === 'Corte' ? 'Corte' : proceso === 'Enchape' ? 'Enchape' : (proceso === 'Inspeccion' || proceso === 'Inspección') ? 'Inspeccion' : null
+    const repoEnEtapa = etapaRepo === 'Corte' ? (orden.reponer_corte || 0) : etapaRepo === 'Enchape' ? (orden.reponer_enchape || 0) : etapaRepo === 'Inspeccion' ? (orden.reponer_inspeccion || 0) : 0
+    const [reposiciones, setReposiciones] = useState<ReposicionMueble[]>([])
+    const [repoSel, setRepoSel] = useState<Set<number>>(new Set())
+    const [repoGuardando, setRepoGuardando] = useState(false)
+    useEffect(() => {
+        if (!isOpen || !etapaRepo || ordenesSeleccionadas.length > 1 || repoEnEtapa <= 0) { setReposiciones([]); setRepoSel(new Set()); return }
+        let vivo = true
+        getReposicionesPendientes(orden.orden_fabricacion, etapaRepo)
+            .then(l => { if (vivo) { setReposiciones(l); setRepoSel(new Set(l.map(r => r.id))) } })
+            .catch(e => { console.error('Reposiciones:', e); if (vivo) toast.error('No se pudieron cargar las piezas a reponer') })
+        return () => { vivo = false }
+    }, [isOpen, etapaRepo, orden.orden_fabricacion, ordenesSeleccionadas.length, repoEnEtapa])
+
+    const registrarReposiciones = async () => {
+        if (!etapaRepo || repoSel.size === 0) return
+        setRepoGuardando(true)
+        try {
+            const movidas = await avanzarReposiciones([...repoSel], etapaRepo)
+            if (movidas === 0) {
+                toast.error('No se registró ninguna pieza: puede que no tenga permiso para actualizar reposiciones o que ya se hayan registrado')
+                return
+            }
+            toast.success(`${movidas} pieza${movidas === 1 ? '' : 's'} de reposición registrada${movidas === 1 ? '' : 's'} en ${proceso}`)
+            onSuccess()
+            onClose()
+        } catch (e: any) {
+            console.error('Error registrando reposición:', e)
+            toast.error(`Error al registrar la reposición: ${e?.message || e}`)
+        } finally {
+            setRepoGuardando(false)
+        }
+    }
+
     const validateQuantity = React.useCallback((val: number) => {
         let error = null
         let avail = 0
@@ -54,11 +90,11 @@ export default function TrazabilidadModal({
                 avail = ordenesSeleccionadas.reduce((sum, item) => sum + (item.por_cortar || 0), 0)
                 break
             case 'Enchape':
-                avail = ordenesSeleccionadas.reduce((sum, item) => sum + (item.corte || 0) + (item.reponer_enchape || 0), 0)
+                avail = ordenesSeleccionadas.reduce((sum, item) => sum + (item.corte || 0), 0)
                 break
             case 'Inspeccion':
             case 'Inspección':
-                avail = ordenesSeleccionadas.reduce((sum, item) => sum + (item.enchape || 0) + (item.reponer_inspeccion || 0), 0)
+                avail = ordenesSeleccionadas.reduce((sum, item) => sum + (item.enchape || 0), 0)
                 break
             case 'Empaque':
                 avail = ordenesSeleccionadas.reduce((sum, item) => sum + (item.inspeccion || 0), 0)
@@ -137,10 +173,10 @@ export default function TrazabilidadModal({
                     const cantItem = proceso === 'Corte'
                         ? (item.por_cortar || 0)
                         : proceso === 'Enchape'
-                        ? ((item.corte || 0) + (item.reponer_enchape || 0))
+                        ? (item.corte || 0)
                         : proceso === 'Empaque'
                         ? (item.inspeccion || 0)
-                        : ((item.enchape || 0) + (item.reponer_inspeccion || 0))
+                        : (item.enchape || 0)
                     if (cantItem > 0) {
                         await registrarTrazabilidadMueble({
                             orden_fabricacion: item.orden_fabricacion,
@@ -254,10 +290,10 @@ export default function TrazabilidadModal({
                                                 {proceso === 'Corte'
                                                     ? (item.por_cortar || 0)
                                                     : proceso === 'Enchape'
-                                                    ? ((item.corte || 0) + (item.reponer_enchape || 0))
+                                                    ? (item.corte || 0)
                                                     : proceso === 'Empaque'
                                                     ? (item.inspeccion || 0)
-                                                    : ((item.enchape || 0) + (item.reponer_inspeccion || 0))} disp.
+                                                    : (item.enchape || 0)} disp.
                                             </span>
                                         </div>
                                         <p className="text-gray-500 font-bold text-[10px] uppercase leading-tight mt-1 line-clamp-2">
@@ -276,6 +312,32 @@ export default function TrazabilidadModal({
                             </p>
                         )}
 
+                        {reposiciones.length > 0 && (
+                            <div className="w-full rounded-2xl border-2 border-red-200 bg-red-50 p-3 space-y-2">
+                                <p className="text-[11px] font-black text-red-700 uppercase tracking-wider flex items-center gap-1.5">
+                                    <RotateCcw size={14} /> Piezas a reponer en {proceso} · {reposiciones.length}
+                                </p>
+                                <div className="max-h-40 overflow-y-auto space-y-1">
+                                    {reposiciones.map(r => (
+                                        <label key={r.id} className="flex items-start gap-2 bg-white rounded-lg border border-red-100 px-2 py-1.5 cursor-pointer">
+                                            <input type="checkbox" className="mt-0.5 accent-red-600" checked={repoSel.has(r.id)}
+                                                onChange={() => setRepoSel(prev => { const n = new Set(prev); if (n.has(r.id)) n.delete(r.id); else n.add(r.id); return n })} />
+                                            <span className="text-[11px] leading-tight">
+                                                <span className="font-black text-gray-800">{r.componente || 'Pieza'}</span>
+                                                {r.defecto_nombre && <span className="text-gray-500"> · {r.defecto_nombre}</span>}
+                                            </span>
+                                        </label>
+                                    ))}
+                                </div>
+                                <button type="button" onClick={registrarReposiciones} disabled={repoGuardando || repoSel.size === 0}
+                                    className="w-full h-11 rounded-xl flex items-center justify-center gap-2 font-black text-white text-xs uppercase bg-red-600 hover:bg-red-700 disabled:bg-red-300 shadow">
+                                    {repoGuardando ? <Loader2 className="animate-spin" size={18} /> : <><Send size={16} /> Registrar reposición en {proceso} ({repoSel.size})</>}
+                                </button>
+                                <p className="text-[10px] text-red-700/80 leading-tight">Pasan a {etapaRepo === 'Corte' ? 'Enchape' : etapaRepo === 'Enchape' ? 'Inspección' : 'terminadas (la reposición queda cerrada)'}.</p>
+                            </div>
+                        )}
+
+                        {!(reposiciones.length > 0 && available === 0) && (<>
                         <div className="flex justify-center gap-8 w-full border-y border-gray-100 py-3">
                             <div className="text-center">
                                 <span className="text-blue-500 text-[10px] font-bold uppercase block tracking-wider">
@@ -322,9 +384,10 @@ export default function TrazabilidadModal({
                                 </button>
                             </div>
                         )}
+                        </>)}
 
                         <div className="w-full">
-                            {validationError ? (
+                            {reposiciones.length > 0 && available === 0 ? null : validationError ? (
                                 <div className="bg-orange-500 rounded-2xl p-4 flex flex-col items-center gap-3 animate-in fade-in zoom-in duration-300">
                                     <AlertTriangle size={32} className="text-white" />
                                     <p className="text-white text-center font-bold leading-tight text-sm uppercase">{validationError}</p>

@@ -86,6 +86,8 @@ import MatrizHorariosTurnos from '@/components/mantenimiento/MatrizHorariosTurno
 import TurnosSemanales, { type PrevistaSemana } from '@/components/mantenimiento/TurnosSemanales';
 import EspecialidadesTecnicos from '@/components/mantenimiento/EspecialidadesTecnicos';
 import TecnicosMantenimientoPanel from '@/components/mantenimiento/TecnicosMantenimientoPanel';
+import ResumenDiarioMantenimiento from '@/components/mantenimiento/ResumenDiarioMantenimiento';
+import { BellRing } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { descargarHojaDeVidaEquipo } from '@/lib/mantenimiento/hojaDeVidaEquipo';
 import RelacionadosMaquina from '@/components/mantenimiento/RelacionadosMaquina';
@@ -328,7 +330,7 @@ interface CorrectiveRecord {
   tiempo_ejecucion_min?: number | null;
 }
 
-type TabType = 'planificador' | 'tecnico' | 'total_tareas' | 'preventivo' | 'correctivo' | 'historial' | 'configuracion' | 'indicadores' | 'maquinas' | 'turnos';
+type TabType = 'planificador' | 'novedades' | 'tecnico' | 'total_tareas' | 'preventivo' | 'correctivo' | 'historial' | 'configuracion' | 'indicadores' | 'maquinas' | 'turnos';
 
 const DAILY_CAPACITY_LIMIT = 7.2;
 
@@ -1110,7 +1112,7 @@ export default function GestionMantenimientoPage() {
         const rol = String(u?.rol || '').toLowerCase();
         const gm = (u?.permisos as Record<string, unknown> | null)?.gestor_mantenimiento;
         const MAPA: Record<string, TabType[]> = {
-          planificador: ['planificador'], mis_tareas: ['tecnico', 'total_tareas'], total_tareas: ['total_tareas'], preventivo: ['preventivo'], ordenes_trabajo: ['historial', 'correctivo'],
+          planificador: ['planificador', 'novedades'], mis_tareas: ['tecnico', 'total_tareas'], total_tareas: ['total_tareas'], preventivo: ['preventivo'], ordenes_trabajo: ['historial', 'correctivo'],
           indicadores: ['indicadores'], maquinas: ['maquinas'], maquinas_editar: ['maquinas'], configuracion: ['configuracion'],
         };
         const marcadas = gm && typeof gm === 'object' ? Object.entries(gm as Record<string, boolean>).filter(([, v]) => v).map(([k]) => k) : [];
@@ -2142,7 +2144,7 @@ export default function GestionMantenimientoPage() {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const rawParam = (params.get('tab') || '').toLowerCase();
-      const validTabs: TabType[] = ['planificador', 'tecnico', 'total_tareas', 'preventivo', 'correctivo', 'historial', 'configuracion', 'indicadores', 'maquinas', 'turnos'];
+      const validTabs: TabType[] = ['planificador', 'novedades', 'tecnico', 'total_tareas', 'preventivo', 'correctivo', 'historial', 'configuracion', 'indicadores', 'maquinas', 'turnos'];
       if (rawParam && validTabs.includes(rawParam as TabType)) {
         setActiveTab(rawParam === 'correctivo' ? 'historial' : rawParam === 'turnos' ? 'configuracion' : (rawParam as TabType));
       }
@@ -6255,6 +6257,45 @@ export default function GestionMantenimientoPage() {
     );
   }, [ordenesCompletadasTec, tasks, portalSearchQuery]);
 
+  // Completadas de TODOS los técnicos (últimos 30 días) para el Planificador y Total Tareas: cada columna muestra las
+  // mismas Completadas que el técnico ve en Mis Tareas
+  const [ordenesCompletadasTodas, setOrdenesCompletadasTodas] = useState<any[]>([]);
+  const recargaCompletadasTodas = ordenesPlanAbiertas.length;
+  useEffect(() => {
+    if (activeTab !== 'planificador' && activeTab !== 'total_tareas') return;
+    let vivo = true;
+    const desde = new Date(); desde.setDate(desde.getDate() - 30);
+    supabase.from('mantenimiento_ordenes')
+      .select('id, id_plan_preventivo, codigo, titulo, estado, planta, id_tecnico, fecha_programada, fecha_apertura, fecha_cierre, comentarios_ejecucion, fotos_despues, tiempo_ejecucion_min, duracion_estimada_min')
+      .eq('estado', 'Completado').not('id_plan_preventivo', 'is', null).not('id_tecnico', 'is', null).ilike('codigo', 'PREV-%')
+      .gte('fecha_cierre', desde.toISOString().slice(0, 10))
+      .order('fecha_cierre', { ascending: false }).limit(3000)
+      .then(({ data, error }) => {
+        if (!vivo) return;
+        if (error) { console.warn('No se pudieron leer las órdenes completadas:', error); return; }
+        setOrdenesCompletadasTodas(data || []);
+      });
+    return () => { vivo = false; };
+  }, [activeTab, recargaCompletadasTodas]);
+  const preventivosCompletadosTodos = useMemo(() => {
+    const porId = new Map(tasks.map(t => [t.id, t]));
+    const lista: MaintenanceTask[] = [];
+    ordenesCompletadasTodas.forEach(o => {
+      const t = porId.get(o.id_plan_preventivo);
+      if (!t) return;
+      const sep = separarNotaSistema(o);
+      lista.push({
+        ...t, ordenId: o.id, codigoOT: o.codigo || null, idtecs: o.id_tecnico || t.idtecs, status: 'Completado',
+        observations: sep.obs, notaSistema: sep.nota,
+        fechaApertura: o.fecha_apertura || o.fecha_programada || null, fechaCierre: o.fecha_cierre || null,
+        fechaCompromiso: o.fecha_cierre || o.fecha_programada || null,
+        fotos: Array.isArray(o.fotos_despues) ? o.fotos_despues : [], tiempoEjecucionMin: o.tiempo_ejecucion_min ?? null,
+        planta: o.planta || t.planta, errors: t.errors.filter(e => e !== 'frecuencia_insuficiente'),
+      });
+    });
+    return lista;
+  }, [ordenesCompletadasTodas, tasks]);
+
   const filteredPortalTechTasks = useMemo(() => {
     if (!portalSearchQuery.trim()) return portalTechTasks;
     const q = normalize(portalSearchQuery);
@@ -6424,6 +6465,8 @@ export default function GestionMantenimientoPage() {
 
       const isCompleted = c.estado === 'Resuelta';
       const cierreCorr = isCompleted ? parseLocalDateWithoutTimezoneShift(c.fecha_cierre || c.fecha_limite || c.fecha_reporte) : null;
+      // Completadas: últimos 30 días (igual que las preventivas y que la columna del técnico en el Planificador)
+      if (isCompleted) { const d30 = new Date(); d30.setHours(0, 0, 0, 0); d30.setDate(d30.getDate() - 30); if (cierreCorr && cierreCorr < d30) return; }
       const item: EnrichedPortalItem = {
         id: `corr_${c.codigo || c.id}_${cIdx}`,
         type: 'correctivo',
@@ -6553,8 +6596,9 @@ export default function GestionMantenimientoPage() {
       pctCumplimiento: total > 0 ? Math.round((completadasCount / total) * 100) : 0,
       totalHorasEst: Number(portalTechTasks.reduce((acc, t) => acc + (t.durationHours || 0), 0).toFixed(1)),
       horasCompletadas: Number(portalTechTasks.filter(t => t.status === 'Completado').reduce((acc, t) => acc + (t.durationHours || 0), 0).toFixed(1)),
-      totalPreventivos: portalTechTasks.length,
-      totalCorrectivos: portalTechCorrectivos.length,
+      // Abiertas (igual que el Planificador): las cerradas se ven en Completadas
+      totalPreventivos: portalTechTasks.filter(t => t.status !== 'Completado').length,
+      totalCorrectivos: portalTechCorrectivos.filter(c => c.estado !== 'Resuelta').length,
       preventivosCompletados: compTasks,
       correctivosResueltos: compCorrs,
       prevAtrasadas,
@@ -6681,9 +6725,31 @@ export default function GestionMantenimientoPage() {
     );
   };
 
+  // Novedades: círculo con las novedades (altas y medias) del último resumen diario que el usuario aún no ha visto
+  const [novedadesPendientes, setNovedadesPendientes] = useState(0);
+  const ultimoResumenRef = useRef<string | null>(null);
+  useEffect(() => {
+    supabase.from('mant_resumen_diario').select('fecha, datos').order('fecha', { ascending: false }).limit(1).maybeSingle()
+      .then(({ data, error }) => {
+        if (error || !data) return;
+        ultimoResumenRef.current = data.fecha;
+        let visto = '';
+        try { visto = localStorage.getItem('mant_novedades_vistas') || ''; } catch { /* sin almacenamiento */ }
+        const n = ((data.datos as any)?.novedades || []).filter((x: any) => x.nivel !== 'info').length;
+        setNovedadesPendientes(visto >= data.fecha || activeTab === 'novedades' ? 0 : n);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (activeTab !== 'novedades') return;
+    setNovedadesPendientes(0);
+    try { if (ultimoResumenRef.current) localStorage.setItem('mant_novedades_vistas', ultimoResumenRef.current); } catch { /* sin almacenamiento */ }
+  }, [activeTab]);
+
   // SubHeader Navigation Items matching FIRPLAK Pattern
   const subNavItems: { id: TabType; label: string; icon: React.ReactNode }[] = ([
     { id: 'planificador', label: 'Planificador', icon: <Layers size={14} /> },
+    { id: 'novedades', label: 'Novedades', icon: <BellRing size={14} /> },
     { id: 'tecnico', label: 'Mis Tareas', icon: <User size={14} /> },
     { id: 'total_tareas', label: 'Total Tareas', icon: <Users size={14} /> },
     { id: 'preventivo', label: 'Preventivo (PMP)', icon: <FileSpreadsheet size={14} /> },
@@ -6769,6 +6835,10 @@ export default function GestionMantenimientoPage() {
               >
                 {item.icon}
                 <span>{item.label}</span>
+                {item.id === 'novedades' && novedadesPendientes > 0 && (
+                  <span className="ml-0.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#d14747] text-white text-[9.5px] font-black flex items-center justify-center shadow-sm animate-pulse"
+                    title={`${novedadesPendientes} novedad(es) nuevas en el resumen de mantenimiento`}>{novedadesPendientes > 99 ? '99+' : novedadesPendientes}</span>
+                )}
                 {esPlanificador && (isActive && isSubHeaderOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
                 {esMisTareas && (isActive
                   ? <><ChevronUp size={14} className="group-data-[cerrada=true]:hidden" /><ChevronDown size={14} className="hidden group-data-[cerrada=true]:block" /></>
@@ -6793,6 +6863,7 @@ export default function GestionMantenimientoPage() {
               technicians={technicians}
               tasks={tareasConOrdenes.planificador}
               correctiveRecords={correctiveRecords}
+              preventivosCompletados={preventivosCompletadosTodos}
               isSubHeaderOpen={isSubHeaderOpen}
               onUpdateTaskTech={(task, newTechId) => handleReasignarTarea(task as unknown as MaintenanceTask, newTechId)}
               onUpdateCorrectivoTech={(corrId, newTechName, newTechId) => handleAssignTechToCorrectivo(corrId, newTechName, newTechId)}
@@ -6818,12 +6889,15 @@ export default function GestionMantenimientoPage() {
         {/* ========================================================================= */}
         {/* VIEW 1b: TOTAL TAREAS = el mismo Planificador en modo solo consulta (para los técnicos) */}
         {/* ========================================================================= */}
+        {activeTab === 'novedades' && <ResumenDiarioMantenimiento />}
+
         {activeTab === 'total_tareas' && (
           <div className="flex flex-col gap-2 animate-in fade-in duration-300">
             <PlannerTecnicosColumnas
               technicians={technicians}
               tasks={tareasConOrdenes.planificador}
               correctiveRecords={correctiveRecords}
+              preventivosCompletados={preventivosCompletadosTodos}
               isSubHeaderOpen={true}
               soloLectura
               onUpdateTaskTech={() => {}}

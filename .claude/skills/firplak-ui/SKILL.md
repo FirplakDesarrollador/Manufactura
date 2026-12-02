@@ -119,6 +119,8 @@ Pastillas centradas debajo del banner (ej. `components/hdt/SubHeader.tsx`, `comp
 - Botones `h-7`, `rounded-lg`, letra `text-[11px] sm:text-xs`, íconos de 14 px, `whitespace-nowrap shrink-0`.
 - **Siempre una sola fila** (nunca `flex-wrap`: una segunda fila queda tapada por el banner). Si no caben, carrusel con `components/ui/CarruselPestanas.tsx`: centra las pestañas cuando caben y, si no, desplaza en horizontal con flechas ‹ › a los lados. Con una sola fila la barra mide `h-10` en todos los tamaños y puede ir `sticky` (nivel 2 `top-12`, nivel 3 `top-[88px]`).
 - Si un `Suspense` muestra un hueco mientras carga, debe medir `h-10`.
+- **Círculo de notificaciones en una pestaña** (novedades sin ver): `min-w-[17px] h-[17px] px-1 rounded-full bg-[#d14747] text-white text-[9.5px] font-black animate-pulse` después de la etiqueta; desaparece al abrir la pestaña (lo visto se guarda por usuario). Referencia: pestaña Novedades del Gestor de Mantenimiento.
+- **Tableros con columnas horizontales** (Planificador de mantenimiento): flechas ‹ › redondas `w-9 h-9 bg-[#324354]/85` a media altura a los lados, que mueven una columna; columnas con alto `calc(100dvh - 190px)` para que la barra horizontal se vea sin bajar la página.
 
 ### 2.4 Botones de navegación con ícono (grupo pegado)
 `components/calidad/CalidadMsNavButtons.tsx`: botones `h-7 w-8` (íconos `w-4`) unidos (`-space-x-px`), activo `bg-blue-600 text-white`, inactivo `bg-white text-[#254153] border-gray-300`, primer botón `rounded-l`, último `rounded-r`. Cada botón con `title` descriptivo.
@@ -328,3 +330,4 @@ Referencia: `components/calidad/CalidadGeneralIFI.tsx` (Tablero de Control → C
 - 2026-11-10 · Tarjeta de orden FV (§6.2): encabezado OF | descripción en 2 renglones, 3 fechas del Semáforo con nombres cortos, Moldes compacto y todo en colores Firplak; detalle SAP junto a la descripción.
 - 2026-11-16 · Banner: margen izquierdo `pl-2` en toda la app para alinear el ≡ con la columna de íconos del menú de módulos recogido (Control de Piso FV y MS). Control de Piso MS pasa al `Header` estándar y al mismo menú lateral de FV (íconos iguales en procesos comunes).
 - 2026-11-26 · Tarjetas de los menús de módulos (§6.1) pasan de cuadradas a `aspect-[4/3]` (mismo ancho, 25 % menos de alto) en Inicio, Control de piso, Calidad, Sistema de Producción, Mantenimiento y Nueva OPT, para que todas las filas se vean completas.
+- 2026-12-02 · Círculo de notificaciones en pestañas (§2.3) y flechas laterales en tableros de columnas (Gestor de Mantenimiento).

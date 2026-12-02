@@ -264,8 +264,10 @@ export async function registrarPintura(pinturaData: {
         .eq('orden_fabricacion_id', pinturaData.orden_fabricacion_id)
 
     if (countError) {
+        // Sin conteo no se puede saber si la OF ya está completa: se bloquea (antes dejaba registrar y la OF podía
+        // quedar con piezas de más). La base de datos también lo bloquea (trazabilidad_ms_bloqueo_cantidad.sql).
         console.error('Error al contar piezas:', countError)
-        // No bloqueamos si falla el conteo por red, pero registramos el error
+        throw new Error(`No se pudo verificar cuántas piezas lleva la OF ${orden.orden_fabricacion}. Revise la conexión e intente de nuevo.`)
     } else {
         const piezasRegistradas = (piezasOrden || []).filter(p => !/desgelc|destru/i.test(p.estado || '')).length
         const piezasPermitidas = orden.cantidad || orden.cantidad_programada || 0

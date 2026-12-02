@@ -64,6 +64,8 @@ interface Obs {
     hist: boolean;
     grupo?: string;     // app: herramienta (AF, OPT, OPTS, BIT, RRC o TE)
     valorApp?: number;  // app: % ya calculado (Trabajo Estandarizado por planta: 50 % cobertura + 50 % calidad HDT)
+    hechas?: number;    // app: ejecuciones reales (1 hecha, 0 no hecha o solo recuperada); las de más también cuentan
+    soloConteo?: boolean; // app: ejecución de más: suma a lo hecho, no al cumplimiento (la semana no pasa de 100 %)
 }
 
 // Asistencia a la Respuesta Rápida Calidad (módulo RRC): la calificación es presentes ÷ registros, como su ranking
@@ -81,6 +83,7 @@ interface Filtro { herr?: string | null; planta?: string | null; persona?: strin
 function resumen(obs: Obs[]) {
     const semanas = new Map<string, { vals: number[]; grupos: Map<string, { ejec: number; total: number; pcts: number[] }> }>();
     obs.forEach(o => {
+        if (o.soloConteo) return;
         if (!semanas.has(o.semana)) semanas.set(o.semana, { vals: [], grupos: new Map() });
         const s = semanas.get(o.semana)!;
         if (o.hist) { s.vals.push(o.valor!); return; }
@@ -96,13 +99,16 @@ function resumen(obs: Obs[]) {
         : s.grupos.size ? promedio([...s.grupos.values()].map(valorGrupo))! : null))
         .filter((v): v is number => v !== null);
     const te = obs.filter(o => !o.hist && o.valorApp != null);
-    const opt = obs.filter(o => !o.hist && o.grupo !== 'RRC' && o.valorApp == null);
-    const rrc = obs.filter(o => !o.hist && o.grupo === 'RRC');
+    const opt = obs.filter(o => !o.hist && o.grupo !== 'RRC' && o.valorApp == null && !o.soloConteo);
+    const rrc = obs.filter(o => !o.hist && o.grupo === 'RRC' && !o.soloConteo);
+    // Lo que realmente hizo (incluye las de más) y cuántas veces exigidas se recuperaron al 50 %
+    const conHechas = obs.filter(o => !o.hist && o.grupo !== 'RRC' && o.valorApp == null);
     return {
         valor: promedio(valores),
         semanas: valores.length,
         programadas: opt.length,
-        ejecutadas: opt.reduce((a, o) => a + (o.ejec || 0), 0),
+        ejecutadas: conHechas.reduce((a, o) => a + (o.hechas ?? (o.ejec === 1 ? 1 : 0)), 0),
+        recuperadas: opt.filter(o => (o.ejec || 0) > 0 && (o.ejec || 0) < 1).length,
         rrcRegistros: rrc.length,
         rrcPresentes: rrc.reduce((a, o) => a + (o.ejec || 0), 0),
         conHistorico: obs.some(o => o.hist),
@@ -141,7 +147,8 @@ const TooltipCumpl = ({ active, payload }: any) => {
             ) : (
                 <p className="flex justify-between gap-3"><span className="text-slate-600">Meta</span><span className="font-black text-slate-800">{META_SP} %</span></p>
             )}
-            {d.programadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Ejecutadas / exigidas</span><span className="font-black text-slate-800">{d.ejecutadas} / {d.programadas}</span></p>}
+            {d.programadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Hechas / exigidas</span><span className="font-black text-slate-800">{d.ejecutadas} / {d.programadas}</span></p>}
+            {d.recuperadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Atrasos recuperados al 50 %</span><span className="font-black text-amber-700">{d.recuperadas}</span></p>}
             {d.rrcRegistros > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Asistencia RRC (presente / exigida)</span><span className="font-black text-slate-800">{d.rrcPresentes} / {d.rrcRegistros}</span></p>}
             {d.te != null && <p className="flex justify-between gap-3"><span className="text-slate-600">Trabajo Estandarizado (HDT)</span><span className="font-black text-slate-800">{pct(d.te)}</span></p>}
             {d.semanas > 1 && <p className="text-[10px] text-slate-400">Promedio de {d.semanas} semanas</p>}
@@ -364,12 +371,13 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             });
         }
         cuposApp.forEach(c => {
-            if (c.extra) return;
             if (f.herr && c.herr !== f.herr) return;
             if (!enPlantas(c.plantas, plantas)) return;
             if (f.persona && norm(c.persona) !== norm(f.persona)) return;
             const s = semanaDe(c.fecha);
-            out.push({ fecha: c.fecha, semana: s.clave, viernes: s.viernes, ejec: c.ejec, hist: false, grupo: c.herr });
+            // Las de más cuentan en lo hecho (2/1), no en el cumplimiento; una recuperada vale 50 % pero no es "hecha"
+            if (c.extra) { out.push({ fecha: c.fecha, semana: s.clave, viernes: s.viernes, ejec: 0, hechas: 1, soloConteo: true, hist: false, grupo: c.herr }); return; }
+            out.push({ fecha: c.fecha, semana: s.clave, viernes: s.viernes, ejec: c.ejec, hechas: c.ejec === 1 ? 1 : 0, hist: false, grupo: c.herr });
         });
         // TE es por planta: no entra cuando se mira una persona
         if ((!f.herr || f.herr === 'TE') && !f.persona) teApp.forEach(x => {
@@ -395,7 +403,9 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         if (diasSel.length && (o.hist || !diasSel.includes(o.fecha))) return false;
         return true;
     };
-    const enSel = (o: Obs) => !sel || claveGran(o, sel.gran) === sel.key;
+    // Columna elegida en las gráficas y, si se eligió un mes (chip "Mes: …"), solo ese mes: así la tarjeta y las gráficas
+    // por herramienta, planta y persona miden el mismo periodo que el seguimiento semanal
+    const enSel = (o: Obs) => (!sel || claveGran(o, sel.gran) === sel.key) && (!mesSeg || claveGran(o, 'mes') === mesSeg);
     const cruce = (excepto?: 'herr' | 'planta' | 'persona'): Filtro => ({
         herr: excepto === 'herr' ? null : selHerr,
         planta: excepto === 'planta' ? null : selPlanta,
@@ -475,7 +485,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         return [...codigos].map(c => ({ key: c, nombre: nombreHerramienta(c), ...categoria({ ...cruce('herr'), herr: c }) }))
             .filter(x => x.valor !== null).sort((a, b) => b.valor! - a.valor!);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [historico, cuposApp, rrcApp, teApp, selPlanta, selPersona, selPeriodo, sel, plantasSel, anios, meses, semanasSel, diasSel]);
+    }, [historico, cuposApp, rrcApp, teApp, selPlanta, selPersona, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
     const porPlanta = useMemo(() => {
         const plantas = plantasSel.length ? [...plantasSel] : PLANTAS_SP.map(p => p.value);
         if (!plantasSel.length && (cuposApp.some(c => !c.plantas.length) || rrcApp.some(x => !x.planta))) plantas.push(SIN_PLANTA);
@@ -483,7 +493,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             .filter(x => x.valor !== null)
             .sort((a, b) => (b.valor ?? -1) - (a.valor ?? -1) || a.key.localeCompare(b.key));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [historico, cuposApp, rrcApp, teApp, selHerr, selPersona, selPeriodo, sel, plantasSel, anios, meses, semanasSel, diasSel]);
+    }, [historico, cuposApp, rrcApp, teApp, selHerr, selPersona, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
     const personas = useMemo(() => {
         const m = new Map<string, { nombre: string; rol: Rol }>();
         historico.forEach(h => { if (h.nivel === 'persona' && h.persona) m.set(norm(h.persona), { nombre: titulo(h.persona), rol: (h.rol as Rol) || 'Otro' }); });
@@ -497,7 +507,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         .map(p => ({ key: p.nombre, nombre: p.nombre, rol: p.rol, ...categoria({ ...cruce('persona'), persona: p.nombre }) }))
         .filter(x => x.valor !== null).sort((a, b) => b.valor! - a.valor!),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [personas, rol, historico, cuposApp, rrcApp, teApp, selHerr, selPlanta, selPeriodo, sel, plantasSel, anios, meses, semanasSel, diasSel]);
+        [personas, rol, historico, cuposApp, rrcApp, teApp, selHerr, selPlanta, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
 
     // Tarjetas: periodos fijos (hoy, semana, mes y año en curso) con el filtro cruzado; la general con los filtros
     const kpiDe = (pasa: (o: Obs) => boolean) => resumen(observaciones(cruce()).filter(pasa));
@@ -521,7 +531,8 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     // con los filtros del encabezado, la columna elegida (semana, día o mes) y los filtros cruzados (herramienta,
     // planta, persona)
     const detalle = useMemo(() => {
-        const filas: { fecha: string; semana: string; persona: string; rol: string; herr: string; planta: string; resultado: string; ok: boolean | null; hist: boolean; te?: number; plantas?: string[]; extra?: boolean }[] = [];
+        const filas: { fecha: string; semana: string; persona: string; rol: string; herr: string; planta: string; resultado: string; ok: boolean | null; hist: boolean; te?: number; plantas?: string[]; extra?: boolean; valor?: number }[] = [];
+        const dm = (f: string) => f.split('-').reverse().slice(0, 2).join('/');
         const plantas = selPlanta ? [selPlanta] : plantasSel;
         cuposApp.forEach(c => {
             const sm = semanaDe(c.fecha);
@@ -532,7 +543,9 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             if (selPersona && norm(c.persona) !== norm(selPersona)) return;
             if (oculta(c.persona)) return;
             filas.push({ fecha: c.fecha, semana: `S${sm.semana}`, persona: c.persona, rol: c.rolP, herr: nombreHerramienta(c.herr), planta: c.plantas.join(', ') || SIN_PLANTA, plantas: c.plantas.length ? c.plantas : [SIN_PLANTA],
-                resultado: c.extra ? 'Ejecutada (adicional)' : c.ejec ? 'Ejecutada' : 'No ejecutada', ok: !!c.ejec, hist: false, extra: !!c.extra });
+                resultado: c.extra ? (c.recupera ? `Ejecutada (de más · recupera la del ${dm(c.recupera)})` : 'Ejecutada (de más)')
+                    : c.ejec === 1 ? 'Ejecutada' : c.ejec > 0 ? `No ejecutada · recuperada ${Math.round(c.ejec * 100)} % (con la del ${dm(c.recuperadaCon || '')})` : 'No ejecutada',
+                ok: c.extra || c.ejec === 1 ? true : c.ejec > 0 ? null : false, hist: false, extra: !!c.extra, valor: c.extra ? 0 : c.ejec });
         });
         historico.forEach(h => {
             if (h.nivel !== 'persona' || !h.persona) return;
@@ -556,13 +569,13 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         });
         return filas.sort((a, b) => b.fecha.localeCompare(a.fecha) || a.persona.localeCompare(b.persona) || a.herr.localeCompare(b.herr));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cuposApp, teApp, historico, oculta, sel, selHerr, selPlanta, selPersona, plantasSel, anios, meses, semanasSel, diasSel]);
-    type Conteo = { exig: number; ejec: number; pcts?: number[]; extra?: number }
+    }, [cuposApp, teApp, historico, oculta, sel, mesSeg, selHerr, selPlanta, selPersona, plantasSel, anios, meses, semanasSel, diasSel]);
+    type Conteo = { exig: number; ejec: number; pcts?: number[]; extra?: number; puntos?: number }
     const resumenDe = (clave: (f: typeof detalle[number]) => string | string[]) => {
-        const m = new Map<string, { exigidas: number; ejecutadas: number; hist: number[]; adicionales: number; herr: Map<string, Conteo>; pers: Map<string, Conteo>; fechas: Set<string>; roles: Set<string>; plantas: Set<string> }>();
+        const m = new Map<string, { exigidas: number; ejecutadas: number; puntos: number; hist: number[]; adicionales: number; herr: Map<string, Conteo>; pers: Map<string, Conteo>; fechas: Set<string>; roles: Set<string>; plantas: Set<string> }>();
         detalle.forEach(f => { ([] as string[]).concat(clave(f)).forEach(k => {
             if (!k || k === '—') return;
-            if (!m.has(k)) m.set(k, { exigidas: 0, ejecutadas: 0, hist: [], adicionales: 0, herr: new Map(), pers: new Map(), fechas: new Set(), roles: new Set(), plantas: new Set() });
+            if (!m.has(k)) m.set(k, { exigidas: 0, ejecutadas: 0, puntos: 0, hist: [], adicionales: 0, herr: new Map(), pers: new Map(), fechas: new Set(), roles: new Set(), plantas: new Set() });
             const x = m.get(k)!;
             if (f.rol && f.rol !== '—') x.roles.add(f.rol);
             if (f.hist) { x.hist.push(parseFloat(f.resultado)); return; }
@@ -579,18 +592,20 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 (f.plantas || []).forEach(p => x.plantas.add(p));
                 return;
             }
-            x.exigidas += 1;
+            // puntos: lo que vale para el cumplimiento (1 hecha, 0,5 recuperada con una de más, 0 no hecha)
+            const pts = f.valor ?? (f.ok ? 1 : 0);
+            x.exigidas += 1; x.puntos += pts;
             if (f.ok) { x.ejecutadas += 1; x.fechas.add(f.fecha); }
-            const h = x.herr.get(f.herr) || { exig: 0, ejec: 0 }; h.exig += 1; if (f.ok) h.ejec += 1; x.herr.set(f.herr, h);
-            const pe = x.pers.get(f.persona) || { exig: 0, ejec: 0 }; pe.exig += 1; if (f.ok) pe.ejec += 1; x.pers.set(f.persona, pe);
+            const h = x.herr.get(f.herr) || { exig: 0, ejec: 0 }; h.exig += 1; h.puntos = (h.puntos || 0) + pts; if (f.ok) h.ejec += 1; x.herr.set(f.herr, h);
+            const pe = x.pers.get(f.persona) || { exig: 0, ejec: 0 }; pe.exig += 1; pe.puntos = (pe.puntos || 0) + pts; if (f.ok) pe.ejec += 1; x.pers.set(f.persona, pe);
             (f.plantas || []).forEach(p => x.plantas.add(p));
         }); });
         return [...m.entries()].map(([nombre, x]) => {
             // Con TE (un % por planta): promedio de las herramientas, cada una con su %; sin TE, ejecutadas ÷ exigidas
             const pctsTE = [...x.herr.values()].flatMap(h => h.pcts || []);
-            const pctHerr = (h: Conteo) => (h.pcts?.length ? promedio(h.pcts)! : h.exig ? (h.ejec / h.exig) * 100 : 0);
-            const pct = pctsTE.length ? promedio([...x.herr.values()].map(pctHerr))! : x.exigidas ? (x.ejecutadas / x.exigidas) * 100 : (promedio(x.hist) ?? 0);
-            const personas = [...x.pers.entries()].map(([n, c]) => ({ n, ...c, cumple: c.exig > 0 && (c.ejec / c.exig) * 100 >= META_SP }))
+            const pctHerr = (h: Conteo) => (h.pcts?.length ? promedio(h.pcts)! : h.exig ? ((h.puntos ?? h.ejec) / h.exig) * 100 : 0);
+            const pct = pctsTE.length ? promedio([...x.herr.values()].map(pctHerr))! : x.exigidas ? (x.puntos / x.exigidas) * 100 : (promedio(x.hist) ?? 0);
+            const personas = [...x.pers.entries()].map(([n, c]) => ({ n, ...c, cumple: c.exig > 0 && ((c.puntos ?? c.ejec) / c.exig) * 100 >= META_SP }))
             return {
                 nombre, exigidas: x.exigidas, ejecutadas: x.ejecutadas, adicionales: x.adicionales, pct, cumple: pct >= META_SP, soloExcel: !x.exigidas && !pctsTE.length,
                 herramientas: [...x.herr.entries()].map(([n, c]) => ({ n, ...c })).sort((a, b) => a.n.localeCompare(b.n)),
@@ -735,17 +750,17 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                     <div className="col-span-2 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between min-w-0">
                         <span className="flex items-center justify-between gap-1">
-                            <span className="text-[8px] font-bold uppercase truncate text-slate-500">Cumplimiento {sufijo ? `· ${sufijo}` : 'FIRPLAK'}{sel ? ` · ${nombreGran(sel.key, sel.gran)}` : ''}</span>
+                            <span className="text-[8px] font-bold uppercase truncate text-slate-500">Cumplimiento {sufijo ? `· ${sufijo}` : 'FIRPLAK'}{sel ? ` · ${nombreGran(sel.key, sel.gran)}` : ''}{mesSeg && sel?.gran !== 'mes' ? ` · ${nombreGran(mesSeg, 'mes')}` : ''}</span>
                             <span className="text-[8px] font-black px-1.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" title={`Límite superior ${LIM_SUP} % · inferior ${LIM_INF} % (cumplimiento colectivo)`}>Sup. {LIM_SUP}% · Inf. {LIM_INF}%</span>
                         </span>
                         <span className="flex items-baseline justify-between gap-1">
                             <span className="text-lg sm:text-xl font-black leading-tight" style={{ color: colorColectivo(general.valor) }}>{loading ? '…' : pct(general.valor)}</span>
-                            {!loading && <span className="text-[9px] font-bold text-slate-400 whitespace-nowrap">{general.programadas > 0 ? `${general.ejecutadas} de ${general.programadas} ejecuciones` : general.semanas ? `${general.semanas} semana(s)` : 'sin datos'}</span>}
+                            {!loading && <span className="text-[9px] font-bold text-slate-400 whitespace-nowrap">{general.programadas > 0 ? `${general.ejecutadas} hechas · ${general.programadas} exigidas${general.recuperadas ? ` · ${general.recuperadas} recuperada(s) al 50 %` : ''}` : general.semanas ? `${general.semanas} semana(s)` : 'sin datos'}</span>}
                         </span>
                     </div>
                     {kpis.map(k => (
                         <div key={k.titulo} className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between min-w-0"
-                            title={k.programadas ? `${k.ejecutadas} ejecutadas de ${k.programadas} exigidas` : k.conHistorico ? 'Histórico del Excel ILU' : 'Sin ejecuciones exigidas en el periodo'}>
+                            title={k.programadas ? `${k.ejecutadas} hechas · ${k.programadas} exigidas${k.recuperadas ? ` · ${k.recuperadas} recuperada(s) al 50 %` : ''}` : k.conHistorico ? 'Histórico del Excel ILU' : 'Sin ejecuciones exigidas en el periodo'}>
                             <span className="text-[8px] font-bold uppercase truncate text-slate-500">{k.titulo}</span>
                             <span className="flex items-baseline justify-between gap-1">
                                 <span className="text-sm sm:text-base font-black leading-tight" style={{ color: colorColectivo(k.valor) }}>{loading ? '…' : pct(k.valor)}</span>
@@ -862,7 +877,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                                                 <td className="px-2 py-1.5 min-w-[220px]">
                                                     <div className="flex flex-wrap gap-1">
                                                         {f.herramientas.map(h => (
-                                                            <span key={h.n} className={`px-1.5 py-0.5 rounded font-bold whitespace-nowrap ${(h.pcts?.length ? promedio(h.pcts)! : h.exig ? (h.ejec / h.exig) * 100 : 0) >= META_SP ? 'bg-emerald-50 text-emerald-700' : h.ejec || h.pcts?.length ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'}`}>
+                                                            <span key={h.n} className={`px-1.5 py-0.5 rounded font-bold whitespace-nowrap ${(h.pcts?.length ? promedio(h.pcts)! : h.exig ? ((h.puntos ?? h.ejec) / h.exig) * 100 : 0) >= META_SP ? 'bg-emerald-50 text-emerald-700' : h.ejec || h.pcts?.length ? 'bg-amber-50 text-amber-700' : 'bg-rose-50 text-rose-700'}`}>
                                                                 {h.n} {h.pcts?.length ? `${promedio(h.pcts)!.toFixed(1)} %` : `${h.ejec + (h.extra || 0)}/${h.exig}`}
                                                             </span>
                                                         ))}

@@ -157,6 +157,35 @@ export async function getConteoDefectos(filters: {
     return data as ConteoDefecto[]
 }
 
+// Reposiciones (piezas sueltas a rehacer): avanzan Corte → Enchape → Inspección → Empaque (= completada). Cada fila es
+// una pieza. La vista query_of_muebles las cuenta por etapa (reponer_corte, reponer_enchape, reponer_inspeccion).
+export const SIGUIENTE_ETAPA_REPOSICION: Record<string, string> = { Corte: 'Enchape', Enchape: 'Inspeccion', Inspeccion: 'Empaque' }
+
+export async function getReposicionesPendientes(ordenFabricacion: string, etapa: string) {
+    const { data, error } = await supabase
+        .from('query_reposiciones_muebles')
+        .select('*')
+        .eq('orden_fabricacion', ordenFabricacion)
+        .eq('estado', etapa)
+        .order('id', { ascending: true })
+    if (error) throw error
+    return (data || []) as ReposicionMueble[]
+}
+
+/** Pasa las piezas de reposición elegidas a la etapa siguiente. Devuelve cuántas se movieron. */
+export async function avanzarReposiciones(ids: number[], etapaActual: string) {
+    const siguiente = SIGUIENTE_ETAPA_REPOSICION[etapaActual]
+    if (!siguiente || !ids.length) return 0
+    const { data, error } = await supabase
+        .from('reposiciones_muebles')
+        .update({ estado: siguiente })
+        .in('id', ids)
+        .eq('estado', etapaActual)
+        .select('id')
+    if (error) throw error
+    return (data || []).length
+}
+
 export async function getReposicionesByIds(ids: number[]) {
     if (!ids || ids.length === 0) return []
     
