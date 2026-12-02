@@ -147,7 +147,7 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
         const datos: Record<string, any> = { ...cambios }
         if (foto) {
             const nombre = `${id}_${Date.now()}.jpg`
-            const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, foto, { contentType: foto.type || 'image/jpeg', upsert: true })
+            const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, foto, { contentType: foto.type || 'image/jpeg', upsert: false })
             if (eImg) { alert(`No se pudo subir la foto: ${eImg.message}. Ejecute mantenimiento_repuestos_crear.sql en Supabase.`); return false }
             datos.Imagen = nombre
         }
@@ -361,10 +361,19 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                     <input
                         type="text"
                         placeholder="Buscar por descripción, máquina, SKU, marca, proveedor o ubicación..."
-                        className="block w-full pl-11 pr-4 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                        className="block w-full pl-11 pr-11 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Escape') setSearchTerm('') }}
                     />
+                    {searchTerm && (
+                        <button type="button" onClick={() => setSearchTerm('')} title="Borrar búsqueda" aria-label="Borrar búsqueda"
+                            className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-[#324354]">
+                            <span className="w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center">
+                                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" /></svg>
+                            </span>
+                        </button>
+                    )}
                 </div>
 
                 {externalPlantFilter && (
@@ -382,26 +391,26 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                     </div>
                 )}
 
-                <div className="flex gap-2">
+                <div className="flex w-full md:w-auto gap-2">
                     <button type="button" onClick={descargarExcel} title="Descargar en Excel: hoja Repuestos (todos, con todas sus columnas) y hoja Movimientos (histórico)"
-                        className="h-auto self-stretch px-4 py-2.5 rounded-xl text-sm shadow-sm bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold flex items-center gap-1.5">
+                        className="flex-1 md:flex-none justify-center h-auto self-stretch px-2 md:px-4 py-2.5 rounded-xl text-xs md:text-sm shadow-sm bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold flex items-center gap-1.5">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" /></svg>
                         Excel
                     </button>
                     {puedeAsignarMaquinas && (
                         <button type="button" onClick={() => setCreando(true)} title="Registrar un repuesto nuevo"
-                            className="h-auto self-stretch px-4 py-2.5 rounded-xl text-sm shadow-sm bg-[#324354] hover:bg-[#25323f] text-white font-bold flex items-center gap-1.5 whitespace-nowrap">
-                            <span className="text-base leading-none">+</span> Nuevo repuesto
+                            className="flex-1 md:flex-none justify-center h-auto self-stretch px-2 md:px-4 py-2.5 rounded-xl text-xs md:text-sm shadow-sm bg-[#324354] hover:bg-[#25323f] text-white font-bold flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="text-base leading-none">+</span> <span className="hidden sm:inline">Nuevo repuesto</span><span className="sm:hidden">Nuevo</span>
                         </button>
                     )}
                     <button
                         onClick={() => setShowLowStockOnly(!showLowStockOnly)}
-                        className={`flex items-center gap-2 px-4 py-2.5 text-sm rounded-xl font-bold transition-all shadow-sm border ${showLowStockOnly
+                        className={`flex-1 md:flex-none justify-center flex items-center gap-1.5 md:gap-2 px-2 md:px-4 py-2.5 text-xs md:text-sm rounded-xl font-bold transition-all shadow-sm border ${showLowStockOnly
                             ? 'bg-red-500 text-white border-red-600 ring-4 ring-red-100'
                             : 'bg-white text-gray-700 border-gray-200 hover:border-red-200 hover:bg-red-50/50'
                             }`}
                     >
-                        <svg className={`h-5 w-5 ${showLowStockOnly ? 'text-white' : 'text-red-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className={`h-4 w-4 md:h-5 md:w-5 shrink-0 ${showLowStockOnly ? 'text-white' : 'text-red-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                         </svg>
                         <span className="hidden lg:inline">{showLowStockOnly ? 'Mostrando bajo stock' : 'Ver bajo stock'}</span>
@@ -415,12 +424,12 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
 
                     <button
                         onClick={() => setShowMinOnly(!showMinOnly)}
-                        className={`flex items-center gap-2 px-4 py-2.5 text-sm rounded-xl font-bold transition-all shadow-sm border ${showMinOnly
+                        className={`flex-1 md:flex-none justify-center flex items-center gap-1.5 md:gap-2 px-2 md:px-4 py-2.5 text-xs md:text-sm rounded-xl font-bold transition-all shadow-sm border ${showMinOnly
                             ? 'bg-amber-500 text-white border-amber-600 ring-4 ring-amber-100'
                             : 'bg-white text-gray-700 border-gray-200 hover:border-amber-200 hover:bg-amber-50/50'
                             }`}
                     >
-                        <svg className={`h-5 w-5 ${showMinOnly ? 'text-white' : 'text-amber-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className={`h-4 w-4 md:h-5 md:w-5 shrink-0 ${showMinOnly ? 'text-white' : 'text-amber-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                         <span className="hidden lg:inline">{showMinOnly ? 'Mostrando en mínimo' : 'Ver en mínimo'}</span>
@@ -446,7 +455,42 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                 </div>
             )}
             <div className="bg-white rounded-2xl border border-gray-100 shadow-xl overflow-hidden min-h-[400px]">
-                <div className="overflow-x-auto">
+                {/* Celular: una tarjeta por repuesto (como Órdenes); el stock se cambia en el detalle */}
+                <div className="md:hidden divide-y divide-gray-100">
+                    {filteredParts.length === 0 ? (
+                        <p className="py-10 text-center text-gray-400 text-sm">No hay repuestos con estos filtros{searchTerm ? ` para "${searchTerm}"` : ''}</p>
+                    ) : filteredParts.map(part => {
+                        const st = Number(localStocks[part.Modified] || 0)
+                        const mn = Number(part.Minimo || 0)
+                        const mx = Number(campo(part, 'Maximo')) || 0
+                        const color = st > mn ? 'text-green-700 border-green-200 bg-green-50' : st === mn && mn !== 0 ? 'text-amber-600 border-amber-200 bg-amber-50' : st < mn ? 'text-red-600 border-red-200 bg-red-50' : 'text-gray-900 border-gray-200 bg-white'
+                        const l = maquinasDe(part)
+                        const pedir = porPedir(st, mn, mx)
+                        return (
+                            <button key={`m_${part.Modified}`} type="button" onClick={() => setDetalle(part)} className="w-full text-left px-3 py-2.5 flex gap-3 active:bg-indigo-50/40">
+                                {part.Imagen
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    ? <img src={`https://vuiuorjzonpyobpelyld.supabase.co/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} alt="" loading="lazy" className="w-14 h-14 rounded-full object-cover border border-gray-200 shrink-0 bg-gray-50" onError={e => { e.currentTarget.style.visibility = 'hidden' }} />
+                                    : <div className="w-14 h-14 rounded-full bg-gray-50 border border-gray-200 shrink-0" />}
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[13px] font-bold text-gray-900 leading-snug">{part.Descripcion}</p>
+                                    {texto(part['Sku/Modelo']) && <p className="text-[10px] font-mono text-gray-400">{part['Sku/Modelo']}</p>}
+                                    <p className="text-[11px] mt-0.5 flex flex-wrap gap-x-2 text-slate-600">
+                                        <span className="font-semibold text-[#324354]">{l.length ? etiquetaMaquina(l[0]) + (l.length > 1 ? ` +${l.length - 1}` : '') : (part.Maquina || '—')}</span>
+                                        {texto(part.Proveedor) && <span>{texto(part.Proveedor)}</span>}
+                                        <span className="font-bold text-indigo-500">{part.Ubicación || '-'}</span>
+                                    </p>
+                                </div>
+                                <div className="shrink-0 flex flex-col items-end gap-1">
+                                    <span className={`min-w-[44px] text-center px-2 py-1 rounded-lg border text-sm font-black ${color}`}>{localStocks[part.Modified] || '0'}</span>
+                                    <span className="text-[10px] text-gray-500 font-bold whitespace-nowrap">{mn || 0} – {mx || '—'}</span>
+                                    {pedir > 0 && <span className="px-1.5 py-0.5 rounded-md bg-red-50 text-red-700 text-[10px] font-black border border-red-200">Pedir {pedir}</span>}
+                                </div>
+                            </button>
+                        )
+                    })}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                     <table className="min-w-full divide-y divide-gray-200">
                         <thead className="bg-[#324354]">
                             <tr>

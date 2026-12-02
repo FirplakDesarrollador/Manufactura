@@ -129,7 +129,7 @@ interface PlannerTecnicosColumnasProps {
   onCambiarFechaCierre?: (tipo: 'preventivo' | 'correctivo', item: MaintenanceTask | CorrectiveRecord, fecha: string) => Promise<void> | void;
   // Si se pasa, los preventivos abren la ventana de ejecución de la página (la misma de Órdenes de Trabajo y Mis Tareas)
   onOpenPreventivoDetail?: (task: MaintenanceTask) => void;
-  /** Visor (pestaña Total Tareas): sin reasignar, sin crear, sin abrir ni cerrar órdenes */
+  /** Planificador en modo solo vista: sin reasignar, sin crear, sin abrir ni cerrar órdenes */
   soloLectura?: boolean;
   /** Órdenes PREV cerradas en los últimos 30 días (todas las personas): sección "Completadas" de cada técnico, igual que Mis Tareas */
   preventivosCompletados?: MaintenanceTask[];

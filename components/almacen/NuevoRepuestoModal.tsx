@@ -78,20 +78,30 @@ export default function NuevoRepuestoModal({ siguienteId, usuario, onClose, onCr
         setGuardando(true)
         const supabase = createClient()
         try {
+            // Número del repuesto: el mayor entre la tabla y el histórico de movimientos (incluye repuestos eliminados) + 1,
+            // consultado al guardar, para no reutilizar el número de un repuesto borrado ni chocar con otro usuario.
+            const [{ data: ultRep }, { data: ultMov }] = await Promise.all([
+                supabase.from('mantenimiento_repuestos').select('Modified').order('Modified', { ascending: false }).limit(1),
+                supabase.from('mantenimiento_repuestos_movimientos').select('repuesto_id').order('repuesto_id', { ascending: false }).limit(1),
+            ])
+            const nuevoId = Math.max(siguienteId - 1, Number(ultRep?.[0]?.Modified) || 0, Number(ultMov?.[0]?.repuesto_id) || 0) + 1
             let imagen: string | null = null
             if (foto) {
-                const nombre = `${siguienteId}_${Date.now()}.jpg`
-                const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, await reducir(foto), { contentType: 'image/jpeg', upsert: true })
-                if (eImg) console.warn('Foto del repuesto no subida:', eImg.message)
+                const nombre = `${nuevoId}_${Date.now()}.jpg`
+                const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, await reducir(foto), { contentType: 'image/jpeg', upsert: false })
+                if (eImg) { setError(`No se pudo subir la foto (${eImg.message}). Ejecute mantenimiento_repuestos_fotos.sql en Supabase, o guarde sin foto quitándola.`); return }
                 else imagen = nombre
             }
-            const fila: Record<string, any> = { Modified: siguienteId, 'Stock actual': String(stock), Imagen: imagen }
+            // Fecha de creación y creador con el mismo formato que trae SharePoint ("M/D/AAAA h:mm AM")
+            const ahora = new Date()
+            const creado = `${ahora.getMonth() + 1}/${ahora.getDate()}/${ahora.getFullYear()} ${ahora.getHours() % 12 || 12}:${String(ahora.getMinutes()).padStart(2, '0')} ${ahora.getHours() < 12 ? 'AM' : 'PM'}`
+            const fila: Record<string, any> = { Modified: nuevoId, 'Stock actual': String(stock), Imagen: imagen, Created: creado, 'Created By': usuario.nombre || usuario.email || null }
             CAMPOS.forEach(c => { if (c.k !== 'Stock actual') { const v = (datos[c.k] || '').trim(); if (v) fila[c.k] = v } })
             const { error: e } = await supabase.from('mantenimiento_repuestos').insert(fila)
             if (e) throw new Error(/row-level security|permission/i.test(e.message) ? 'No tiene permiso para crear repuestos: ejecute mantenimiento_repuestos_crear.sql en Supabase.' : e.message)
             // Stock inicial como primer movimiento del histórico
             if (stock > 0) await supabase.from('mantenimiento_repuestos_movimientos').insert({
-                repuesto_id: siguienteId, descripcion: fila.Descripcion, maquina: fila.Maquina || null, sku: fila['Sku/Modelo'] || null,
+                repuesto_id: nuevoId, descripcion: fila.Descripcion, maquina: fila.Maquina || null, sku: fila['Sku/Modelo'] || null,
                 stock_anterior: 0, stock_nuevo: stock, tipo: 'entrada', referencia: 'Stock inicial al crear el repuesto',
                 usuario_nombre: usuario.nombre, usuario_email: usuario.email,
             })
