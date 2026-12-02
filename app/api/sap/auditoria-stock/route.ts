@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server';
 import { loginToSAP } from '@/lib/sap';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
+
+// Tope de filas devueltas al navegador: las funciones de Vercel aceptan ~4,5 MB por respuesta y cada
+// fila pesa ~400 bytes. Con "incluir stock cero" una sola bodega tiene ~27.000 artículos.
+const MAX_ITEMS_RESPUESTA = 8000;
 
 const PLANTAS_POR_BODEGA: Record<string, string> = {
     'MP-01': 'FV',
@@ -28,41 +33,108 @@ const PLANTAS_POR_BODEGA: Record<string, string> = {
 // Consulta parametrizada por almacén: el filtro de bodega se aplica en SAP y no en memoria.
 // Antes se traía el stock de TODAS las bodegas y Service Layer corta SQLQueries/List en
 // 1.000 filas sin devolver @odata.nextLink, por lo que se perdían artículos (ej. 71 vs 189).
+//
+// IMPORTANTE: en SAP Service Layer un parámetro SOLO puede compararse contra una columna
+// (columna <op> :param). Expresiones como `:incluirCero = 'Y'` o `(a OR :p = 'Y')` fallan con
+// "Invalid parameterized expression" (error 701). Por eso todos los filtros opcionales se
+// resuelven con valores centinela que dejan pasar todo cuando el usuario no filtra:
+//   minStock  = 0 (ocultar stock cero) | MIN_STOCK_TODOS (incluir cero y negativos)
+//   codDesde  = '' | codHasta = CODIGO_MAXIMO      (rango de artículos)
+//   grpMin/grpMax = GRUPO_MIN/GRUPO_MAX             (grupo de artículos, o ambos = el grupo elegido)
 const SQL_CODE = 'fir_auditoria_stock_whs';
-const SQL_QUERY_TEXT = `SELECT T0.[ItemCode] AS [item_code], T1.[ItemName] AS [item_name], T0.[WhsCode] AS [whs_code], T0.[OnHand] AS [in_stock], T0.[IsCommited] AS [committed], T0.[OnOrder] AS [ordered], T0.[AvgPrice] AS [costo_unitario], T1.[ItmsGrpCod] AS [grupo_codigo], T1.[SalUnitMsr] AS [unidad] FROM [OITW] T0 INNER JOIN [OITM] T1 ON T0.[ItemCode] = T1.[ItemCode] WHERE T0.[WhsCode] = :whs AND (T0.[OnHand] > 0 OR :incluirCero = 'Y') ORDER BY T0.[ItemCode]`;
+const SQL_NAME = 'Auditoria de Stock Firplak por Almacen';
+const SQL_QUERY_TEXT = `SELECT T0.[ItemCode] AS [item_code], T1.[ItemName] AS [item_name], T0.[WhsCode] AS [whs_code], T0.[OnHand] AS [in_stock], T0.[IsCommited] AS [committed], T0.[OnOrder] AS [ordered], T0.[AvgPrice] AS [costo_unitario], T1.[ItmsGrpCod] AS [grupo_codigo], T1.[SalUnitMsr] AS [unidad] FROM [OITW] T0 INNER JOIN [OITM] T1 ON T0.[ItemCode] = T1.[ItemCode] WHERE T0.[WhsCode] = :whs AND T0.[OnHand] > :minStock AND T0.[ItemCode] >= :codDesde AND T0.[ItemCode] <= :codHasta AND T1.[ItmsGrpCod] >= :grpMin AND T1.[ItmsGrpCod] <= :grpMax ORDER BY T0.[ItemCode]`;
+const MIN_STOCK_TODOS = -999999999;
+const CODIGO_MAXIMO = 'Z'.repeat(50);
+const GRUPO_MIN = -2147483648;
+const GRUPO_MAX = 2147483647;
 const PAGE_SIZE = 1000;
 const MAX_PAGES_POR_ALMACEN = 50; // tope de seguridad: 50.000 filas por bodega
 
+const normalizarSql = (s: string) => String(s || '').replace(/\s+/g, ' ').trim();
+
+async function crearQueryStock(baseUrl: string, cookieHeader: string) {
+    return fetch(`${baseUrl}/SQLQueries`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader },
+        body: JSON.stringify({ SqlCode: SQL_CODE, SqlName: SQL_NAME, SqlText: SQL_QUERY_TEXT })
+    });
+}
+
+// Garantiza que la consulta guardada exista en SAP y tenga el texto vigente.
+// Si ya existía con otro texto (versión anterior con parámetros inválidos) la actualiza con PATCH.
 async function asegurarQueryStock(baseUrl: string, cookieHeader: string) {
     const checkRes = await fetch(`${baseUrl}/SQLQueries('${SQL_CODE}')`, {
         headers: { 'Cookie': cookieHeader },
         cache: 'no-store'
     });
-    if (checkRes.ok) return;
+    if (checkRes.ok) {
+        const actual = await checkRes.json().catch(() => null);
+        if (actual && normalizarSql(actual.SqlText) === normalizarSql(SQL_QUERY_TEXT)) return;
+        const patchRes = await fetch(`${baseUrl}/SQLQueries('${SQL_CODE}')`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader },
+            body: JSON.stringify({ SqlName: SQL_NAME, SqlText: SQL_QUERY_TEXT })
+        });
+        if (!patchRes.ok) {
+            throw new Error(`No se pudo actualizar la consulta ${SQL_CODE} en SAP: ${patchRes.status} ${await patchRes.text()}`);
+        }
+        return;
+    }
     if (checkRes.status !== 404) {
         throw new Error(`No se pudo verificar la consulta ${SQL_CODE} en SAP: ${checkRes.status} ${await checkRes.text()}`);
     }
-    const createRes = await fetch(`${baseUrl}/SQLQueries`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader },
-        body: JSON.stringify({
-            SqlCode: SQL_CODE,
-            SqlName: 'Auditoria de Stock Firplak por Almacen',
-            SqlText: SQL_QUERY_TEXT
-        })
-    });
+    const createRes = await crearQueryStock(baseUrl, cookieHeader);
     if (!createRes.ok) {
+        // Carrera: otra petición la creó al mismo tiempo; si ya existe, seguimos.
+        const verifica = await fetch(`${baseUrl}/SQLQueries('${SQL_CODE}')`, { headers: { 'Cookie': cookieHeader }, cache: 'no-store' });
+        if (verifica.ok) return;
         throw new Error(`No se pudo crear la consulta ${SQL_CODE} en SAP: ${createRes.status} ${await createRes.text()}`);
     }
 }
 
 const escaparSql = (v: string) => v.replace(/'/g, "''");
 
+interface FiltrosSql {
+    incluirCero: boolean;
+    codDesde: string;
+    codHasta: string;
+    grupo: number | null;
+}
+
+// Los valores de texto viajan dentro de ParamList (clave='valor' separados por &): se escapan las
+// comillas y se rechazan los caracteres que rompen ese formato (& = y de control).
+const CARACTERES_VALIDOS = /^[^&=%\u0000-\u001f\u007f]*$/;
+const validarTextoParam = (valor: string, etiqueta: string) => {
+    if (valor.length > 50 || !CARACTERES_VALIDOS.test(valor)) {
+        throw new ErrorFiltro(`${etiqueta} contiene caracteres no permitidos (& = % o de control) o es demasiado largo.`);
+    }
+};
+
+class ErrorFiltro extends Error {}
+
+function armarParamList(whs: string, f: FiltrosSql) {
+    validarTextoParam(whs, 'El código de almacén');
+    validarTextoParam(f.codDesde, 'El código de artículo "desde"');
+    validarTextoParam(f.codHasta, 'El código de artículo "hasta"');
+    const txt = (v: string) => `'${escaparSql(v)}'`;
+    const grpMin = f.grupo === null ? GRUPO_MIN : f.grupo;
+    const grpMax = f.grupo === null ? GRUPO_MAX : f.grupo;
+    return [
+        `whs=${txt(whs)}`,
+        `minStock=${f.incluirCero ? MIN_STOCK_TODOS : 0}`,
+        `codDesde=${txt(f.codDesde)}`,
+        `codHasta=${txt(f.codHasta || CODIGO_MAXIMO)}`,
+        `grpMin=${grpMin}`,
+        `grpMax=${grpMax}`
+    ].join('&');
+}
+
 // Trae todas las filas de stock de una bodega, paginando con $skip hasta agotar resultados.
-async function consultarStockAlmacen(baseUrl: string, cookieHeader: string, whs: string, incluirCero: boolean) {
+async function consultarStockAlmacen(baseUrl: string, cookieHeader: string, whs: string, filtros: FiltrosSql) {
     const filas: any[] = [];
     const vistos = new Set<string>();
-    const paramList = `whs='${escaparSql(whs)}'&incluirCero='${incluirCero ? 'Y' : 'N'}'`;
+    const paramList = armarParamList(whs, filtros);
 
     for (let page = 0; page < MAX_PAGES_POR_ALMACEN; page++) {
         const skip = page * PAGE_SIZE;
@@ -111,17 +183,8 @@ export async function POST(req: Request) {
             ocultarStockCero = true
         } = body;
 
-        // Iniciar sesión en SAP Service Layer
-        process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-        const loginData = await loginToSAP();
-        const baseUrl = process.env.SAP_API_URL?.replace('/Login', '') || 'https://200.7.96.194:50000/b1s/v1';
-        const cookieHeader = loginData.cookieHeader;
-
-        // Garantizar que la consulta SQL rápida existe en SAP
-        await asegurarQueryStock(baseUrl, cookieHeader);
-
         const almacenesLista: string[] = Array.from(new Set(
-            (almacenes || []).map((w: string) => String(w).trim().toUpperCase()).filter(Boolean)
+            (Array.isArray(almacenes) ? almacenes : []).map((w: any) => String(w).trim().toUpperCase()).filter(Boolean)
         ));
         const almacenesSet = new Set(almacenesLista);
 
@@ -129,15 +192,39 @@ export async function POST(req: Request) {
             return NextResponse.json({ error: 'Debe seleccionar al menos un almacén.' }, { status: 400 });
         }
 
-        // Consultar stock por almacén directamente en SAP (filtro de bodega en SQL)
+        const codDesdeTrim = String(codigoDesde ?? '').trim().toUpperCase();
+        const codHastaTrim = String(codigoHasta ?? '').trim().toUpperCase();
+        const grupoTexto = String(grupoArticulos ?? '').trim();
+        const sinGrupo = grupoTexto === '' || ['TODOS', 'TODAS'].includes(grupoTexto.toUpperCase());
+        const grupoNum = sinGrupo ? null : Number(grupoTexto);
+        if (grupoNum !== null && !Number.isInteger(grupoNum)) {
+            return NextResponse.json({ error: `Grupo de artículos inválido: "${grupoTexto}".` }, { status: 400 });
+        }
+        const ocultarCero = !(ocultarStockCero === false || ocultarStockCero === 'false');
+
+        const filtros: FiltrosSql = {
+            incluirCero: !ocultarCero,
+            codDesde: codDesdeTrim,
+            codHasta: codHastaTrim,
+            grupo: grupoNum
+        };
+        // Valida los filtros antes de abrir sesión en SAP (lanza ErrorFiltro si hay caracteres no permitidos)
+        almacenesLista.forEach(whs => armarParamList(whs, filtros));
+
+        // Iniciar sesión en SAP Service Layer
+        process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+        const loginData = await loginToSAP();
+        const baseUrl = process.env.SAP_API_URL?.replace('/Login', '') || 'https://200.7.96.194:50000/b1s/v1';
+        const cookieHeader = loginData.cookieHeader;
+
+        // Garantizar que la consulta guardada existe en SAP con el texto vigente
+        await asegurarQueryStock(baseUrl, cookieHeader);
+
+        // Consultar stock por almacén directamente en SAP (almacén, stock, rango de códigos y grupo se filtran en SQL)
         const porAlmacen = await Promise.all(
-            almacenesLista.map(whs => consultarStockAlmacen(baseUrl, cookieHeader, whs, !ocultarStockCero))
+            almacenesLista.map(whs => consultarStockAlmacen(baseUrl, cookieHeader, whs, filtros))
         );
         const rawStockRows = porAlmacen.flat();
-
-        const codDesdeTrim = (codigoDesde || '').trim().toUpperCase();
-        const codHastaTrim = (codigoHasta || '').trim().toUpperCase();
-        const grupoNum = grupoArticulos && grupoArticulos !== 'TODOS' && grupoArticulos !== 'Todos' ? Number(grupoArticulos) : null;
 
         const resultados: any[] = [];
 
@@ -152,7 +239,7 @@ export async function POST(req: Request) {
             }
 
             // Filtro ocultar stock cero
-            if (ocultarStockCero && inStock <= 0) {
+            if (ocultarCero && inStock <= 0) {
                 continue;
             }
 
@@ -206,9 +293,12 @@ export async function POST(req: Request) {
             });
         }
 
+        const truncado = resultados.length > MAX_ITEMS_RESPUESTA;
         return NextResponse.json({
-            total: resultados.length,
-            items: resultados,
+            total: Math.min(resultados.length, MAX_ITEMS_RESPUESTA),
+            totalCoincidencias: resultados.length,
+            truncado,
+            items: truncado ? resultados.slice(0, MAX_ITEMS_RESPUESTA) : resultados,
             filtrosAplicados: {
                 codigoDesde,
                 codigoHasta,
@@ -219,6 +309,9 @@ export async function POST(req: Request) {
         });
 
     } catch (error: any) {
+        if (error instanceof ErrorFiltro) {
+            return NextResponse.json({ error: error.message }, { status: 400 });
+        }
         console.error('Error en /api/sap/auditoria-stock:', error);
         return NextResponse.json({
             error: error.message || 'Error interno al consultar SAP Service Layer'

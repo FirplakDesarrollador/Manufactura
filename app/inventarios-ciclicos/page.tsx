@@ -211,6 +211,9 @@ export default function InventariosCiclicosPage() {
                 setOrigenDatosSAP(true)
                 setMostrarModalSAP(false)
                 toast.success(`SAP Service Layer: Se cargaron ${data.items.length} artículos según los criterios seleccionados.`)
+                if (data.truncado) {
+                    toast.warning(`La consulta coincide con ${data.totalCoincidencias} filas; se muestran las primeras ${data.items.length}. Acota el rango de códigos, el grupo o los almacenes para ver el resto.`)
+                }
             } else {
                 toast.warning('SAP Service Layer no retornó artículos con los filtros aplicados (verifique stock o rango de códigos).')
             }
