@@ -44,6 +44,13 @@ const TIPOS_BANERA_FV: { tipo: string; seg: number; ejemplo: string }[] = [
     { tipo: "Multipersonal", seg: 3060, ejemplo: "51 min" },
 ];
 
+// FV: en Acabado y Ensamble la operación la pueden hacer dos personas; en ese caso el ciclo teórico de la bañera es la mitad
+const esPuestoDosPersonasFV = (planta: string, puesto: string) =>
+    planta === "FV" && /acabado|ensambl/.test(String(puesto || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase());
+const tiempoBaneraSeg = (seg: number, dosPersonas: boolean) => (dosPersonas ? seg / 2 : seg);
+// El tiempo escrito es uno de los automáticos de bañera (completo o a la mitad): se puede recalcular sin pisar uno corregido a mano
+const esTiempoDeBanera = (t: string) => !t.trim() || TIPOS_BANERA_FV.some(b => Number(t) === b.seg || Number(t) === b.seg / 2);
+
 // Planta del formulario → nombre(s) de la planta en Talento Humano (para listar sus operarios)
 const PLANTA_TALENTO_HUMANO: Record<string, string[]> = {
     MS: ["marmol sintetico", "marmol (calidad)"],
@@ -183,6 +190,7 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
         planta: evaluacionActual?.planta || "",
         puesto: evaluacionActual?.puesto || "",
         operario: evaluacionActual?.operario || "",
+        operario2: evaluacionActual?.operario2 || "",
         realizadoPor: evaluacionActual?.realizadoPor || "",
         tiempoCicloTeorico: evaluacionActual?.tiempoCicloTeorico?.toString() || "",
         tipoProducto: evaluacionActual?.tipoProducto || "",
@@ -198,7 +206,7 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
         if (name === "planta") {
             const actual = formData.tiempoCicloTeorico.trim();
             const eraRecomendado = !actual || Object.values(TIEMPO_RECOMENDADO_SEG).some(t => Number(actual) === t);
-            const eraDeBanera = TIPOS_BANERA_FV.some(t => Number(actual) === t.seg);
+            const eraDeBanera = esTiempoDeBanera(actual);
             const rec = TIEMPO_RECOMENDADO_SEG[value];
             const cambiar = eraRecomendado || eraDeBanera;
             // FV: el tiempo lo define el tipo de bañera, se limpia hasta que se elija
@@ -210,20 +218,29 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
             });
             return;
         }
-        if (name === "tipoProducto") {
-            const t = TIPOS_BANERA_FV.find(x => x.tipo === value);
-            setFormData({ ...formData, tipoProducto: value, tiempoCicloTeorico: t ? String(t.seg) : formData.tiempoCicloTeorico });
+        // FV: el tipo de bañera, el puesto y el segundo operario definen el ciclo teórico (a la mitad si son dos personas)
+        if (name === "tipoProducto" || name === "puesto" || name === "operario2") {
+            const sig = { ...formData, [name]: value };
+            if (!esPuestoDosPersonasFV(sig.planta, sig.puesto)) sig.operario2 = "";
+            const t = TIPOS_BANERA_FV.find(x => x.tipo === sig.tipoProducto);
+            if (sig.planta === "FV" && t && (name === "tipoProducto" || esTiempoDeBanera(formData.tiempoCicloTeorico))) {
+                sig.tiempoCicloTeorico = String(tiempoBaneraSeg(t.seg, !!sig.operario2.trim()));
+            }
+            setFormData(sig);
             return;
         }
         setFormData({ ...formData, [name]: value });
     };
 
+    const dosPersonasPosible = esPuestoDosPersonasFV(formData.planta, formData.puesto);
+    const dosPersonas = dosPersonasPosible && formData.operario2.trim() !== "";
     const tipoBanera = TIPOS_BANERA_FV.find(t => t.tipo === formData.tipoProducto);
-    const tiempoRecomendado = esFV ? tipoBanera?.seg : TIEMPO_RECOMENDADO_SEG[formData.planta];
+    const tiempoRecomendado = esFV ? (tipoBanera ? tiempoBaneraSeg(tipoBanera.seg, dosPersonas) : undefined) : TIEMPO_RECOMENDADO_SEG[formData.planta];
 
-    const { tipoProducto, descripcionProducto, ...basicos } = formData;
+    const { tipoProducto, descripcionProducto, operario2, ...basicos } = formData;
     const isFormValid = Object.values(basicos).every(val => val.trim() !== "") && Number(formData.tiempoCicloTeorico) > 0
-        && (!esFV || (tipoProducto.trim() !== "" && descripcionProducto.trim() !== ""));
+        && (!esFV || (tipoProducto.trim() !== "" && descripcionProducto.trim() !== ""))
+        && (!dosPersonas || operario2.trim() !== formData.operario.trim());
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -234,6 +251,7 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
             tiempoCicloTeorico: Number(formData.tiempoCicloTeorico),
             tipoProducto: esFV ? formData.tipoProducto : "",
             descripcionProducto: esFV ? formData.descripcionProducto.trim() : "",
+            operario2: dosPersonas ? formData.operario2.trim() : "",
             creadoPor: currentUserName,
             creadoPorEmail: currentUserEmail,
             realizadoPor: formData.realizadoPor || currentUserName,
@@ -310,7 +328,7 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
                         <div className="space-y-0">
                             <SearchableSelect 
                                 name="operario" 
-                                label="Operario" 
+                                label="Operario (evaluado)"
                                 options={operarios}
                                 destacados={delaPlanta}
                                 tituloDestacados={`Sugeridos · personal de ${formData.planta} en Talento Humano`}
@@ -321,6 +339,30 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
                                 onValueChange={(val) => handleSelect("operario", val)}
                             />
                         </div>
+
+                        {dosPersonasPosible && (
+                            <div className="space-y-1">
+                                <SearchableSelect
+                                    name="operario2"
+                                    label="Segundo operario (evaluado) · opcional"
+                                    options={operarios.filter(o => o !== formData.operario)}
+                                    destacados={delaPlanta.filter(o => o !== formData.operario)}
+                                    tituloDestacados={`Sugeridos · personal de ${formData.planta} en Talento Humano`}
+                                    tituloResto="Todo el personal de Firplak (trasladados o préstamos)"
+                                    placeholder="Solo si la operación la hacen dos personas"
+                                    value={formData.operario2}
+                                    onValueChange={(val) => handleSelect("operario2", val)}
+                                />
+                                <p className="text-xs text-slate-500">
+                                    {dosPersonas
+                                        ? "Operación con dos personas: el tiempo de ciclo teórico de la bañera queda a la mitad."
+                                        : "En Acabado y Ensamble, si la operación la hacen dos personas, elige la segunda: el tiempo de ciclo se reduce a la mitad."}
+                                </p>
+                                {dosPersonas && formData.operario2.trim() === formData.operario.trim() && (
+                                    <p className="text-xs font-semibold text-[#d14747]">El segundo operario debe ser otra persona.</p>
+                                )}
+                            </div>
+                        )}
 
                         {esFV && (
                             <div className="space-y-2">
@@ -388,7 +430,7 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
                                 </p>
                             ) : tiempoRecomendado ? (
                                 <p className="text-sm font-semibold text-[#d14747] mt-1">
-                                    Este es el tiempo recomendado {esFV ? `para bañera ${tipoBanera?.tipo.toLowerCase()}` : `de la planta ${formData.planta}`} ({fmtMin(tiempoRecomendado)} min = {tiempoRecomendado.toLocaleString("es-CO")} segs), verifícalo y corrígelo.
+                                    Este es el tiempo recomendado {esFV ? `para bañera ${tipoBanera?.tipo.toLowerCase()}${dosPersonas ? " con dos personas (la mitad)" : ""}` : `de la planta ${formData.planta}`} ({fmtMin(tiempoRecomendado)} min = {tiempoRecomendado.toLocaleString("es-CO")} segs), verifícalo y corrígelo.
                                     {Number(formData.tiempoCicloTeorico) !== tiempoRecomendado && (
                                         <button type="button" onClick={() => setFormData({ ...formData, tiempoCicloTeorico: String(tiempoRecomendado) })} className="ml-1 underline font-bold hover:text-[#a83636]">Usar el recomendado</button>
                                     )}

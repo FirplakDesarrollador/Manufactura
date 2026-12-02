@@ -17,6 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import { createExternalClient } from "@/lib/supabase/external";
 import Header from "@/components/opt-sistemica/Header";
 import SubHeader from "@/components/hora-a-hora/SubHeader";
+import DetalleCiclos from "@/components/hora-a-hora/DetalleCiclos";
 
 // Semáforo Firplak de los indicadores (meta 90 %): verde ≥ 90 %, amarillo de 80 a 90 %, rojo por debajo de 80 %
 const colorSemaforo = (val: number) => val >= 90 ? 'text-[#3b8f50]' : val >= 80 ? 'text-[#b8962c]' : 'text-[#d14747]';
@@ -135,6 +136,7 @@ function DetailModal({ item, onClose, resolveUserName }: { item: EvaluacionHoraH
                         <p className="text-center text-[11px] text-slate-500 font-semibold mt-1 uppercase tracking-wider">
                             {item.ciclosTotales} ciclos válidos · {item.piezasReales} piezas reales
                         </p>
+                        <DetalleCiclos ciclos={item.ciclos} teorico={item.tiempoCicloTeorico} />
                     </div>
 
                     {/* Calidad detalle */}
