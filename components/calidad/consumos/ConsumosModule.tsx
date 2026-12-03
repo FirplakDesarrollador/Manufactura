@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import { createExternalClient, isExternalConfigured } from '@/lib/supabase/external';
+import { cargarEmpleadosTH } from '@/components/calidad/vigilancia/SelectorOperarioTH';
 import {
     PROCESOS_CONSUMO,
     ProcesoConsumoKey,
@@ -131,43 +131,17 @@ export default function ConsumosModule({ userEmail }: ConsumosModuleProps) {
         fetchAll();
     }, [fetchAll]);
 
-    // Cargar lista de operarios activos desde Talento Humano (sugiere primero los de MS o FV)
+    // Cargar lista de operarios activos desde Talento Humano (TH y TI -> empleados)
     useEffect(() => {
-        const cargarOperarios = async () => {
-            const lista: { nombre: string; planta: string }[] = [];
-            const vistos = new Set<string>();
-            const limpiar = (n: string) => String(n || '').replace(/\s+/g, ' ').trim();
-            const norm = (s: string) =>
-                String(s || '')
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .toLowerCase()
-                    .trim();
-
-            if (isExternalConfigured()) {
-                try {
-                    const ext = createExternalClient();
-                    const { data } = await ext
-                        .from('empleados')
-                        .select('nombreCompleto, planta')
-                        .eq('activo', true)
-                        .order('nombreCompleto', { ascending: true });
-                    if (data) {
-                        for (const d of data as any[]) {
-                            const nom = limpiar(d.nombreCompleto);
-                            if (nom && !vistos.has(nom.toLowerCase())) {
-                                vistos.add(nom.toLowerCase());
-                                lista.push({ nombre: nom, planta: norm(d.planta) });
-                            }
-                        }
-                    }
-                } catch (err) {
-                    console.warn('No se pudo cargar lista de empleados de Talento Humano:', err);
-                }
+        let cancelado = false;
+        cargarEmpleadosTH().then((emps) => {
+            if (!cancelado) {
+                setOperariosLista(emps.map((e) => ({ nombre: e.nombre, planta: e.plantaNorm })));
             }
-            setOperariosLista(lista);
+        });
+        return () => {
+            cancelado = true;
         };
-        cargarOperarios();
     }, []);
 
     // Operarios ordenados: primero los de la planta activa (MS o FV), luego los demás + previos de consumos

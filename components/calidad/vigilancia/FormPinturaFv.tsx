@@ -1,9 +1,10 @@
 'use client'
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import InputNumero from '@/components/ui/InputNumero'
+import SelectorOperarioTH from './SelectorOperarioTH';
 
 interface FormPinturaFvProps {
     onCancel: () => void;
@@ -13,7 +14,6 @@ interface FormPinturaFvProps {
 export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProps) {
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    const [paintersList, setPaintersList] = useState<string[]>([]);
 
     // Estados de campos según capturas de PINTURA FV
     const [pintor, setPintor] = useState<string>('');
@@ -37,28 +37,6 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
     const [galgaBuenEstado, setGalgaBuenEstado] = useState<boolean>(true);
 
     const [observaciones, setObservaciones] = useState<string>('');
-
-    // Cargar lista previa de pintores únicos de FV para autocompletado
-    useEffect(() => {
-        const fetchPainters = async () => {
-            try {
-                const { data } = await supabase
-                    .from('pv_pintura_fv')
-                    .select('Pintor')
-                    .not('Pintor', 'is', null)
-                    .order('created_at', { ascending: false })
-                    .limit(60);
-
-                if (data) {
-                    const unique = Array.from(new Set(data.map(d => d.Pintor?.trim()).filter(Boolean))) as string[];
-                    setPaintersList(unique);
-                }
-            } catch (err) {
-                console.warn('No se pudo cargar la lista previa de pintores FV:', err);
-            }
-        };
-        fetchPainters();
-    }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -140,7 +118,7 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
     );
 
     return (
-        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-hidden animate-in fade-in duration-200">
+        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-visible animate-in fade-in duration-200">
             {/* Header del formulario */}
             <div className="pt-8 pb-4 text-center">
                 <h2 className="text-2xl sm:text-3xl font-bold text-[#324354] tracking-wider uppercase font-sans">
@@ -164,20 +142,14 @@ export default function FormPinturaFv({ onCancel, onSuccess }: FormPinturaFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Pintor
                     </label>
-                    <div className="sm:w-2/3 relative">
-                        <input
-                            type="text"
-                            list="painters-fv-list"
+                    <div className="sm:w-2/3">
+                        <SelectorOperarioTH
                             value={pintor}
-                            onChange={(e) => setPintor(e.target.value)}
-                            placeholder="Select..."
-                            className="w-full py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-400 focus:outline-none focus:ring-0"
+                            onChange={setPintor}
+                            planta="fv"
+                            placeholder="Seleccionar pintor..."
+                            required
                         />
-                        <datalist id="painters-fv-list">
-                            {paintersList.map((p, idx) => (
-                                <option key={idx} value={p} />
-                            ))}
-                        </datalist>
                     </div>
                 </div>
 
