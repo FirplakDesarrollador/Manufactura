@@ -237,6 +237,7 @@ export const MODULOS: Modulo[] = [
         conecta: ['Tarjetas de Anomalías TPM', 'Tablero de Control → Mantenimiento'],
     },
     { id: 'notificaciones', nombre: 'Notificaciones', ruta: '/notificaciones', grupo: 'Consultas y soporte', que: 'Avisos para cada usuario: novedades, asignación de tareas, problemas y mantenimiento.', consejos: ['Módulo en desarrollo.'], estado: 'construccion' },
+    { id: 'mi-perfil', nombre: 'Mi Perfil', ruta: '/mi-perfil', grupo: 'Consultas y soporte', que: 'Rendimiento de cada persona (indicadores, tareas, asistencia, entrenamiento); su jefe también lo puede ver. Se abre desde el menú o tocando el nombre en el banner.', consejos: ['Módulo en desarrollo.'], estado: 'construccion' },
     { id: 'inventarios', nombre: 'Inventarios', ruta: '/inventarios', grupo: 'Consultas y soporte', que: 'Existencias de materias primas y producto.', consejos: ['Módulo en desarrollo.'], estado: 'construccion' },
     {
         id: 'consulta-sap', nombre: 'SAP', ruta: '/consulta-sap', grupo: 'Consultas y soporte',
