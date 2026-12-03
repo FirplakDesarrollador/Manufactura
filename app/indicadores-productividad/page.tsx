@@ -11,6 +11,7 @@ import HoraAHoraPlantasView from "@/components/indicadores/HoraAHoraPlantasView"
 import RmoldDashboard from "@/components/indicadores/RmoldDashboard";
 import CumplimientoSPDashboard from "@/components/sistema-produccion/CumplimientoSPDashboard";
 import ProductividadView from "@/components/productividad/ProductividadView";
+import NsPlantasView from "@/components/indicadores/ns-plantas/NsPlantasView";
 import { indicadoresRmoldDia, type IndicadoresRmoldDia } from "@/lib/informe-turno/rmoldTablero";
 import InputNumero from '@/components/ui/InputNumero'
 
@@ -154,7 +155,6 @@ const INITIAL_PLANT_DATA: Record<PlantKey, PlantMetrics> = {
 // URLs de Power BI cargadas desde variables de entorno para no exponerlas en el código fuente
 const POWERBI_URLS = {
     tableroBI: process.env.NEXT_PUBLIC_POWERBI_TABLERO_BI ?? "",
-    nivelServicio: process.env.NEXT_PUBLIC_POWERBI_NIVEL_SERVICIO ?? "",
     productividad: process.env.NEXT_PUBLIC_POWERBI_PRODUCTIVIDAD ?? "",
     calidadGeneral: process.env.NEXT_PUBLIC_POWERBI_CALIDAD_GENERAL ?? "",
     calidadMS: process.env.NEXT_PUBLIC_POWERBI_CALIDAD_MS ?? "",
@@ -449,7 +449,7 @@ export default function IndicadoresProductividadPage() {
             )}
 
             {/* Main Area */}
-            <main className={`flex-1 w-full mx-auto ${viewMode === "calidad" || viewMode === "hora-a-hora" || viewMode === "rmold" || viewMode === "productividad" ?"max-w-[1900px] p-2 sm:p-4 pb-6" : "max-w-7xl p-3 sm:p-4 pb-6"}`}>
+            <main className={`flex-1 w-full mx-auto ${viewMode === "calidad" || viewMode === "hora-a-hora" || viewMode === "rmold" || viewMode === "productividad" || viewMode === "nivel-servicio" ?"max-w-[1900px] p-2 sm:p-4 pb-6" : "max-w-7xl p-3 sm:p-4 pb-6"}`}>
                 {!urlLeida ? <div className="min-h-[60vh]" /> : <>
                 {viewMode === "hora-a-hora" ? (
                     <div className="w-full animate-in fade-in duration-300">
@@ -468,16 +468,10 @@ export default function IndicadoresProductividadPage() {
                         ></iframe>
                     </div>
                 ) : viewMode === "nivel-servicio" ? (
-                    <div className="w-full h-[750px] bg-white rounded-3xl shadow-sm border border-[#e2ded5] overflow-hidden">
-                        <iframe
-                            title="Power BI Nivel de Servicio"
-                            width="100%"
-                            height="100%"
-                            src={POWERBI_URLS.nivelServicio}
-                            frameBorder="0"
-                            allowFullScreen={true}
-                            className="w-full h-full border-none"
-                        ></iframe>
+                    // Nivel de servicio de plantas desde la API de informes (reemplaza el Power BI "NS plantas")
+                    // Sin animación de entrada: su transform haría que el panel lateral fijo de la orden se ubique mal.
+                    <div className="w-full">
+                        <NsPlantasView />
                     </div>
                 ) : viewMode === "productividad" ? (
                     // Productividad de las plantas desde Supabase (reemplaza el Power BI "Nivel de Productividad")
