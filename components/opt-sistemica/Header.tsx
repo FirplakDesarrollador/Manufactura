@@ -205,7 +205,8 @@ export default function Header({
           )}
           
           {(internalEmail || userEmail) && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 cursor-pointer rounded-lg px-2 py-1 -mr-2 hover:bg-white/10 transition-colors"
+              onClick={() => router.push('/mi-perfil')} title={`Mi Perfil · ${internalEmail || userEmail}`} role="link">
               <div className="text-right max-w-[200px] lg:max-w-[300px] min-w-0">
                 <p className={`${estilo ? `text-sm sm:text-base font-semibold text-white truncate tracking-wide leading-none` : 'text-xl sm:text-2xl font-semibold text-white truncate tracking-wide leading-none'}`} title={internalEmail || userEmail}>
                   {getFirstName(internalEmail || userEmail || '')}

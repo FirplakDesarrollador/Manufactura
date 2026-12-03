@@ -8848,8 +8848,8 @@ export default function GestionMantenimientoPage() {
               </div>
             </div>
 
-            {/* Load Balance Per Tech */}
-            <div className="bg-white rounded-3xl p-6 border border-[#e2ded5] shadow-xs flex flex-col gap-5">
+            {/* Load Balance Per Tech: tablero viejo, oculto (03/12/2026) — se veía mientras cargaba el tablero nuevo y luego saltaba */}
+            <div className="hidden">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <h3 className="font-bold text-lg text-[#324354] flex items-center gap-2">
                   <TrendingUp className="w-5 h-5 text-[#7B8E90]" />
@@ -8901,8 +8901,8 @@ export default function GestionMantenimientoPage() {
               </div>
             </div>
 
-            {/* Distribution by Plant */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {/* Distribution by Plant: tablero viejo, oculto (03/12/2026) */}
+            <div className="hidden">
               <div className="bg-white rounded-3xl p-6 border border-[#e2ded5] shadow-xs flex flex-col gap-4">
                 <h3 className="font-bold text-base text-[#324354] flex items-center gap-2">
                   <Building2 className="w-5 h-5 text-[#7B8E90]" />
