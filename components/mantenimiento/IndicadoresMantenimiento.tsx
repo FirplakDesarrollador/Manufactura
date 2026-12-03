@@ -48,12 +48,15 @@ const Tip = ({ active, payload }: any) => {
   );
 };
 
+// Datos en memoria mientras la página esté abierta: al volver a la pestaña se muestran de una vez (y se refrescan por detrás)
+let cacheIndicadores: { obs: Obs[]; bolsa: Set<string> } | null = null;
+
 export default function IndicadoresMantenimiento() {
-  const [obs, setObs] = useState<Obs[]>([]);
-  const [cargando, setCargando] = useState(true);
+  const [obs, setObs] = useState<Obs[]>(() => cacheIndicadores?.obs || []);
+  const [cargando, setCargando] = useState(!cacheIndicadores);
   const [error, setError] = useState<string | null>(null);
   const [conBolsa, setConBolsa] = useState(false);
-  const [bolsaIds, setBolsaIds] = useState<Set<string>>(new Set());
+  const [bolsaIds, setBolsaIds] = useState<Set<string>>(() => cacheIndicadores?.bolsa || new Set());
   const hoy = hoyCol();
   const anioActual = hoy.slice(0, 4);
   const [anios, setAnios] = useState<string[]>([anioActual]);
@@ -101,6 +104,7 @@ export default function IndicadoresMantenimiento() {
             hProg: (Number(o.duracion_estimada_min) || 0) / 60, hEjec: (Number(o.tiempo_ejecucion_min ?? o.duracion_real_min) || 0) / 60,
           };
         });
+        cacheIndicadores = { obs: lista, bolsa };
         setBolsaIds(bolsa);
         setObs(lista);
       } catch (e: any) {

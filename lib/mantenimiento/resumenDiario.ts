@@ -14,6 +14,8 @@ export type TipoOrdenResumen = 'Preventivo' | 'Correctivo' | 'TPM';
 export type OrdenResumen = {
   codigo: string; tipo: TipoOrdenResumen; titulo: string; maquina: string; planta: string; tecnico: string;
   estado: string; prioridad?: string | null; programada: string | null; cierre?: string | null; motivo?: string | null;
+  /** Comentario que dejó el técnico en la orden (ej. por qué no se pudo hacer) */
+  comentario?: string | null;
   horasProg: number; horasEjec: number;
 };
 export type TecnicoResumen = {
@@ -21,7 +23,7 @@ export type TecnicoResumen = {
   programadas: number; cumplidas: number; noCumplidas: number; recuperadas: number; cierres: number;
   horasProg: number; horasEjec: number; pct: number | null; atrasadasAcum: number;
 };
-export type NovedadResumen = { nivel: 'alta' | 'media' | 'info'; texto: string; tecnico?: string };
+export type NovedadResumen = { nivel: 'alta' | 'media' | 'info'; texto: string; tecnico?: string; codigo?: string; comentario?: string };
 export type ResumenDiario = {
   fecha: string; generado_at: string; ventana: { desde: string; hasta: string };
   totales: {
@@ -61,7 +63,7 @@ async function todo<T>(q: (desde: number, hasta: number) => PromiseLike<{ data: 
 export async function calcularResumenDiario(supabase: SupabaseClient, fecha: string): Promise<ResumenDiario> {
   const sig = sumarDiasIso(fecha, 1);
   const desde = `${fecha}T06:00`, hasta = `${sig}T06:00`;
-  const cols = 'id, codigo, tipo_orden, titulo, maquina, planta, id_tecnico, tecnico_nombre, estado, prioridad, fecha_programada, fecha_cierre, duracion_estimada_min, tiempo_ejecucion_min, duracion_real_min, motivo_incompleto, created_at';
+  const cols = 'id, codigo, tipo_orden, titulo, maquina, planta, id_tecnico, tecnico_nombre, estado, prioridad, fecha_programada, fecha_cierre, duracion_estimada_min, tiempo_ejecucion_min, duracion_real_min, motivo_incompleto, comentarios_ejecucion, created_at';
 
   const [tecnicos, programadas, cerradasDia, abiertas, nuevos, turnos] = await Promise.all([
     supabase.from('mantenimiento_tecnicos').select('id, nombre, activo').then(r => { if (r.error) throw new Error(r.error.message); return r.data || []; }),
@@ -85,7 +87,7 @@ export async function calcularResumenDiario(supabase: SupabaseClient, fecha: str
   const aOrden = (o: any): OrdenResumen => ({
     codigo: o.codigo || `#${o.id}`, tipo: tipoDe(o.codigo || '', o.tipo_orden), titulo: o.titulo || '', maquina: o.maquina || '', planta: o.planta || '',
     tecnico: tecnicoDe(o).nombre, estado: o.estado || '', prioridad: o.prioridad || null, programada: o.fecha_programada || null,
-    cierre: o.fecha_cierre ? local(o.fecha_cierre) : null, motivo: o.motivo_incompleto || null,
+    cierre: o.fecha_cierre ? local(o.fecha_cierre) : null, motivo: o.motivo_incompleto || null, comentario: (o.comentarios_ejecucion || '').trim() || null,
     horasProg: horas(o.duracion_estimada_min), horasEjec: horas(o.tiempo_ejecucion_min ?? o.duracion_real_min),
   });
   const cerradaATiempo = (o: any) => CERRADAS.includes(o.estado) && o.estado !== 'Cancelada' && (!o.fecha_cierre || local(o.fecha_cierre) < hasta);
@@ -151,6 +153,9 @@ export async function calcularResumenDiario(supabase: SupabaseClient, fecha: str
     novedades.push({ nivel: 'alta', tecnico: o.tecnico, texto: `${o.codigo} (prioridad alta) no se cerró: ${o.titulo}${o.maquina ? ` · ${o.maquina}` : ''}.` }));
   noCumplidas.filter(o => o.estado === 'Incompleto').forEach(o =>
     novedades.push({ nivel: 'info', tecnico: o.tecnico, texto: `${o.codigo} quedó incompleta${o.motivo ? `: ${o.motivo}` : ''}.` }));
+  // Comentarios del técnico en lo que no se cerró (por qué no se hizo)
+  noCumplidas.filter(o => o.comentario).forEach(o =>
+    novedades.push({ nivel: 'info', tecnico: o.tecnico, codigo: o.codigo, comentario: o.comentario!, texto: `${o.tecnico} comentó en ${o.codigo} (${o.titulo}): ${o.comentario}` }));
   if (sinTecnico) novedades.push({ nivel: 'media', texto: `${sinTecnico} orden(es) vencida(s) o del día siguen sin técnico (Pendientes por Asignar).` });
   const orden = { alta: 0, media: 1, info: 2 };
   novedades.sort((a, b) => orden[a.nivel] - orden[b.nivel]);
