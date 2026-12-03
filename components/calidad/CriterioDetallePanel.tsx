@@ -64,8 +64,8 @@ const ZONAS_CRITICAS_MS = [
 const ZONAS_CRITICAS_POR_PLANTA: Record<string, { src: string; mini: string; label: string }[]> = {
   Ms: ZONAS_CRITICAS_MS,
   'Mbles/Cefi': [
-    { src: '/calidad/zonas-criticas/muebles.jpg?v=2', mini: '/calidad/zonas-criticas/muebles-mini.jpg?v=2', label: 'Mueble con puertas' },
-    { src: '/calidad/zonas-criticas/mueble-macao.jpg?v=2', mini: '/calidad/zonas-criticas/mueble-macao-mini.jpg?v=2', label: 'Mueble Macao 155x48' }
+    { src: '/calidad/zonas-criticas/muebles.jpg?v=2', mini: '/calidad/zonas-criticas/muebles-mini.jpg?v=2', label: 'Mueble superior' },
+    { src: '/calidad/zonas-criticas/mueble-macao.jpg?v=2', mini: '/calidad/zonas-criticas/mueble-macao-mini.jpg?v=2', label: 'Mueble inferior' }
   ]
 };
 
