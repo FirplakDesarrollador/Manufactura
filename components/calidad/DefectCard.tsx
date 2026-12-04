@@ -9,6 +9,8 @@ interface DefectCardProps {
     isSelected: boolean
     onToggle: (selected: boolean) => void
     alarmColor?: 'none' | 'yellow' | 'blue' | 'red'
+    /** Calidad FV: el defecto ya se marcó en una etapa anterior (ej. "Insp. 1"): se ve marcado y no se puede quitar */
+    previo?: string
 }
 
 export const DefectCard: React.FC<DefectCardProps> = ({
@@ -17,14 +19,19 @@ export const DefectCard: React.FC<DefectCardProps> = ({
     count,
     isSelected,
     onToggle,
-    alarmColor = 'none'
+    alarmColor = 'none',
+    previo
 }) => {
     // Determine the base styles based on alarmColor and isSelected
     let cardClasses = 'bg-white border-gray-300 text-gray-600 hover:bg-gray-50'
     let countClasses = 'bg-gray-100 text-gray-600'
     let toggleBgClasses = 'bg-gray-200'
 
-    if (isSelected) {
+    if (previo) {
+        cardClasses = 'bg-amber-50 border-amber-500 text-amber-900 cursor-not-allowed'
+        countClasses = 'bg-amber-500 text-white'
+        toggleBgClasses = 'bg-amber-500'
+    } else if (isSelected) {
         cardClasses = 'bg-[#324354] border-[#324354] text-white shadow-md transform scale-[1.02] z-10 relative'
         countClasses = 'bg-white/20 text-white'
         toggleBgClasses = 'bg-[#36A284]'
@@ -43,20 +50,22 @@ export const DefectCard: React.FC<DefectCardProps> = ({
 
     return (
         <button
-            onClick={() => onToggle(!isSelected)}
+            onClick={() => { if (!previo) onToggle(!isSelected) }}
+            title={previo ? `Marcado en ${previo}: se acumula, no se puede quitar` : undefined}
             className={`p-3 border transition-all duration-300 flex flex-col justify-between w-full text-left min-h-[90px] ${cardClasses}`}
         >
             <div className="mb-2">
                 <h3 className="text-sm font-medium leading-tight">
                     {title}
                 </h3>
+                {previo && <span className="inline-block mt-1 text-[10px] font-black uppercase bg-amber-500 text-white rounded px-1.5 py-0.5">Marcado en {previo}</span>}
             </div>
 
             <div className="flex justify-between items-center w-full mt-auto">
                 {/* Toggle Switch */}
                 <div className={`w-9 h-5 rounded-full p-0.5 flex items-center transition-colors ${toggleBgClasses}`}>
                     <div className={`w-4 h-4 rounded-full bg-white shadow-sm transform transition-transform ${
-                        isSelected ? 'translate-x-4' : 'translate-x-0'
+                        isSelected || previo ? 'translate-x-4' : 'translate-x-0'
                     }`} />
                 </div>
 

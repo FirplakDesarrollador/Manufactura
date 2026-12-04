@@ -43,9 +43,10 @@ export const NOMBRE_PROCESO: Record<ProcesoSemi, string> = {
 //  - Cajas (SKU PEMP…):                     Corte → Digitado → Tránsito → Almacén
 //  - Herrajes FV (SKU PMPD04…):             Herrajes → Digitado → Tránsito → Almacén
 //  - Kits motobomba FV (PEST01… MOTOBOMBA): Ensamble → Digitado → Tránsito → CEDI
+//  - Gelcoat (SKU PGEL…, 03/12/2026):        Preparación → Digitado → Tránsito → Almacén
 // El primer paso se guarda siempre como 'Corte' en trazabilidad_muebles (proceso es una lista fija de la base) y el
 // último como 'Cedi'; la pantalla muestra el nombre de cada tipo. Cada OF es de un solo tipo (por su SKU).
-export type TipoSemi = 'cajas' | 'herrajes' | 'motobombas'
+export type TipoSemi = 'cajas' | 'herrajes' | 'motobombas' | 'gelcoat'
 
 export const TIPOS_SEMI: { id: TipoSemi; label: string; procesos: Record<ProcesoSemi, string>; claves: Record<ProcesoSemi, string> }[] = [
     { id: 'cajas', label: 'Cajas', procesos: { Corte: 'Corte', Digitado: 'Digitado', Transito: 'Tránsito', Almacen: 'Almacén' },
@@ -54,6 +55,8 @@ export const TIPOS_SEMI: { id: TipoSemi; label: string; procesos: Record<Proceso
         claves: { Corte: 'herrajes', Digitado: 'digitado', Transito: 'transito', Almacen: 'almacen' } },
     { id: 'motobombas', label: 'Kits motobomba FV', procesos: { Corte: 'Ensamble', Digitado: 'Digitado', Transito: 'Tránsito', Almacen: 'CEDI' },
         claves: { Corte: 'ensamble', Digitado: 'digitado', Transito: 'transito', Almacen: 'cedi' } },
+    { id: 'gelcoat', label: 'Gelcoat', procesos: { Corte: 'Preparación', Digitado: 'Digitado', Transito: 'Tránsito', Almacen: 'Almacén' },
+        claves: { Corte: 'preparacion', Digitado: 'digitado', Transito: 'transito', Almacen: 'almacen' } },
 ]
 export const tipoSemi = (id: TipoSemi) => TIPOS_SEMI.find(t => t.id === id)!
 
@@ -61,6 +64,7 @@ export function tipoDeSku(sku: string | null | undefined): TipoSemi {
     const s = String(sku || '').toUpperCase()
     if (s.startsWith('PMPD')) return 'herrajes'
     if (s.startsWith('PEST')) return 'motobombas'
+    if (s.startsWith('PGEL')) return 'gelcoat'
     return 'cajas'
 }
 

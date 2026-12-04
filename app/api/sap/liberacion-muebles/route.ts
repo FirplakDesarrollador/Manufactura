@@ -153,11 +153,11 @@ export async function GET() {
         const groupedOrders = Array.from(orderMap.values());
 
         // Semielaborados de Fibra que no trae la consulta de Muebles: Herrajes FV (PMPD04) y Ensamble de kits de
-        // motobomba (PEST01 … MOTOBOMBA). Se leen liberados directo de ProductionOrders y quedan en la planta
+        // motobomba (PEST01 … MOTOBOMBA) y Gelcoat (PGEL…, 03/12/2026). Se leen liberados directo de ProductionOrders y quedan en la planta
         // Semielaborados (su control de piso los separa por SKU). Si SAP falla aquí, el resto sigue igual.
         let avisoSemi: string | null = null;
         try {
-            const filtro = `ProductionOrderStatus eq 'boposReleased' and (startswith(ItemNo,'PMPD04') or startswith(ItemNo,'PEST01'))`;
+            const filtro = `ProductionOrderStatus eq 'boposReleased' and (startswith(ItemNo,'PMPD04') or startswith(ItemNo,'PEST01') or startswith(ItemNo,'PGEL'))`;
             let siguiente: string | null = `${SAP_BASE_URL}/ProductionOrders?$select=DocumentNumber,ItemNo,ProductDescription,PlannedQuantity,DueDate,PostingDate&$filter=${encodeURIComponent(filtro)}`;
             for (let paginas = 0; siguiente && paginas < 20; paginas++) {
                 const res = await fetchSAP(siguiente, { method: 'GET', headers: { Prefer: 'odata.maxpagesize=200' } });
@@ -182,7 +182,7 @@ export async function GET() {
                 siguiente = next ? (String(next).startsWith('http') ? next : `${SAP_BASE_URL}/${String(next).replace(/^\//, '')}`) : null;
             }
         } catch (e: any) {
-            avisoSemi = `No se pudieron traer Herrajes FV / Kits motobomba de SAP: ${e?.message || e}`;
+            avisoSemi = `No se pudieron traer Herrajes FV / Kits motobomba / Gelcoat de SAP: ${e?.message || e}`;
             console.warn('[liberacion-muebles]', avisoSemi);
         }
 

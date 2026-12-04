@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { BrokenSinkIcon } from '@/components/icons/BrokenSinkIcon'
 import Header from '@/components/opt-sistemica/Header'
+import { resumenChecklist, type ChecklistEnsayo } from '@/lib/calidad/checklistEnsayoFv'
 import { CalidadMsNavButtons } from '@/components/calidad/CalidadMsNavButtons'
 
 interface HistoricoReporte {
@@ -43,6 +44,11 @@ interface HistoricoReporte {
     orden_fabricacion?: string | null   // FV
     entrega_cedi?: boolean | null       // FV: pieza entregada a CEDI
     fotos?: string[] | null             // FV: todas las fotos de la pieza (la primera es fotoUrl)
+    etapa?: number | null               // FV por etapas: 1 Acabado 1 · 2 Ensayo · 3 Huacales
+    registrer?: string | null           // FV: la pieza (trazabilidad_fv)
+    destino?: string | null             // FV: lo que decidió el inspector
+    molde_serial?: string | null        // FV: serial del molde de la pieza
+    checklist?: ChecklistEnsayo | null  // FV: checklist del ensayo (Inspección 2)
     defecto: any
     Molde?: string
     molde?: string
@@ -132,7 +138,7 @@ export default function HistoricoDefectosPage() {
                     producto_id,
                     defecto,
                     Molde,
-                    fotoUrl,${planta.conSerial ? ' molde_manual, molde_escrito,' : ''}${planta.conLinea ? ' linea, orden_fabricacion, entrega_cedi, fotos,' : ''}
+                    fotoUrl,${planta.conSerial ? ' molde_manual, molde_escrito,' : ''}${planta.conLinea ? ' linea, orden_fabricacion, entrega_cedi, fotos,' : ''}${planta.conOf ? ' etapa, registrer, destino, molde_serial, checklist,' : ''}
                     producto:${planta.tReferencias} (Referencia)
                 `), { count: 'exact' })
                 .order('created_at', { ascending: false })
@@ -301,7 +307,28 @@ export default function HistoricoDefectosPage() {
     }, [filteredReports, sortColumn, sortDirection])
 
     // Pagination
-    const totalPages = Math.ceil(sortedReports.length / pageSize) || 1
+    // FV (03/12/2026): una fila por pieza (OF y descripción) con sus 3 inspecciones
+    type GrupoFv = { clave: string; of: string; ref: string; molde: string; ultima: string; etapas: Record<number, HistoricoReporte[]> }
+    const gruposFv = useMemo<GrupoFv[]>(() => {
+        if (!planta.conOf) return []
+        const m = new Map<string, GrupoFv>()
+        for (const r of filteredReports) {
+            const clave = r.registrer ? `p:${r.registrer}` : r.orden_fabricacion ? `of:${r.orden_fabricacion}` : `r:${r.id}`
+            let g = m.get(clave)
+            if (!g) { g = { clave, of: r.orden_fabricacion || '', ref: r.producto?.Referencia || '', molde: r.molde_serial || '', ultima: r.created_at, etapas: {} }; m.set(clave, g) }
+            const e = r.etapa || 0
+            ;(g.etapas[e] ||= []).push(r)
+            if (r.created_at > g.ultima) g.ultima = r.created_at
+            if (!g.molde && r.molde_serial) g.molde = r.molde_serial
+        }
+        const out = [...m.values()]
+        out.forEach(g => Object.values(g.etapas).forEach(l => l.sort((a, b) => a.created_at.localeCompare(b.created_at))))
+        return out.sort((a, b) => b.ultima.localeCompare(a.ultima))
+    }, [filteredReports, planta.conOf])
+    const fechaCortaFv = (iso: string) => new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z').toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'America/Bogota' })
+    const DESTINO_FV: Record<string, string> = { Continua: 'Continúa', Guacales: 'Pasó a Huacales', Empaque: 'Guacal registrado', Reparacion: 'Enviada a Reparación', Destruccion: 'Destrucción' }
+
+    const totalPages = Math.ceil((planta.conOf ? gruposFv.length : sortedReports.length) / pageSize) || 1
     const paginatedReports = useMemo(() => {
         const start = (currentPage - 1) * pageSize
         return sortedReports.slice(start, start + pageSize)
@@ -601,6 +628,58 @@ export default function HistoricoDefectosPage() {
                     </div>
                 ) : (
                     <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-x-auto flex-1 flex flex-col justify-between">
+                        {planta.conOf ? (
+                        <table className="min-w-full divide-y divide-gray-200 text-left">
+                            <thead className="bg-[#254153]">
+                                <tr>
+                                    {['OF · Descripción', 'Inspección 1 · Acabado 1', 'Inspección 2 · Ensayo', 'Inspección 3 · Huacales'].map(h => (
+                                        <th key={h} className="px-4 py-3 text-[10px] font-black text-white uppercase tracking-wider whitespace-nowrap">{h}</th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody className="bg-white divide-y divide-gray-100">
+                                {gruposFv.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(g => (
+                                    <tr key={g.clave} className="align-top hover:bg-slate-50/60">
+                                        <td className="px-4 py-3 min-w-[260px] max-w-[380px]">
+                                            <p className="text-xs font-black text-[#254153]">OF {g.of || '—'}{g.molde && <span className="ml-1.5 text-[10px] font-bold text-slate-500">· Molde {g.molde}</span>}</p>
+                                            <p className="text-[12px] font-bold text-slate-800 leading-snug uppercase">{g.ref || '—'}</p>
+                                            {g.etapas[0]?.length ? <p className="text-[10px] text-slate-400 mt-0.5">{g.etapas[0].length} registro(s) anterior(es) sin etapa: {g.etapas[0].map(r => getDefectNames(r).join(', ') || 'sin defectos').join(' · ')}</p> : null}
+                                        </td>
+                                        {[1, 2, 3].map(e => (
+                                            <td key={e} className="px-3 py-3 min-w-[220px]">
+                                                {!g.etapas[e]?.length ? (
+                                                    <span className="text-[11px] font-bold text-slate-300">Pendiente</span>
+                                                ) : g.etapas[e].map(r => {
+                                                    const defs = getDefectNames(r)
+                                                    return (
+                                                        <button key={r.id} type="button" onClick={() => setSelectedDetailReport(r)} title="Ver el detalle de la inspección"
+                                                            className={`w-full text-left rounded-lg border p-2 mb-1.5 last:mb-0 flex gap-2 hover:shadow-sm transition ${defs.length ? 'bg-rose-50/60 border-rose-200' : 'bg-emerald-50/60 border-emerald-200'}`}>
+                                                            {r.fotoUrl && (
+                                                                // eslint-disable-next-line @next/next/no-img-element
+                                                                <span className="relative shrink-0"><img src={r.fotoUrl} alt="" className="w-11 h-11 rounded object-cover border border-white shadow-xs" />
+                                                                    {(r.fotos?.length || 0) > 1 && <span className="absolute -bottom-1 -right-1 text-[9px] font-black bg-[#254153] text-white rounded px-1">{r.fotos!.length}</span>}</span>
+                                                            )}
+                                                            <span className="min-w-0 flex-1">
+                                                                {defs.length
+                                                                    ? <span className="flex flex-wrap gap-1">{defs.map(d => <span key={d} className="text-[10px] font-bold bg-white border border-rose-200 text-rose-800 rounded px-1.5 py-0.5 leading-tight">{d}</span>)}</span>
+                                                                    : <span className="text-[11px] font-black text-emerald-700">✓ Sin defectos</span>}
+                                                                <span className="block text-[10px] text-slate-500 mt-1">{fechaCortaFv(r.created_at)} · {r.usuario_nombre}</span>
+                                                                {r.checklist && (() => { const c = resumenChecklist(r.checklist); return (
+                                                                    <span className={`block text-[10px] font-black mt-0.5 ${c.no ? 'text-rose-700' : 'text-emerald-700'}`} title={c.puntosNo.length ? 'Puntos en NO: ' + c.puntosNo.join(' · ') : 'Checklist del ensayo sin puntos en NO'}>
+                                                                        Checklist: {c.si} SI · {c.no} NO{c.no ? ` (${c.corregidos} corregido${c.corregidos === 1 ? '' : 's'})` : ''} · {c.na} N.A.{r.checklist.hora_inicial ? ` · ${r.checklist.hora_inicial}–${r.checklist.hora_final || ''}` : ''}
+                                                                    </span>) })()}
+                                                                {r.destino && <span className={`block text-[10px] font-black ${r.destino === 'Reparacion' ? 'text-orange-700' : r.destino === 'Destruccion' ? 'text-red-700' : 'text-[#254153]'}`}>{DESTINO_FV[r.destino] || r.destino}</span>}
+                                                            </span>
+                                                        </button>
+                                                    )
+                                                })}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                        ) : (
                         <table className="min-w-full divide-y divide-gray-200 text-left">
                             <thead className="bg-[#254153]">
                                 <tr>
@@ -753,6 +832,7 @@ export default function HistoricoDefectosPage() {
                                 })}
                             </tbody>
                         </table>
+                        )}
 
                         {/* Pagination Footer */}
                         <div className="bg-gray-50 border-t border-gray-200 px-4 py-3 flex items-center justify-between sm:px-6">
@@ -760,7 +840,7 @@ export default function HistoricoDefectosPage() {
                                 <div>
                                     <p className="text-xs text-gray-600">
                                         Mostrando página <span className="font-black text-[#254153]">{currentPage}</span> de{' '}
-                                        <span className="font-black text-[#254153]">{totalPages}</span> ({sortedReports.length.toLocaleString('es-CO')} registros filtrados)
+                                        <span className="font-black text-[#254153]">{totalPages}</span> ({planta.conOf ? `${gruposFv.length.toLocaleString('es-CO')} pieza(s) · ${sortedReports.length.toLocaleString('es-CO')} inspecciones` : `${sortedReports.length.toLocaleString('es-CO')} registros filtrados`})
                                     </p>
                                 </div>
                                 <div className="flex items-center space-x-2">

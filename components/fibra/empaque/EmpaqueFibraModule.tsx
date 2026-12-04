@@ -9,8 +9,8 @@ export default function EmpaqueFibraModule({ userEmail }: { userEmail: string })
     return (
         <ModuloPiezasFibra
             cargarPiezas={getRegistrosParaEmpaque}
-            tituloLista="Piezas pendientes de guacal"
-            sinPiezas="No hay piezas pendientes de guacal"
+            tituloLista="Piezas pendientes de Inspección 3 · Huacales"
+            sinPiezas="No hay piezas pendientes de la inspección 3 (huacales)"
             renderPieza={p => <RegistroEmpaqueCard {...p} usuarioEmail={userEmail} />}
         />
     )

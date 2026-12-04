@@ -31,7 +31,7 @@ export const DEFECTO_PLANTA: Record<string, HorarioDia[]> = {
 /** Horario de cada turno de mantenimiento */
 export const HORARIO_TURNO: Record<string, string> = {
   T1: '05:30 – 12:50', T2: '07:30 – 14:50', T3: '14:50 – 22:10', T4: '22:10 – 05:30', T5: '13:20 – 20:40',
-  T6: '06:30 – 15:50', T7: '12:50 – 20:40', T8: '06:00 – 13:20', T9: '20:40 – 04:00',
+  T6: '06:30 – 15:50', T7: '12:50 – 20:10', T8: '06:00 – 13:20', T9: '20:40 – 04:00',
 };
 
 const DIA_MS = 86400000;
