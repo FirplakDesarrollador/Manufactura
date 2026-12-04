@@ -11,6 +11,7 @@ import VaciadoFibraModule from '@/components/fibra/vaciado/VaciadoFibraModule'
 import PulidoFibraModule from '@/components/fibra/pulido/PulidoFibraModule'
 import HerrajesFibraModule from '@/components/fibra/herrajes/HerrajesFibraModule'
 import EnsayoFibraModule from '@/components/fibra/ensayo/EnsayoFibraModule'
+import Inspeccion1FibraModule from '@/components/fibra/inspeccion1/Inspeccion1FibraModule'
 import ReparacionFibraModule from '@/components/fibra/reparacion/ReparacionFibraModule'
 import EmpaqueFibraModule from '@/components/fibra/empaque/EmpaqueFibraModule'
 import DigitadoFibraModule from '@/components/fibra/digitado/DigitadoFibraModule'
@@ -354,10 +355,27 @@ export default function FibraPage() {
                             </button>
                         )}
 
+                        {/* Inspección 1 · Acabado 1 (03/12/2026): la notifica Calidad FV; mismo permiso de Ensayo */}
+                        {hasPermission('ensayo') && (
+                            <button
+                                onClick={() => setActiveModule('inspeccion1')}
+                                title={sidebarOpen ? undefined : 'Inspección 1 · Acabado 1'}
+                                className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'inspeccion1'
+                                    ? 'bg-[#254153] text-white'
+                                    : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                    }`}
+                            >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 9 2 2 4-4" />
+                                </svg>
+                                <span>Inspección 1 · Acabado 1</span>
+                            </button>
+                        )}
+
                         {hasPermission('ensayo') && (
                             <button
                                 onClick={() => setActiveModule('ensayo')}
-                                title={sidebarOpen ? undefined : `Ensayo${novedadesProceso.ensayo ? ` · ${novedadesProceso.ensayo} OF con novedades` : ''}`}
+                                title={sidebarOpen ? undefined : `Inspección 2 · Ensayo${novedadesProceso.ensayo ? ` · ${novedadesProceso.ensayo} OF con novedades` : ''}`}
                                 className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'ensayo'
                                     ? 'bg-[#254153] text-white'
                                     : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
@@ -368,7 +386,7 @@ export default function FibraPage() {
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.5 11.5h19v2.5a5 5 0 0 1-5 5h-9a5 5 0 0 1-5-5zM7 19l-1 2M17 19l1 2M5 11.5V5.5a2 2 0 0 1 3.6-1.2" />
                                     <path strokeLinecap="round" strokeWidth={2.5} d="M11 8.5h.01M14.5 7h.01M18 8.5h.01" />
                                 </svg>
-                                <span>Ensayo</span>
+                                <span>Inspección 2 · Ensayo</span>
                                 <AvisoNovedades n={novedadesProceso.ensayo} abierto={sidebarOpen} />
                             </button>
                         )}
@@ -393,7 +411,7 @@ export default function FibraPage() {
                         {hasPermission('empaque') && (
                             <button
                                 onClick={() => setActiveModule('empaque')}
-                                title={sidebarOpen ? undefined : `Guacales${novedadesProceso.empaque ? ` · ${novedadesProceso.empaque} OF con novedades` : ''}`}
+                                title={sidebarOpen ? undefined : `Inspección 3 · Huacales${novedadesProceso.empaque ? ` · ${novedadesProceso.empaque} OF con novedades` : ''}`}
                                 className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'empaque'
                                     ? 'bg-[#254153] text-white'
                                     : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
@@ -402,7 +420,7 @@ export default function FibraPage() {
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5h18v14H3zM3 9.5h18M3 14.5h18M7 5v14M17 5v14" />
                                 </svg>
-                                <span>Guacales</span>
+                                <span>Inspección 3 · Huacales</span>
                                 <AvisoNovedades n={novedadesProceso.empaque} abierto={sidebarOpen} />
                             </button>
                         )}
@@ -605,6 +623,8 @@ export default function FibraPage() {
                             <HerrajesFibraModule userEmail={user?.email || ''} />
                         ) : activeModule === 'pulido' && hasPermission('pulido') ? (
                             <PulidoFibraModule userEmail={user?.email || ''} />
+                        ) : activeModule === 'inspeccion1' && hasPermission('ensayo') ? (
+                            <Inspeccion1FibraModule />
                         ) : activeModule === 'ensayo' && hasPermission('ensayo') ? (
                             <EnsayoFibraModule userEmail={user?.email || ''} />
                         ) : activeModule === 'reparacion' && hasPermission('reparacion') ? (

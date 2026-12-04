@@ -14,6 +14,7 @@ import { type ProcesoSemi, type TipoSemi, TIPOS_SEMI, tipoSemi, permisoSemi } fr
 //  - Cajas (SKU PEMP…): Corte → Digitado → Tránsito → Almacén
 //  - Herrajes FV (PMPD04…): Herrajes → Digitado → Tránsito → Almacén
 //  - Kits motobomba FV (PEST01… MOTOBOMBA): Ensamble → Digitado → Tránsito → CEDI
+//  - Gelcoat (PGEL…):                        Preparación → Digitado → Tránsito → Almacén
 // Permisos: semielaborados.<tipo>_<proceso> (Configuración → Usuarios) y semielaborados.administracion (todos los
 // tipos). Cajas también acepta los permisos anteriores (semielaborados.corte… o los de Muebles).
 type Modulo = 'corte' | 'digitado' | 'transito' | 'almacen' | 'administracion' | 'historicos' | 'inventario'

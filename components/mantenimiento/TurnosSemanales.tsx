@@ -44,7 +44,7 @@ export const TURNOS_MANT: { codigo: string; horario: string; color: string; text
   { codigo: 'T4', horario: '22:10 – 05:30', color: '#B4E5A2' },
   { codigo: 'T5', horario: '13:20 – 20:40', color: '#ABABAB' },
   { codigo: 'T6', horario: '06:30 – 15:50', color: '#FF9A33' },
-  { codigo: 'T7', horario: '12:50 – 20:40', color: '#F2CEEF' },
+  { codigo: 'T7', horario: '12:50 – 20:10', color: '#F2CEEF' },
   { codigo: 'T8', horario: '06:00 – 13:20', color: '#CCFFFF' },
   { codigo: 'T9', horario: '20:40 – 04:00', color: '#4A90D9', texto: '#ffffff' },
 ];
