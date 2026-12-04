@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { cargarEmpleadosTH, EmpleadoTH } from './SelectorOperarioTH';
 import {
     cargarRegistrosCrudosVigilancia,
     calcularDashboardDesdeRegistros,
+    extraerOperarioRegistro,
     RegistrosPorTabla,
     CATALOGO_ITEMS_VIGILANCIA,
     CumplimientoItemResult,
@@ -68,6 +70,11 @@ interface ItemEnriquecido extends CumplimientoItemResult {
     tabla: string;
 }
 
+interface FilaMatriz extends ItemEnriquecido {
+    rowKey: string;
+    operarioFila: string | null;
+}
+
 export default function IndicadoresVigilanciaView({
     plantaInicial = null,
     onBack
@@ -83,11 +90,13 @@ export default function IndicadoresVigilanciaView({
     const [soloNoConformes, setSoloNoConformes] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState('');
 
-    // Filtros de calendario estilo Power BI (Año, Mes, Semana, Día)
+    // Filtros de calendario estilo Power BI (Año, Mes, Semana, Día) + Operario
     const [anios, setAnios] = useState<number[]>([]);
     const [meses, setMeses] = useState<number[]>([]);
     const [semanas, setSemanas] = useState<string[]>([]);
     const [diasSel, setDiasSel] = useState<string[]>([]);
+    const [operariosSel, setOperariosSel] = useState<string[]>([]);
+    const [empleadosTH, setEmpleadosTH] = useState<EmpleadoTH[]>([]);
 
     const fetchData = useCallback(async () => {
         setLoading(true);
@@ -104,6 +113,17 @@ export default function IndicadoresVigilanciaView({
     useEffect(() => {
         fetchData();
     }, [fetchData]);
+
+    // Cargar catálogo oficial de empleados activos desde Supabase TH y TI (tabla empleados)
+    useEffect(() => {
+        let cancelado = false;
+        cargarEmpleadosTH().then((lista) => {
+            if (!cancelado) setEmpleadosTH(lista);
+        });
+        return () => {
+            cancelado = true;
+        };
+    }, []);
 
     useEffect(() => {
         if (plantaInicial) {
@@ -200,16 +220,56 @@ export default function IndicadoresVigilanciaView({
         setSelectedItemKey(null);
     };
 
-    // Cálculo instantáneo del tablero según los filtros de calendario
+    // Operarios disponibles: primero los que tienen registros en el Plan de Vigilancia (normalizados)
+    // y debajo los empleados activos de esa planta en TH y TI (empleados)
+    const opcionesOperario = useMemo(() => {
+        const conRegistros = new Set<string>();
+        for (const proc of CATALOGO_ITEMS_VIGILANCIA) {
+            if (selectedPlanta !== 'todas' && proc.plantaKey !== selectedPlanta) continue;
+            const rows = registrosCrudos[proc.tabla] || [];
+            for (const r of rows) {
+                const op = extraerOperarioRegistro(r.row);
+                if (op) conRegistros.add(op);
+            }
+        }
+
+        const PLANTA_KW: Record<string, string[]> = {
+            ms: ['marmol'],
+            fv: ['fibra'],
+            muebles: ['muebles'],
+            cefi: ['cefi'],
+            moldes: ['moldes']
+        };
+        const kws = selectedPlanta === 'todas' ? null : PLANTA_KW[selectedPlanta] || null;
+        const extrasTH: string[] = [];
+        for (const e of empleadosTH) {
+            if (conRegistros.has(e.nombre)) continue;
+            if (!kws || kws.some((k) => e.plantaNorm.includes(k))) {
+                extrasTH.push(e.nombre);
+            }
+        }
+
+        const listaConReg = Array.from(conRegistros)
+            .sort((a, b) => a.localeCompare(b))
+            .map((op) => ({ value: op, label: op }));
+        const listaTH = Array.from(new Set(extrasTH))
+            .sort((a, b) => a.localeCompare(b))
+            .map((op) => ({ value: op, label: op }));
+
+        return [...listaConReg, ...listaTH];
+    }, [registrosCrudos, selectedPlanta, empleadosTH]);
+
+    // Cálculo instantáneo del tablero según los filtros de calendario y operario
     const data = useMemo(() => {
         if (loading && Object.keys(registrosCrudos).length === 0) return null;
         return calcularDashboardDesdeRegistros(registrosCrudos, {
             anios,
             meses,
             semanas,
-            dias: diasSel
+            dias: diasSel,
+            operarios: operariosSel
         });
-    }, [loading, registrosCrudos, anios, meses, semanas, diasSel]);
+    }, [loading, registrosCrudos, anios, meses, semanas, diasSel, operariosSel]);
 
     // Lista plana de todos los ítems enriquecidos del dataset actual
     const allItemsEnriquecidos = useMemo<ItemEnriquecido[]>(() => {
@@ -322,24 +382,51 @@ export default function IndicadoresVigilanciaView({
         };
     }, [data, selectedPlanta, selectedProcesoId, selectedItemObj, availableProcesos]);
 
-    // Ítems filtrados para la Matriz Detallada
-    const filteredItems = useMemo<ItemEnriquecido[]>(() => {
+    // Filas para la Matriz Detallada: una fila por cada (Ítem, Operario) para mostrar siempre el nombre del operario seleccionado en la operación
+    const filteredItems = useMemo<FilaMatriz[]>(() => {
         if (!data) return [];
 
-        return allItemsEnriquecidos.filter((it) => {
-            if (selectedPlanta !== 'todas' && it.plantaKey !== selectedPlanta) return false;
-            if (selectedProcesoId !== 'todos' && it.procesoId !== selectedProcesoId) return false;
-            if (selectedItemKey && it.itemKey !== selectedItemKey) return false;
-            if (estadoFiltro !== 'todos' && it.estado !== estadoFiltro) return false;
-            if (soloNoConformes && it.noCumplen <= 0) return false;
+        const rows: FilaMatriz[] = [];
+        for (const it of allItemsEnriquecidos) {
+            if (selectedPlanta !== 'todas' && it.plantaKey !== selectedPlanta) continue;
+            if (selectedProcesoId !== 'todos' && it.procesoId !== selectedProcesoId) continue;
+            if (selectedItemKey && it.itemKey !== selectedItemKey) continue;
+
+            const desglose = it.desgloseOperarios || [];
+            if (desglose.length > 0) {
+                for (const d of desglose) {
+                    rows.push({
+                        ...it,
+                        rowKey: `${it.itemKey}::${d.operario}`,
+                        operarioFila: d.operario,
+                        totalEvaluaciones: d.totalEvaluaciones,
+                        cumplen: d.cumplen,
+                        noCumplen: d.noCumplen,
+                        porcentaje: d.porcentaje,
+                        estado: d.estado
+                    });
+                }
+            } else {
+                rows.push({
+                    ...it,
+                    rowKey: it.itemKey,
+                    operarioFila: null
+                });
+            }
+        }
+
+        return rows.filter((row) => {
+            if (estadoFiltro !== 'todos' && row.estado !== estadoFiltro) return false;
+            if (soloNoConformes && row.noCumplen <= 0) return false;
 
             if (searchQuery.trim() !== '') {
                 const q = searchQuery.toLowerCase();
                 const match =
-                    it.nombre.toLowerCase().includes(q) ||
-                    (it.descripcion && it.descripcion.toLowerCase().includes(q)) ||
-                    it.procesoNombre.toLowerCase().includes(q) ||
-                    it.plantaNombre.toLowerCase().includes(q);
+                    row.nombre.toLowerCase().includes(q) ||
+                    (row.descripcion && row.descripcion.toLowerCase().includes(q)) ||
+                    row.procesoNombre.toLowerCase().includes(q) ||
+                    row.plantaNombre.toLowerCase().includes(q) ||
+                    (row.operarioFila && row.operarioFila.toLowerCase().includes(q));
                 if (!match) return false;
             }
             return true;
@@ -454,6 +541,7 @@ export default function IndicadoresVigilanciaView({
         setMeses([]);
         setSemanas([]);
         setDiasSel([]);
+        setOperariosSel([]);
     };
 
     const hasActiveCrossFilters =
@@ -466,7 +554,8 @@ export default function IndicadoresVigilanciaView({
         anios.length > 0 ||
         meses.length > 0 ||
         semanas.length > 0 ||
-        diasSel.length > 0;
+        diasSel.length > 0 ||
+        operariosSel.length > 0;
 
     const getBadgeClass = (estado: EstadoSemaforoVigilancia) => {
         if (estado === 'excelente') return 'bg-emerald-100 text-emerald-800 border-emerald-300';
@@ -556,6 +645,20 @@ export default function IndicadoresVigilanciaView({
                             onChange={cambiarDias}
                             onBorrar={() => cambiarDias([])}
                             puedeBorrar={diasSel.length > 0}
+                        />
+                        <FiltroPbi
+                            titulo="Operario"
+                            seleccion={operariosSel}
+                            opciones={opcionesOperario}
+                            onChange={(v) => {
+                                setOperariosSel(v);
+                                setSelectedItemKey(null);
+                            }}
+                            onBorrar={() => {
+                                setOperariosSel([]);
+                                setSelectedItemKey(null);
+                            }}
+                            puedeBorrar={operariosSel.length > 0}
                         />
 
                         {/* Botón Refrescar */}
@@ -1133,8 +1236,26 @@ export default function IndicadoresVigilanciaView({
                         </p>
                     </div>
 
-                    {/* Filtros de búsqueda y proceso */}
-                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    {/* Filtros de búsqueda, operario y proceso */}
+                    <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
+                        {/* Selector desplegable de Operario (TH y TI + registros) */}
+                        <select
+                            value={operariosSel.length === 1 ? operariosSel[0] : 'todos'}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setOperariosSel(val === 'todos' ? [] : [val]);
+                                setSelectedItemKey(null);
+                            }}
+                            className="bg-slate-50 border border-slate-200 text-xs font-semibold rounded-xl px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#0099e5]/30 cursor-pointer max-w-[230px]"
+                        >
+                            <option value="todos">Todos los Operarios ({opcionesOperario.length})</option>
+                            {opcionesOperario.map((op) => (
+                                <option key={op.value} value={op.value}>
+                                    {op.label}
+                                </option>
+                            ))}
+                        </select>
+
                         {/* Selector de sub-proceso */}
                         <select
                             value={selectedProcesoId}
@@ -1159,10 +1280,10 @@ export default function IndicadoresVigilanciaView({
                             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                             <input
                                 type="text"
-                                placeholder="Buscar ítem o parámetro..."
+                                placeholder="Buscar ítem, parámetro u operario..."
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
-                                className="pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0099e5]/30 text-slate-800 placeholder-slate-400 w-full sm:w-56"
+                                className="pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0099e5]/30 text-slate-800 placeholder-slate-400 w-full sm:w-60"
                             />
                         </div>
                     </div>
@@ -1175,7 +1296,7 @@ export default function IndicadoresVigilanciaView({
                             <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                                 <th className="p-3">Ítem / Parámetro Evaluado</th>
                                 <th className="p-3">Proceso</th>
-                                <th className="p-3">Planta</th>
+                                <th className="p-3">Operario</th>
                                 <th className="p-3 text-center">Evaluaciones</th>
                                 <th className="p-3 text-center">Cumple</th>
                                 <th className="p-3 text-center">No Cumple</th>
@@ -1190,7 +1311,7 @@ export default function IndicadoresVigilanciaView({
                                     const isSelectedRow = selectedItemKey === item.itemKey;
                                     return (
                                         <tr
-                                            key={item.itemKey}
+                                            key={item.rowKey}
                                             onClick={() => handleRowClick(item)}
                                             className={`transition-colors cursor-pointer ${
                                                 isSelectedRow
@@ -1215,9 +1336,13 @@ export default function IndicadoresVigilanciaView({
                                                 {item.procesoNombre}
                                             </td>
                                             <td className="p-3 whitespace-nowrap">
-                                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold">
-                                                    {item.plantaNombre}
-                                                </span>
+                                                {item.operarioFila ? (
+                                                    <span className="px-2 py-0.5 rounded-md bg-sky-50 text-[#324354] border border-sky-200 text-[10px] font-bold">
+                                                        {item.operarioFila}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-slate-400 text-[11px]">—</span>
+                                                )}
                                             </td>
                                             <td className="p-3 text-center font-bold text-slate-700">
                                                 {item.totalEvaluaciones}

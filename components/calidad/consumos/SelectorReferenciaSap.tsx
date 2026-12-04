@@ -52,17 +52,19 @@ export default function SelectorReferenciaSap({
         return () => document.removeEventListener('mousedown', onDown);
     }, [open]);
 
-    // Filtrar sugerencias locales (productos_fv_pesos + historial)
+    // Filtrar sugerencias locales (Control de Piso MS / productos_fv_pesos FV) por nombre, SKU, molde u OF
     const localesFiltradas = useMemo(() => {
         const q = value.trim().toLowerCase();
-        if (!q) return sugerenciasLocales.slice(0, 30);
+        if (!q) return sugerenciasLocales.slice(0, 40);
         return sugerenciasLocales
             .filter(
                 (s) =>
                     s.referencia.toLowerCase().includes(q) ||
-                    (s.sku && s.sku.toLowerCase().includes(q))
+                    (s.sku && s.sku.toLowerCase().includes(q)) ||
+                    (s.moldeSku && s.moldeSku.toLowerCase().includes(q)) ||
+                    (s.ofsActivas && s.ofsActivas.some((of) => of.toLowerCase().includes(q)))
             )
-            .slice(0, 25);
+            .slice(0, 30);
     }, [sugerenciasLocales, value]);
 
     // Búsqueda en vivo en SAP cuando el usuario escribe >= 2 caracteres y el menú está abierto
@@ -253,11 +255,15 @@ export default function SelectorReferenciaSap({
             {/* Menú desplegable estrictamente por SKU oficial de SAP */}
             {open && (
                 <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white rounded-2xl border border-slate-200 shadow-xl max-h-72 overflow-y-auto divide-y divide-slate-100">
-                    {/* Sección 1: Catálogo SKU SAP precalculado (FV) */}
+                    {/* Sección 1: Catálogo Control de Piso MS / Catálogo SKU SAP FV */}
                     {localesFiltradas.length > 0 && (
                         <div>
                             <div className="px-3 py-1.5 bg-slate-50 text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center justify-between sticky top-0">
-                                <span>Catálogo SKU SAP ({planta})</span>
+                                <span>
+                                    {planta === 'MS'
+                                        ? 'Control de Piso Mármol (MS)'
+                                        : 'Catálogo SKU SAP (FV)'}
+                                </span>
                                 <span className="text-[#0099e5]">Auto-rellena SAP</span>
                             </div>
                             {localesFiltradas.map((s) => {
@@ -270,11 +276,21 @@ export default function SelectorReferenciaSap({
                                         className="w-full px-3.5 py-2 text-left hover:bg-sky-50 flex items-center justify-between gap-2 transition cursor-pointer"
                                     >
                                         <div className="min-w-0">
-                                            <span className="block text-xs font-bold text-slate-800 truncate">
-                                                {s.referencia}
-                                            </span>
-                                            <span className="text-[10px] font-mono text-slate-500">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                                <span className="block text-xs font-bold text-slate-800 truncate">
+                                                    {s.referencia}
+                                                </span>
+                                                {s.enPiso && (
+                                                    <span className="shrink-0 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-black uppercase">
+                                                        En Piso
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <span className="text-[10px] font-mono text-slate-500 block truncate">
                                                 {s.sku}
+                                                {s.ofsActivas && s.ofsActivas.length > 0
+                                                    ? ` · OF ${s.ofsActivas.slice(0, 2).join(', ')}`
+                                                    : ''}
                                                 {s.tipoResina ? ` · ${s.tipoResina}` : ''}
                                             </span>
                                         </div>

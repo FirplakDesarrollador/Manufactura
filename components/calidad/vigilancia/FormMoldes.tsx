@@ -1,18 +1,14 @@
 'use client'
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
+import SelectorOperarioTH from './SelectorOperarioTH';
 
 interface FormMoldesProps {
     onCancel: () => void;
     onSuccess: () => void;
 }
-
-const DEFAULT_AUDITORES = [
-    'Sonia Helena Puerta Puerta',
-    'Luisa Fernanda Caicedo Urrutia'
-];
 
 const ToggleSwitch = ({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) => (
     <div className="flex items-center justify-between py-3 border-b border-slate-100 last:border-b-0">
@@ -38,7 +34,6 @@ const SectionTitle = ({ title }: { title: string }) => (
 export default function FormMoldes({ onCancel, onSuccess }: FormMoldesProps) {
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    const [auditoresList, setAuditoresList] = useState<string[]>(DEFAULT_AUDITORES);
 
     const [auditadoPor, setAuditadoPor] = useState<string>('');
 
@@ -70,30 +65,6 @@ export default function FormMoldes({ onCancel, onSuccess }: FormMoldesProps) {
     const [espatulaSinRayarOk, setEspatulaSinRayarOk] = useState<boolean>(true);
     const [sinObjetosDentroOk, setSinObjetosDentroOk] = useState<boolean>(true);
     const [obsDesmolde, setObsDesmolde] = useState<string>('');
-
-    useEffect(() => {
-        const fetchAuditores = async () => {
-            try {
-                const { data } = await supabase
-                    .from('pv_moldes')
-                    .select('auditadoPor')
-                    .not('auditadoPor', 'is', null)
-                    .order('created_at', { ascending: false })
-                    .limit(60);
-
-                if (data) {
-                    const unique = Array.from(new Set([
-                        ...DEFAULT_AUDITORES,
-                        ...data.map(d => (d.auditadoPor as string)?.trim()).filter(Boolean)
-                    ]));
-                    setAuditoresList(unique);
-                }
-            } catch (err) {
-                console.warn('No se pudo cargar lista de auditores de moldes:', err);
-            }
-        };
-        fetchAuditores();
-    }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -154,7 +125,7 @@ export default function FormMoldes({ onCancel, onSuccess }: FormMoldesProps) {
     };
 
     return (
-        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-hidden animate-in fade-in duration-200">
+        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-visible animate-in fade-in duration-200">
             <div className="pt-8 pb-4 text-center">
                 <h2 className="text-2xl sm:text-3xl font-bold text-[#324354] tracking-wider uppercase font-sans">
                     CONTROL DE MOLDES
@@ -178,19 +149,13 @@ export default function FormMoldes({ onCancel, onSuccess }: FormMoldesProps) {
                         Auditado por
                     </label>
                     <div className="sm:w-2/3">
-                        <input
-                            type="text"
-                            list="auditores-moldes-list"
+                        <SelectorOperarioTH
                             value={auditadoPor}
-                            onChange={(e) => setAuditadoPor(e.target.value)}
-                            placeholder="Seleccione o escriba nombre..."
-                            className="w-full py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-400 focus:outline-none"
+                            onChange={setAuditadoPor}
+                            planta="moldes"
+                            placeholder="Seleccionar auditor..."
+                            required
                         />
-                        <datalist id="auditores-moldes-list">
-                            {auditoresList.map((a, idx) => (
-                                <option key={idx} value={a} />
-                            ))}
-                        </datalist>
                     </div>
                 </div>
 

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import InputNumero from '@/components/ui/InputNumero'
+import SelectorOperarioTH from './SelectorOperarioTH';
 
 interface FormVaciadoFvProps {
     onCancel: () => void;
@@ -51,7 +52,6 @@ const DEFAULT_REFERENCIAS = [
 export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProps) {
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    const [operariosList, setOperariosList] = useState<string[]>([]);
     const [referenciasList, setReferenciasList] = useState<string[]>(DEFAULT_REFERENCIAS);
 
     // Campos según capturas de VACIADO FV
@@ -113,20 +113,17 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
         };
     }, [pesoResina, pesoFibra]);
 
-    // Cargar listas previas de operarios y referencias únicas de pv_vaciado_fv
+    // Cargar lista previa de referencias únicas de pv_vaciado_fv
     useEffect(() => {
         const fetchInitialData = async () => {
             try {
                 const { data } = await supabase
                     .from('pv_vaciado_fv')
-                    .select('operador, referencia')
+                    .select('referencia')
                     .order('created_at', { ascending: false })
                     .limit(100);
 
                 if (data) {
-                    const uniqueOps = Array.from(new Set(data.map(d => d.operador?.trim()).filter(Boolean))) as string[];
-                    if (uniqueOps.length > 0) setOperariosList(uniqueOps);
-
                     const uniqueRefs = Array.from(new Set([
                         ...DEFAULT_REFERENCIAS,
                         ...data.map(d => d.referencia?.trim()).filter(Boolean)
@@ -232,7 +229,7 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
     );
 
     return (
-        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-hidden animate-in fade-in duration-200">
+        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-visible animate-in fade-in duration-200">
             {/* Header del formulario */}
             <div className="pt-8 pb-4 text-center">
                 <h2 className="text-2xl sm:text-3xl font-bold text-[#324354] tracking-wider uppercase font-sans">
@@ -256,20 +253,14 @@ export default function FormVaciadoFv({ onCancel, onSuccess }: FormVaciadoFvProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Operario
                     </label>
-                    <div className="sm:w-2/3 relative">
-                        <input
-                            type="text"
-                            list="operarios-fv-list"
+                    <div className="sm:w-2/3">
+                        <SelectorOperarioTH
                             value={operador}
-                            onChange={(e) => setOperador(e.target.value)}
-                            placeholder="Seleccione..."
-                            className="w-full py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-400 focus:outline-none focus:ring-0"
+                            onChange={setOperador}
+                            planta="fv"
+                            placeholder="Seleccionar operario..."
+                            required
                         />
-                        <datalist id="operarios-fv-list">
-                            {operariosList.map((op, idx) => (
-                                <option key={idx} value={op} />
-                            ))}
-                        </datalist>
                     </div>
                 </div>
 
