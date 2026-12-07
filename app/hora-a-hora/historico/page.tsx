@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo } from "react";
 import { EvaluacionHoraHora } from "@/lib/store";
-import { fetchEvaluaciones, updateEvaluacion, deleteEvaluacion, insertEvaluacion } from "@/lib/db/horaHora";
+import { fetchEvaluaciones, fetchFirma, updateEvaluacion, deleteEvaluacion, insertEvaluacion } from "@/lib/db/horaHora";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,6 +24,14 @@ const colorSemaforo = (val: number) => val >= 90 ? 'text-[#3b8f50]' : val >= 80 
 
 // ─── Detail Modal ─────────────────────────────────────────────────────────────
 function DetailModal({ item, onClose, resolveUserName }: { item: EvaluacionHoraHora; onClose: () => void; resolveUserName: (v: string | undefined) => string }) {
+    // La lista llega sin firmas (pesan mucho): la de este registro se pide al abrirlo
+    const [firma, setFirma] = useState<string | undefined>(item.firmaOperario);
+    useEffect(() => {
+        if (item.firmaOperario !== undefined) { setFirma(item.firmaOperario); return; }
+        let vivo = true;
+        fetchFirma(item.id).then(f => { if (vivo) setFirma(f); }).catch(() => { if (vivo) setFirma(""); });
+        return () => { vivo = false; };
+    }, [item.id, item.firmaOperario]);
     const getKPIStyle = (val: number) => {
         // Mismo semáforo Firplak de la tabla: verde ≥ 90 %, amarillo 80–90 %, rojo < 80 %
         if (val >= 90) return { color: "text-[#3b8f50]", bg: "bg-[#59a96a]/10 border-[#59a96a]/40", bar: "bg-[#59a96a]", label: "CUMPLE", labelBg: "bg-[#59a96a]" };
@@ -208,13 +216,13 @@ function DetailModal({ item, onClose, resolveUserName }: { item: EvaluacionHoraH
                     )}
 
                     {/* Firma */}
-                    {(item as any).firmaOperario && (
+                    {firma && (
                         <div className="px-3 py-2 rounded-xl border border-slate-200 bg-white">
                             <p className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1 flex items-center gap-1">
                                 <PenLine size={13} /> Firma del Colaborador
                             </p>
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={(item as any).firmaOperario} alt="Firma del colaborador" className="border border-slate-100 rounded-lg w-full max-h-24 object-contain bg-slate-50" />
+                            <img src={firma} alt="Firma del colaborador" className="border border-slate-100 rounded-lg w-full max-h-24 object-contain bg-slate-50" />
                         </div>
                     )}
 
