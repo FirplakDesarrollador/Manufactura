@@ -160,6 +160,54 @@ export default function UsuariosConfiguracionPage() {
         });
     }
 
+    // Nuevo usuario: crea la cuenta de acceso y la fila en usuarios (función admin_crear_usuario, admin_crear_usuario.sql)
+    const [nuevoAbierto, setNuevoAbierto] = useState(false)
+    const [nuevo, setNuevo] = useState({ nombre: '', correo: '', password: '', rol: 'operario' })
+    const [creando, setCreando] = useState(false)
+    const [errorNuevo, setErrorNuevo] = useState('')
+
+    // Contraseña sugerida: primer nombre del correo con mayúscula inicial + año + "*" (oswaldo.rivera@… → Oswaldo2026*)
+    const sugerirPassword = (correo: string) => {
+        const base = (correo.split('@')[0] || '').split(/[._\-+]/)[0].replace(/[^a-zA-ZñÑáéíóúÁÉÍÓÚ0-9]/g, '').toLowerCase()
+        return base ? `${base.charAt(0).toUpperCase()}${base.slice(1)}${new Date().getFullYear()}*` : ''
+    }
+    const cambiarCorreoNuevo = (correo: string) => setNuevo(p => ({
+        ...p, correo,
+        // Se actualiza mientras la contraseña sea la sugerida (o esté vacía); si la escribieron a mano, se respeta
+        password: !p.password || p.password === sugerirPassword(p.correo) ? sugerirPassword(correo) : p.password,
+    }))
+
+    const abrirNuevo = () => {
+        setNuevo({ nombre: '', correo: '', password: '', rol: 'operario' })
+        setErrorNuevo('')
+        setNuevoAbierto(true)
+    }
+
+    const crearUsuario = async () => {
+        const nombre = nuevo.nombre.trim()
+        const correo = nuevo.correo.trim().toLowerCase()
+        if (!nombre) return setErrorNuevo('Escribe el nombre.')
+        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(correo)) return setErrorNuevo('Escribe un correo válido.')
+        if (usuarios.some(u => (u.correo || '').toLowerCase() === correo)) return setErrorNuevo('Ya existe un usuario con ese correo.')
+        if (nuevo.password.length < 6) return setErrorNuevo('La contraseña debe tener al menos 6 caracteres.')
+        setCreando(true)
+        setErrorNuevo('')
+        const { data, error } = await supabase.rpc('admin_crear_usuario', { p_nombre: nombre, p_correo: correo, p_password: nuevo.password, p_rol: nuevo.rol })
+        setCreando(false)
+        if (error) {
+            setErrorNuevo(/admin_crear_usuario|function/i.test(error.message) && /not find|does not exist|no existe/i.test(error.message)
+                ? `Falta ejecutar admin_crear_usuario.sql en Supabase (o refrescar con: notify pgrst, 'reload schema';). Detalle: ${error.message}`
+                : error.message)
+            return
+        }
+        const creado: Usuario = { id: (data as any)?.id, nombre, correo, rol: nuevo.rol, created_at: new Date().toISOString(), permisos: {} }
+        setUsuarios(prev => [...prev, creado].sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es')))
+        setNuevoAbierto(false)
+        // Abre la ficha del usuario para asignarle los permisos
+        openModal(creado)
+        setIsEditing(true)
+    }
+
     const openModal = (usuario: Usuario) => {
         setSelectedUser(usuario)
         setEditedPermisos(JSON.parse(JSON.stringify(usuario.permisos || {})))
@@ -350,7 +398,16 @@ export default function UsuariosConfiguracionPage() {
                     {/* Toolbar */}
                     <div className="p-6 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <h2 className="text-xl font-semibold text-[#254153]">Lista de Usuarios</h2>
-                        <div className="relative">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                        <button
+                            type="button"
+                            onClick={abrirNuevo}
+                            className="order-2 sm:order-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#254153] hover:bg-[#1a2e3b] text-white rounded-lg text-sm font-semibold shadow-sm transition-colors"
+                        >
+                            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" /></svg>
+                            Nuevo usuario
+                        </button>
+                        <div className="relative order-1 sm:order-2">
                             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
                                 <svg className="h-5 w-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -363,6 +420,7 @@ export default function UsuariosConfiguracionPage() {
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                             />
+                        </div>
                         </div>
                     </div>
 
@@ -711,6 +769,56 @@ export default function UsuariosConfiguracionPage() {
                                     Cerrar
                                 </button>
                             )}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Nuevo usuario */}
+            {nuevoAbierto && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" onClick={() => !creando && setNuevoAbierto(false)}>
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden" onClick={e => e.stopPropagation()}>
+                        <div className="px-6 py-4 bg-[#254153] text-white">
+                            <h3 className="text-lg font-semibold">Nuevo usuario</h3>
+                            <p className="text-xs text-white/70">Crea la cuenta de acceso. Después le asignas los permisos.</p>
+                        </div>
+                        <div className="p-6 space-y-4">
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Nombre completo</label>
+                                <input type="text" value={nuevo.nombre} onChange={e => setNuevo(p => ({ ...p, nombre: e.target.value }))} placeholder="Ej. Ana María Pérez"
+                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#254153]/20 focus:border-[#254153]" />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Correo</label>
+                                <input type="email" value={nuevo.correo} onChange={e => cambiarCorreoNuevo(e.target.value)} placeholder="nombre@firplak.com" autoComplete="off"
+                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#254153]/20 focus:border-[#254153]" />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Contraseña</label>
+                                <input type="text" value={nuevo.password} onChange={e => setNuevo(p => ({ ...p, password: e.target.value }))} placeholder="Mínimo 6 caracteres" autoComplete="new-password"
+                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#254153]/20 focus:border-[#254153]" />
+                                <p className="text-xs text-gray-400 mt-1">Sugerida con el nombre del correo, el año y "*" (ej. Oswaldo{new Date().getFullYear()}*). Puedes cambiarla; compártela con la persona.</p>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-500 uppercase tracking-wider mb-1">Rol</label>
+                                <select value={nuevo.rol} onChange={e => setNuevo(p => ({ ...p, rol: e.target.value }))}
+                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#254153]/20 focus:border-[#254153]">
+                                    {[['operario', 'Operario'], ['operario_lider', 'Operario líder'], ['supervisor', 'Supervisor'], ['jefe', 'Jefe'], ['calidad', 'Calidad'], ['visitante', 'Visitante'], ['desarrollador', 'Desarrollador']].map(([v, l]) => (
+                                        <option key={v} value={v}>{l}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            {errorNuevo && <p className="text-sm font-semibold text-[#d14747] bg-red-50 border border-red-200 rounded-lg px-3 py-2">{errorNuevo}</p>}
+                        </div>
+                        <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex justify-end gap-3">
+                            <button type="button" onClick={() => setNuevoAbierto(false)} disabled={creando}
+                                className="px-4 py-2 bg-white border border-gray-200 text-gray-700 hover:bg-gray-50 rounded-lg text-sm font-medium shadow-sm disabled:opacity-60">
+                                Cancelar
+                            </button>
+                            <button type="button" onClick={crearUsuario} disabled={creando}
+                                className="px-5 py-2 bg-[#254153] hover:bg-[#1a2e3b] text-white rounded-lg text-sm font-semibold shadow-sm disabled:opacity-70">
+                                {creando ? 'Creando…' : 'Crear usuario'}
+                            </button>
                         </div>
                     </div>
                 </div>

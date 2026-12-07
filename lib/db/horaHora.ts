@@ -41,7 +41,8 @@ function toDbRow(ev: EvaluacionHoraHora) {
         hdt_comentario: ev.hdtComentario || "",
         desperdicios: ev.desperdicios || [],
         comentario_general: comentarioCompleto,
-        firma_operario: ev.firmaOperario || "",
+        // Sin firma cargada (listas del Historial): no se envía, para no borrar la guardada
+        ...(ev.firmaOperario === undefined ? {} : { firma_operario: ev.firmaOperario || "" }),
         estado_global: ev.estadoGlobal,
         ciclos: ev.ciclos || [],
     };
@@ -127,18 +128,38 @@ export async function insertEvaluacion(ev: EvaluacionHoraHora) {
     return data?.consecutivo as number;
 }
 
+// Columnas de las listas (Historial, Indicadores): todas menos la firma. La firma es una imagen de decenas de KB por
+// registro; traerla de todos hacía la descarga tan pesada que en el celular con datos fallaba ("Failed to fetch").
+const COLUMNAS_LISTA = "id,consecutivo,created_at,updated_at,fecha,turno,planta,linea,puesto,supervisor,operario,creado_por,creado_por_email,"
+    + "tiempo_ciclo_teorico,tiempo_inicio,tiempo_fin,tiempo_total,ciclos_totales,tiempo_promedio,piezas_teoricas,piezas_reales,rendimiento,"
+    + "piezas_totales_calidad,piezas_buenas,piezas_defectuosas,calidad,hdt_cumple,hdt_comentario,desperdicios,comentario_general,estado_global,ciclos";
+let columnasNuevasExisten = true;
+
+// Firma de un registro (se pide al abrir su detalle)
+export async function fetchFirma(id: string): Promise<string> {
+    const { data, error } = await createClient().from(TABLE).select("firma_operario").eq("id", id).maybeSingle();
+    if (error) throw error;
+    return (data?.firma_operario as string) || "";
+}
+
 export async function fetchEvaluaciones(): Promise<EvaluacionHoraHora[]> {
     // Por páginas: Supabase entrega máximo 1000 filas por consulta y los registros más viejos no aparecían
     const supabase = createClient();
     const PAGINA = 1000;
     const filas: any[] = [];
     for (let desde = 0; ; desde += PAGINA) {
-        const { data, error } = await supabase
+        const consultar = () => supabase
             .from(TABLE)
-            .select("*")
+            .select(columnasNuevasExisten ? `${COLUMNAS_LISTA},tipo_producto,descripcion_producto` : COLUMNAS_LISTA)
             .order("created_at", { ascending: false })
             .order("id", { ascending: true })
             .range(desde, desde + PAGINA - 1);
+        let { data, error } = await consultar();
+        // Sin hora_hora_tipo_producto.sql las columnas del tipo de bañera no existen: se consulta sin ellas
+        if (error && columnasNuevasExisten && COLS_NUEVAS.test(error.message)) {
+            columnasNuevasExisten = false;
+            ({ data, error } = await consultar());
+        }
         if (error) throw error;
         filas.push(...(data || []));
         if (!data || data.length < PAGINA) break;
