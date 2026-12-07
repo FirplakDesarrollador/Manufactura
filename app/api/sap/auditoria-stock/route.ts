@@ -9,6 +9,7 @@ export const maxDuration = 120;
 const MAX_ITEMS_RESPUESTA = 8000;
 
 const PLANTAS_POR_BODEGA: Record<string, string> = {
+    'CN-02': 'MANUFACTURA',   // Almacén Manufactura (07/12/2026)
     'MP-01': 'FV',
     'MP-02': 'MBL',
     'MP-03': 'FV',
