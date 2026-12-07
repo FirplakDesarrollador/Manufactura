@@ -10,10 +10,12 @@ interface CediListProps {
     order: OrdenFabricacion
     userEmail: string
     onRefresh: () => void
+    /** Pestaña con la que abre (el módulo Tránsito abre en Tránsito) */
+    tabInicial?: 'Digitado' | 'Transito' | 'Cedi'
 }
 
-export default function CediList({ order, userEmail, onRefresh }: CediListProps) {
-    const [activeTab, setActiveTab] = useState<'Digitado' | 'Transito' | 'Cedi'>('Digitado')
+export default function CediList({ order, userEmail, onRefresh, tabInicial }: CediListProps) {
+    const [activeTab, setActiveTab] = useState<'Digitado' | 'Transito' | 'Cedi'>(tabInicial || 'Digitado')
     const [registros, setRegistros] = useState<RegistroTrazabilidad[]>([])
     const [loading, setLoading] = useState(false)
 

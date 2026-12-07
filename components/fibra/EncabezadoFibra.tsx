@@ -5,6 +5,7 @@ import { OrdenFabricacion, RegistroTrazabilidad } from '@/types/pintura'
 import { Search, X, Calendar, RefreshCw } from 'lucide-react'
 import { useKgPorSku } from '@/lib/fibra/kgProductoFv'
 import { parseDBTimestamp } from '@/lib/utils/date'
+import { useInsp1HoyFv } from '@/lib/fibra/conteoInspeccionFv'
 
 // Encabezado común de los módulos de piso FV (Pintura, Vaciado…): indicadores del día y barra de búsqueda,
 // fecha, limpiar y Actualizar SAP. Las métricas y el filtro base son los mismos de Administración.
@@ -121,6 +122,8 @@ interface EncabezadoFibraProps {
 }
 
 export default function EncabezadoFibra({ metrics, searchText, onSearchChange, selectedDate, onDateChange, onClear, onSyncSap, syncing, loading, placeholder = 'Producto / OF / Pedido / ...', extra }: EncabezadoFibraProps) {
+    // Calidad FV (05/12/2026): Insp. 1 Hoy = inspecciones 1 registradas hoy en Calidad FV
+    const insp1Hoy = useInsp1HoyFv()
     return (
         <>
             {/* Indicadores con colores Firplak: navy = órdenes, amarillo = procesos de planta, verde = salida, Kg en navy sólido */}
@@ -132,8 +135,9 @@ export default function EncabezadoFibra({ metrics, searchText, onSearchChange, s
                     <StatCard label="Desgelcada" value={metrics.desgelcada} color="bg-[#deb841]/20 text-[#7a5f0e]" />
                     <StatCard label="Vaciado" value={metrics.vaciado} color="bg-[#deb841]/20 text-[#7a5f0e]" />
                     <StatCard label="Pulido" value={metrics.pulido} color="bg-[#deb841]/20 text-[#7a5f0e]" />
-                    <StatCard label="Ensayo" value={metrics.acabado} color="bg-[#deb841]/20 text-[#7a5f0e]" />
-                    <StatCard label="Huacales" value={metrics.huacales} color="bg-[#deb841]/20 text-[#7a5f0e]" />
+                    <StatCard label="Insp. 1 Hoy" value={insp1Hoy} color="bg-[#deb841]/20 text-[#7a5f0e]" title="Inspección 1 · Acabado 1 registradas hoy en Calidad FV" />
+                    <StatCard label="Insp. 2 Hoy" value={metrics.acabado} color="bg-[#deb841]/20 text-[#7a5f0e]" title="Inspección 2 · Ensayo registradas hoy" />
+                    <StatCard label="Insp. 3 Hoy" value={metrics.huacales} color="bg-[#deb841]/20 text-[#7a5f0e]" title="Inspección 3 · Huacales registradas hoy" />
                     <StatCard label="Digitado" value={metrics.digitado} color="bg-[#59a96a]/15 text-[#2f7a40]" />
                     <StatCard label="Transito" value={metrics.transito} color="bg-[#59a96a]/15 text-[#2f7a40]" />
                     <StatCard label="Cedi Hoy" value={metrics.cedi} color="bg-[#59a96a]/15 text-[#2f7a40]" />

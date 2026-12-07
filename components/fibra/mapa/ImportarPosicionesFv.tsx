@@ -41,6 +41,17 @@ const LUGARES: { patron: RegExp; lugar: Lugar }[] = [
     { patron: /CEDI/, lugar: { label: 'CEDI', destino: 'cedi', zonas: [] } }
 ]
 
+// Calidad FV (05/12/2026): misma regla del mapa (las inspecciones solo las notifica Calidad FV)
+const ESTADOS_INSP_1_2 = ['Ensayo', 'Acabado']
+const ESTADOS_DESPUES_HUACALES = ['Empaque', 'Digitado', 'Transito', 'Cedi']
+function bloqueoCalidadExcel(lugar: Lugar, estado: string | null): string | null {
+    const msg = 'las inspecciones las registra Calidad FV (solo se reubican piezas que ya están en ese proceso).'
+    if (lugar.zonas.some(z => z === 'acabado' || z === 'ensayo') && !(estado && ESTADOS_INSP_1_2.includes(estado))) return msg
+    if (lugar.zonas.includes('huacales') && estado !== 'Guacales') return msg
+    if (lugar.destino === 'huacales' && !(estado && (estado === 'Guacales' || ESTADOS_DESPUES_HUACALES.includes(estado)))) return msg
+    return null
+}
+
 const normal = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim()
 
 type Fila = { linea: number; of: string; cantidad: number; proceso: string }
@@ -124,6 +135,11 @@ export default function ImportarPosicionesFv({ ordenes, piezas, mesasZona, usuar
                 for (let k = 0; k < parte.n; k++) {
                     const i = propias.findIndex(p => !usadas.has(p.registrer) && p.estado === estado)
                     const pieza = i >= 0 ? propias[i] : propias.find(p => !usadas.has(p.registrer)) || null
+                    // Calidad FV (05/12/2026): las inspecciones las notifica el inspector desde la app Calidad FV. A las mesas de
+                    // inspección solo se reubican piezas que ya están en ese proceso, y nada pasa a Huacales / Acabado 2 sin la
+                    // Inspección 2 (sí puede volver desde Digitado / Tránsito / CEDI)
+                    const bloqueo = bloqueoCalidadExcel(parte.lugar, pieza?.estado ?? null)
+                    if (bloqueo) { avisos.push(`OF ${f.of}: "${parte.texto}" no se aplica${pieza ? ` a la pieza ${pieza.registrer} (${pieza.estado})` : ''}: ${bloqueo}`); continue }
                     if (pieza) usadas.add(pieza.registrer)
                     else if (pendientes > 0) pendientes--
                     else { avisos.push(`OF ${f.of}: no le quedan piezas en Programado para "${parte.texto}".`); break }

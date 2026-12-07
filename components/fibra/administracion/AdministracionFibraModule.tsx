@@ -32,6 +32,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import InputNumero from '@/components/ui/InputNumero'
+import PuntosCalidadFv, { useEtapasCalidadFv } from '@/components/fibra/PuntosCalidadFv'
+import { useInsp1HoyFv } from '@/lib/fibra/conteoInspeccionFv'
 
 // Procesos del Mapa de procesos FV (mismo orden del flujo); una OF está en un proceso si tiene al menos una pieza ahí
 const PROCESOS_FILTRO: { id: string; label: string; etapas: string[] }[] = [
@@ -40,9 +42,9 @@ const PROCESOS_FILTRO: { id: string; label: string; etapas: string[] }[] = [
     { id: 'vaciado', label: 'Vaciado', etapas: ['vaciado'] },
     { id: 'herrajes', label: 'Herrajes', etapas: ['herrajes'] },
     { id: 'pulido', label: 'Pulido', etapas: ['pulido'] },
-    { id: 'ensayo', label: 'Ensayo', etapas: ['acabado'] },
+    { id: 'ensayo', label: 'Inspección 1 y 2 · Ensayo', etapas: ['acabado'] },
     { id: 'reparacion', label: 'Reparación', etapas: ['reparacion', 'reparacion_larga'] },
-    { id: 'huacales', label: 'Huacales', etapas: ['empaque'] },
+    { id: 'huacales', label: 'Inspección 3 · Huacales', etapas: ['empaque'] },
     { id: 'digitado', label: 'Digitado', etapas: ['digitado'] },
     { id: 'transito', label: 'Tránsito', etapas: ['transito'] },
     { id: 'cedi', label: 'CEDI', etapas: ['cedi'] },
@@ -201,6 +203,7 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
     }, [registros, searchText])
 
     // Summary Calculations (matching FF logic)
+    const insp1Hoy = useInsp1HoyFv()
     const stats = useMemo(() => {
         const today = new Date().toISOString().split('T')[0]
 
@@ -226,6 +229,7 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
             desgelcada: 0,
             vaciado: vaciadoToday.length,
             acabado: acabadoToday.length,
+            huacales: baseRegistros.filter(r => (r.empaque_fecha || '').split('T')[0] === today).length,
             saldo: filteredOrdenes.reduce((acc, o) => acc + (o.saldo || 0), 0),
             digitado: filteredOrdenes.reduce((acc, o) => acc + (o.digitado || 0), 0),
             transito: filteredOrdenes.reduce((acc, o) => acc + (o.transito || 0), 0),
@@ -375,7 +379,9 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
                     <StatCard label="Pintura Hoy" value={stats.pintura} color="bg-[#deb841]/20 text-[#7a5f0e]" />
                     <StatCard label="Desgelcada" value={stats.desgelcada} color="bg-[#deb841]/20 text-[#7a5f0e]" />
                     <StatCard label="Vaciado Hoy" value={stats.vaciado} color="bg-[#deb841]/20 text-[#7a5f0e]" />
-                    <StatCard label="Ensayo Hoy" value={stats.acabado} color="bg-[#deb841]/20 text-[#7a5f0e]" />
+                    <StatCard label="Insp. 1 Hoy" value={insp1Hoy} color="bg-[#deb841]/20 text-[#7a5f0e]" />
+                    <StatCard label="Insp. 2 Hoy" value={stats.acabado} color="bg-[#deb841]/20 text-[#7a5f0e]" />
+                    <StatCard label="Insp. 3 Hoy" value={stats.huacales ?? 0} color="bg-[#deb841]/20 text-[#7a5f0e]" />
                     <StatCard label="Saldo" value={stats.saldo} color="bg-[#deb841]/20 text-[#7a5f0e]" />
                     <StatCard label="Digitado" value={stats.digitado} color="bg-[#59a96a]/15 text-[#2f7a40]" />
                     <StatCard label="Transito" value={stats.transito} color="bg-[#59a96a]/15 text-[#2f7a40]" />
@@ -707,7 +713,7 @@ export default function AdministracionFibraModule({ userEmail }: { userEmail?: s
                                             <option value="Vaciado">Vaciado</option>
                                             <option value="Herrajes">Herrajes</option>
                                             <option value="Pulido">Pulido</option>
-                                            <option value="Ensayo">Ensayo</option>
+                                            <option value="Ensayo">Insp. 1 / 2 · Ensayo</option>
                                             <option value="Guacales">Guacales</option>
                                             <option value="Acabado">Acabado</option>
                                             <option value="Empaque">Empaque</option>
@@ -845,9 +851,9 @@ const TRACE_STAGES: Array<{
     { label: 'Vaciado', dateKey: 'vaciado_fecha', userKey: 'vaciado_user_name' },
     { label: 'Herrajes', dateKey: 'herrajes_fecha', userKey: 'herrajes_user_name' },
     { label: 'Pulido', dateKey: 'pulido_fecha', userKey: 'pulido_user_name' },
-    { label: 'Ensayo', dateKey: 'acabado_fecha', userKey: 'acabado_user_name' },
+    { label: 'Insp. 2 · Ensayo', dateKey: 'acabado_fecha', userKey: 'acabado_user_name' },
     { label: 'Reparacion', dateKey: 'reparacion_fecha', userKey: 'reparacion_user_name' },
-    { label: 'Guacales', dateKey: 'empaque_fecha', userKey: 'empaque_user_name' },
+    { label: 'Insp. 3 · Huacales', dateKey: 'empaque_fecha', userKey: 'empaque_user_name' },
     { label: 'Digitado', dateKey: 'digitado_fecha', userKey: 'digitado_user_name' },
     { label: 'Transito', dateKey: 'transito_fecha', userKey: 'transito_user_name' },
     { label: 'Cedi', dateKey: 'cedi_fecha', userKey: 'cedi_user_name' },
@@ -898,6 +904,8 @@ export function OrderProcessesPanel({
     }, [orden.orden_fabricacion])
 
     const registros = fetchedRegistros !== null ? fetchedRegistros : parentRegistros
+    // Revisión de Calidad FV de cada pieza (puntos 1·2·3): la dan solo los registros de Calidad, no el estado
+    const calidad = useEtapasCalidadFv(registros.map(r => String(r.registrer || '')))
 
     const handleDeleteRecord = (registro: RegistroTrazabilidad) => {
         onDelete?.(registro)
@@ -939,6 +947,17 @@ export function OrderProcessesPanel({
                                     <InfoPill label="Estado" value={registro.estado || '-'} />
                                     <InfoPill label="Pedido" value={registro.numero_pedido || registro.pedido || '-'} />
                                     <InfoPill label="Molde" value={registro.molde_serial || '-'} />
+                                    {registro.registrer && (
+                                        <div className="flex flex-col">
+                                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Calidad FV</span>
+                                            <span className="flex items-center gap-1.5">
+                                                <PuntosCalidadFv etapas={calidad.get(String(registro.registrer))} />
+                                                {['Empaque', 'Digitado', 'Transito', 'Cedi'].includes(String(registro.estado)) && (calidad.get(String(registro.registrer))?.length ?? 0) < 3 && (
+                                                    <span className="text-[9px] font-black uppercase px-1.5 rounded bg-amber-100 text-amber-800 border border-amber-300">Sin revisión de calidad</span>
+                                                )}
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
                                 {(onEdit || onTransfer || onDelete) && <div className="flex gap-2">
                                     <button onClick={() => onEdit?.(registro)} className="p-1.5 text-[#324354] hover:bg-[#F6F3EE] rounded transition-colors" title="Editar registro">

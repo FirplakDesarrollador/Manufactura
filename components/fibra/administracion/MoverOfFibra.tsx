@@ -11,9 +11,15 @@ import {
 import { ocupacionMoldesFv } from '@/lib/supabase/queries/fibra_moldes'
 import { esKitReparacion } from '@/lib/fibra/kitReparacion'
 import { registrarMovimientosFv } from '@/lib/fibra/movimientos'
+import { etapasPorPieza } from '@/lib/calidad/inspeccionFv'
+import PuntosCalidadFv from '@/components/fibra/PuntosCalidadFv'
 
 // Mover OF en Administración FV: el botón común (components/common/MoverOf) con los estados y el historial de FV
 // (movimientos_fv). No toca piezas en CEDI, Saldo ni Destrucción.
+// Inspección 1, 2 y 3 (05/12/2026) NO se mueven a mano: las notifica el inspector desde la app Calidad FV.
+// Digitado y Tránsito sí, aunque la pieza no tenga revisión de Calidad (no se bloquea la entrega): se avisa antes y la
+// pieza queda marcada (puntos 1·2·3 en gris).
+const destinoReal = (d: string) => d
 const API_FV: MoverApi = {
     opciones: [
         { id: 'programado', label: 'Programado' },
@@ -21,16 +27,17 @@ const API_FV: MoverApi = {
         { id: 'vaciado', label: 'Vaciado' },
         { id: 'herrajes', label: 'Herrajes' },
         { id: 'pulido', label: 'Pulido' },
-        { id: 'ensayo', label: 'Ensayo' },
         { id: 'reparacion', label: 'Reparación' },
-        { id: 'huacales', label: 'Huacales' },
         { id: 'digitado', label: 'Digitado' },
         { id: 'transito', label: 'Tránsito' }
     ],
+    calidad: ids => etapasPorPieza(ids),
+    PuntosCalidad: PuntosCalidadFv,
+    avisoSinCalidad: d => d === 'digitado' || d === 'transito',
     enProceso: ['Pintura', 'Vaciado', 'Herrajes', 'Pulido', 'Ensayo', 'Reparacion', 'Reparacion_larga', 'Guacales', 'Empaque', 'Transito'],
     ocupanMolde: ['Pintura', 'Vaciado'],
-    nombreEstado: { Guacales: 'Huacales', Empaque: 'Digitado', Reparacion: 'Reparación', Reparacion_larga: 'Reparación larga', Transito: 'Tránsito' },
-    estadoDestino: d => d === 'programado' ? 'Programado' : DESTINOS_MOVIMIENTO_FV[d as DestinoMovimientoFv].estado,
+    nombreEstado: { Ensayo: 'Inspección 1 / 2', Guacales: 'Inspección 3 · Huacales', Empaque: 'Digitado', Reparacion: 'Reparación', Reparacion_larga: 'Reparación larga', Transito: 'Tránsito' },
+    estadoDestino: d => d === 'programado' ? 'Programado' : DESTINOS_MOVIMIENTO_FV[destinoReal(d) as DestinoMovimientoFv].estado,
     esKit: o => esKitReparacion(o.producto_descripcion),
     leerPiezas: async orden => {
         const [{ data: piezas, error }, { data: ids, error: errIds }] = await Promise.all([
@@ -45,11 +52,11 @@ const API_FV: MoverApi = {
         const m = await ocupacionMoldesFv(ids)
         return new Map([...m.entries()].map(([k, v]) => [k, { of: v.of, id: v.registrer }]))
     },
-    mover: (p, destino, email, motivo) => moverPiezaFibra(p.id, destino as DestinoMovimientoFv, email, null, 'administracion', motivo),
+    mover: (p, destino, email, motivo) => moverPiezaFibra(p.id, destinoReal(destino) as DestinoMovimientoFv, email, null, 'administracion', motivo),
     devolver: (p, email) => devolverPiezaAProgramadoFv(p.id, email, 'administracion'),
     registrar: async (orden, moldeId, destino, email) => {
-        if (moldeId == null) await registrarKitReparacionFv(orden.id, destino as DestinoMovimientoFv, email, null, 'administracion')
-        else await registrarPiezaProgramadoFv(orden.id, moldeId, destino as DestinoMovimientoFv, email, null, 'administracion')
+        if (moldeId == null) await registrarKitReparacionFv(orden.id, destinoReal(destino) as DestinoMovimientoFv, email, null, 'administracion')
+        else await registrarPiezaProgramadoFv(orden.id, moldeId, destinoReal(destino) as DestinoMovimientoFv, email, null, 'administracion')
     },
     cambiarMolde: async (p, moldeNuevoId, _email, motivo) => {
         const { error } = await supabase.from('trazabilidad_fv').update({ molde_id: moldeNuevoId }).eq('registrer', p.id)

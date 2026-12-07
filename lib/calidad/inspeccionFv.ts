@@ -39,6 +39,44 @@ export type PiezaFv = { registrer: string; molde_serial: string; molde_descripci
 // noSinCorregir: puntos del checklist del ensayo (inspección 2) que quedaron en NO sin corregir
 export type InspeccionPrevia = { id: number; created_at: string; etapa: number | null; defectos: string[]; destino: string | null; usuario: string; noSinCorregir: string[] }
 
+// Unidad de una OF que NO tiene piezas en el control de piso (OF escrita a mano o piezas sin registrar) (05/12/2026):
+// el inspector escoge "Unidad N de M" y los defectos quedan en esa unidad (nunca generales de la OF).
+export const unidadSinPiso = (of: string, n: number) => `OF-${of}-U${n}`
+export const esUnidadSinPiso = (r: string | null | undefined) => !!r && /^OF-.+-U\d+$/.test(r)
+export const numeroUnidadSinPiso = (r: string) => Number(r.match(/-U(\d+)$/)?.[1] || 0)
+
+/** Nombre del estado del control de piso para Calidad */
+export const NOMBRE_ESTADO_FV: Record<string, string> = {
+    Pintura: 'Pintura', Vaciado: 'Vaciado', Desgelcada: 'Vaciado', Herrajes: 'Herrajes', Pulido: 'Pulido',
+    Ensayo: 'Insp. 1 / 2 · Ensayo', Acabado: 'Insp. 1 / 2 · Ensayo', Guacales: 'Insp. 3 · Huacales', Empaque: 'Digitado', Digitado: 'Digitado',
+    Transito: 'Tránsito', Cedi: 'CEDI', Reparacion: 'Reparación', Reparacion_larga: 'Reparación larga', Saldo: 'Saldo', Destruccion: 'Destrucción',
+}
+
+/** Todas las unidades (piezas) de la OF en el control de piso, en cualquier proceso */
+export async function piezasTodasDeOf(of: string): Promise<PiezaFv[]> {
+    const { data, error } = await supabase.from('query_trazabilidad_fv')
+        .select('registrer, molde_serial, molde_descripcion, estado, orden_fabricacion, producto_descripcion')
+        .eq('orden_fabricacion', of)
+    if (error) throw new Error(error.message)
+    return ((data || []) as PiezaFv[]).filter(p => p.registrer).sort((a, b) => String(a.molde_serial).localeCompare(String(b.molde_serial), 'es', { numeric: true }) || String(a.registrer).localeCompare(String(b.registrer)))
+}
+
+/** Etapas de Calidad (1, 2, 3) que ya tiene cada pieza */
+export async function etapasPorPieza(registrers: string[]): Promise<Map<string, number[]>> {
+    const out = new Map<string, number[]>()
+    const unicos = [...new Set(registrers.filter(Boolean))]
+    for (let i = 0; i < unicos.length; i += 200) {
+        const { data, error } = await supabase.from('fv_reporte_defectos').select('registrer, etapa').in('registrer', unicos.slice(i, i + 200)).not('etapa', 'is', null)
+        if (error) throw new Error(error.message)
+        ;((data || []) as { registrer: string; etapa: number }[]).forEach(r => {
+            const l = out.get(r.registrer) || []
+            if (!l.includes(r.etapa)) l.push(r.etapa)
+            out.set(r.registrer, l.sort())
+        })
+    }
+    return out
+}
+
 /** Piezas de la OF que están en el proceso de la etapa */
 export async function piezasDeOf(of: string, etapa: EtapaFv): Promise<PiezaFv[]> {
     const { data, error } = await supabase.from('query_trazabilidad_fv')
@@ -113,14 +151,14 @@ export async function banerasParaEnsayo(): Promise<BaneraEnsayo[]> {
     }
     let lista = [...m.values()].filter(b => b.insp1 && !b.con2)
     // Las de pieza: solo si la pieza sigue en Ensayo en el control de piso
-    const regs = lista.filter(b => b.registrer).map(b => b.registrer)
+    const regs = lista.filter(b => b.registrer && !esUnidadSinPiso(b.registrer)).map(b => b.registrer)
     if (regs.length) {
         const enEnsayo = new Set<string>()
         for (let i = 0; i < regs.length; i += 200) {
             const { data: t } = await supabase.from('query_trazabilidad_fv').select('registrer').in('registrer', regs.slice(i, i + 200)).eq('estado', 'Ensayo')
             ;((t || []) as { registrer: string }[]).forEach(x => enEnsayo.add(x.registrer))
         }
-        lista = lista.filter(b => !b.registrer || enEnsayo.has(b.registrer))
+        lista = lista.filter(b => !b.registrer || esUnidadSinPiso(b.registrer) || enEnsayo.has(b.registrer))
     }
     return lista.sort((a, b) => a.insp1.localeCompare(b.insp1)).map(({ con2, ...b }) => b)   // la más antigua primero
 }
