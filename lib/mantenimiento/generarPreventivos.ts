@@ -158,7 +158,7 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
   const cargaPorDia: Record<string, CargaPorTecnico> = Object.fromEntries(diasVentana.map(d => [d, {}]));
   delDia.forEach(o => {
     const dia = String(o.fecha_programada || '').slice(0, 10);
-    if (!o.id_tecnico || o.estado === 'Completado' || !cargaPorDia[dia]) return;
+    if (!o.id_tecnico || o.estado === 'Completado' || o.estado === 'No ejecutada' || o.estado === 'Cancelada' || !cargaPorDia[dia]) return;
     sumarCarga(cargaPorDia[dia], o.id_tecnico, (Number(o.duracion_estimada_min) || 60) / 60, o.turno);
   });
 

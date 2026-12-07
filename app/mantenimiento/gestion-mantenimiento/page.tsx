@@ -102,6 +102,7 @@ import { getNextConsecutiveCode, isCleanConsecutiveCode } from '@/lib/consecutiv
 import { useConfirmarBorrarFoto } from '@/components/mantenimiento/ConfirmarBorrarFoto';
 import { obtenerCodigoPlanta, normalizarPlanta, NomenclaturaPlanta, NOMENCLATURA_PLANTAS_DEFAULT, computeNomenclatura, cleanTaskTitle, obtenerCodigosOficialesPlantas, computeSemanasFromFrecuencia, normalizarEjecutor, EJECUTORES, type Ejecutor } from '@/lib/nomenclaturaPlantas';
 import InputNumero from '@/components/ui/InputNumero'
+import CerrarSinEjecutarModal from '@/components/mantenimiento/CerrarSinEjecutarModal'
 import FiltroColumnaExcel, { type Orden as OrdenColumna } from '@/components/ui/FiltroColumnaExcel'
 import { useFiltrosColumnas, type ValorFiltro } from '@/lib/useFiltrosColumnas'
 
@@ -384,7 +385,7 @@ export default function GestionMantenimientoPage() {
     for (let desde = 0; ; desde += 1000) {
       const { data, error } = await supabase.from('mantenimiento_ordenes')
         .select(cols)
-        .not('id_plan_preventivo', 'is', null).neq('estado', 'Completado').ilike('codigo', 'PREV-%')
+        .not('id_plan_preventivo', 'is', null).not('estado', 'in', '("Completado","No ejecutada","Cancelada")').ilike('codigo', 'PREV-%')
         .order('fecha_programada', { ascending: true }).order('id', { ascending: true })
         .range(desde, desde + 999);
       // Sin la columna nota_sistema (falta mant_nota_sistema.sql): se vuelve a pedir sin ella
@@ -402,6 +403,9 @@ export default function GestionMantenimientoPage() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [userEmail, setUserEmail] = useState<string>('');
+  // Cerrar una orden PREV sin ejecutar (No ejecutada / Cancelada), 07/12/2026: solo Planificador (editar)
+  const [cerrarSinEjecutar, setCerrarSinEjecutar] = useState<false | 'No ejecutada' | 'Cancelada'>(false);
+  const [cerrarCorrSinEjecutar, setCerrarCorrSinEjecutar] = useState<false | 'No ejecutada' | 'Cancelada'>(false);
 
   // Planner View State
   const [selectedTechId, setSelectedTechId] = useState<number | null>(null);
@@ -1757,10 +1761,14 @@ export default function GestionMantenimientoPage() {
         }
       ];
 
+      // Correctivos cerrados sin ejecutar (No ejecutada / Cancelada, 07/12/2026): salen de las listas de trabajo
+      // (quedan en el historial de Órdenes). La tarjeta TPM o la copia local no los vuelven a abrir.
+      const sinEjecutar = new Set<string>((ordenesData || []).filter((d: any) => ['no ejecutada', 'cancelada'].includes(String(d.estado || '').toLowerCase())).map((d: any) => String(d.codigo || '')));
+      sinEjecutar.forEach(c => recordsMap.delete(c));
       const dbRecords = Array.from(recordsMap.values());
       const combined = [...dbRecords];
       initialMocks.forEach(m => {
-        if (!recordsMap.has(m.codigo)) {
+        if (!recordsMap.has(m.codigo) && !sinEjecutar.has(m.codigo)) {
           combined.push(m);
         }
       });
@@ -2319,7 +2327,7 @@ export default function GestionMantenimientoPage() {
       // Copia local del navegador: solo del MISMO plan (por título se cruzaban planes distintos con el mismo nombre)
       const matchingLocal = localTasks.find(t => t.id === id);
       // La orden más reciente DEL PLAN (vienen de la más nueva a la más vieja); por título solo si no hay ninguna ligada
-      const matchingOrden = ordenesRaw.find(o => o.id_plan_preventivo === id) || ordenesRaw.find(o => !o.id_plan_preventivo && o.titulo === title);
+      const matchingOrden = ordenesRaw.find(o => o.id_plan_preventivo === id && o.estado !== 'No ejecutada' && o.estado !== 'Cancelada') || ordenesRaw.find(o => !o.id_plan_preventivo && o.titulo === title);
 
       const wasAdelantada = matchingOrden ? !!matchingOrden.adelantada : (matchingLocal ? !!matchingLocal.adelantada : false);
       // Plan inactivo: nunca queda pendiente ni suma carga
@@ -5335,6 +5343,8 @@ export default function GestionMantenimientoPage() {
         _estadoDisplay: estado,
         _isComplete: isComplete,
         _isIncomplete: isIncomplete,
+        // Cerrada sin ejecutar (07/12/2026): No ejecutada (incumplida) o Cancelada (no debía existir)
+        _sinEjecutar: estadoLower === 'no ejecutada' || estadoLower === 'cancelada',
         _techName: techName,
         _isUnassignedTech: isUnassignedTech,
         _photoUrl: photoUrl,
@@ -6758,8 +6768,9 @@ export default function GestionMantenimientoPage() {
     <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border transition-all ${
       status === 'Resuelta' || status === 'Completado' ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
       : status === 'En Proceso' ? 'bg-amber-50 text-amber-800 border-amber-300'
+      : status === 'No ejecutada' || status === 'Cancelada' ? 'bg-slate-100 text-slate-500 border-slate-300 line-through'
       : 'bg-[#F6F3EE] text-[#324354] border-[#e2ded5]'}`}>
-      {status === 'Resuelta' || status === 'Completado' ? '🟢 ' : status === 'En Proceso' ? '🟡 ' : '🔴 '}{status}
+      {status === 'Resuelta' || status === 'Completado' ? '🟢 ' : status === 'En Proceso' ? '🟡 ' : status === 'No ejecutada' || status === 'Cancelada' ? '⚪ ' : '🔴 '}{status}
     </span>
   );
   const tarjetaMT = (item: ItemMisTareas, bordeHover: string) => {
@@ -8067,7 +8078,7 @@ export default function GestionMantenimientoPage() {
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-bold border ${color}`}>{row._codeDisplay}</span>
                           <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold font-mono bg-[#F6F3EE] text-[#324354] border border-[#e2ded5]">{row._plantaCode || obtenerCodigoPlanta(row.planta || row['Planta'], plantasNomenclatura)}</span>
-                          <span className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold ${row._isComplete ? 'bg-emerald-100 text-emerald-800' : row._isIncomplete ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{estado}</span>
+                          <span title={row._sinEjecutar ? row.motivo_no_ejecucion || undefined : undefined} className={`ml-auto px-2 py-0.5 rounded-full text-[10px] font-bold ${row._sinEjecutar ? 'bg-slate-200 text-slate-600' : row._isComplete ? 'bg-emerald-100 text-emerald-800' : row._isIncomplete ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>{estado}</span>
                         </div>
                         <p className="text-[13px] font-bold text-[#324354] leading-snug mt-1">{row._cleanDesc || cleanDescriptionText(row['Título'] || row.sintoma || row.titulo)}</p>
                         <p className="text-[11px] text-slate-500 leading-snug">{row._resolvedMachine?.name || 'General'}</p>
@@ -8243,12 +8254,19 @@ export default function GestionMantenimientoPage() {
 
                             {/* Estado */}
                             <td className="py-3 px-2 text-center">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-block ${
+                              <span title={row._sinEjecutar ? [row.motivo_no_ejecucion, row.reemplazada_por ? `Reemplazada por ${row.reemplazada_por}` : '', row.cerrado_sin_ejecutar_por ? `Cerró: ${row.cerrado_sin_ejecutar_por}` : ''].filter(Boolean).join(' · ') : undefined}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-block ${
+                                row._sinEjecutar ? 'bg-slate-200 text-slate-600' :
                                 isComplete ? 'bg-emerald-100 text-emerald-800' :
                                 isIncomplete ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
                               }`}>
-                                {isComplete ? '✅ ' : isIncomplete ? '⚠️ ' : '⏳ '}{estado}
+                                {row._sinEjecutar ? '⚪ ' : isComplete ? '✅ ' : isIncomplete ? '⚠️ ' : '⏳ '}{estado}
                               </span>
+                              {row._sinEjecutar && row.motivo_no_ejecucion && (
+                                <span className="block mt-0.5 text-[9px] font-semibold text-slate-500 leading-tight max-w-[140px] mx-auto truncate" title={row.motivo_no_ejecucion}>
+                                  {row.reemplazada_por ? `→ ${row.reemplazada_por}` : row.motivo_no_ejecucion}
+                                </span>
+                              )}
                             </td>
 
                             {/* Fecha Apertura */}
@@ -11332,7 +11350,12 @@ export default function GestionMantenimientoPage() {
                     </label>
                     <select
                       value={editingCorrectivoForm.estado}
-                      onChange={(e) => setEditingCorrectivoForm(prev => prev ? ({ ...prev, estado: e.target.value as any }) : null)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        // No ejecutada / Cancelada: ventana de cierre sin ejecutar (motivo obligatorio); el estado no cambia aquí
+                        if (v === 'No ejecutada' || v === 'Cancelada') { setCerrarCorrSinEjecutar(v); return; }
+                        setEditingCorrectivoForm(prev => prev ? ({ ...prev, estado: v as any }) : null);
+                      }}
                       className={`w-full px-3 py-2.5 rounded-xl border text-xs sm:text-sm font-bold focus:outline-none transition-all cursor-pointer ${
                         editingCorrectivoForm.estado === 'Resuelta' ? 'bg-emerald-50 text-emerald-800 border-emerald-300' :
                         editingCorrectivoForm.estado === 'En Proceso' ? 'bg-amber-50 text-amber-800 border-amber-300' :
@@ -11342,7 +11365,30 @@ export default function GestionMantenimientoPage() {
                       <option value="Abierta">🔴 Abierta</option>
                       <option value="En Proceso">🟡 En Proceso</option>
                       <option value="Resuelta">🟢 Resuelta (Cerrada)</option>
+                      {/* Cerrar sin ejecutar (07/12/2026): solo Planificador (editar) */}
+                      {puedeEditarPlanificador && viewingCorrectivo.codigo && viewingCorrectivo.estado !== 'Resuelta' && (
+                        <>
+                          <option value="No ejecutada">⚪ No ejecutada (cerrar sin hacer · cuenta como incumplida)</option>
+                          <option value="Cancelada">🚫 Cancelada (no debía existir · sale de indicadores)</option>
+                        </>
+                      )}
                     </select>
+                    {cerrarCorrSinEjecutar && viewingCorrectivo.codigo && (
+                      <CerrarSinEjecutarModal
+                        tipoInicial={cerrarCorrSinEjecutar}
+                        correctivo
+                        orden={{ id: null, codigo: viewingCorrectivo.codigo, titulo: viewingCorrectivo.sintoma || viewingCorrectivo.maquina || 'Correctivo' }}
+                        userEmail={userEmail}
+                        onCerrar={() => setCerrarCorrSinEjecutar(false)}
+                        onHecho={() => {
+                          setCerrarCorrSinEjecutar(false);
+                          setViewingCorrectivo(null);
+                          setEditingCorrectivoForm(null);
+                          void fetchCorrectivoRecords();
+                          void fetchHistoryRecords(true);
+                        }}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -11726,6 +11772,39 @@ export default function GestionMantenimientoPage() {
                   </p>
                 )}
               </div>
+              <div className="flex items-center gap-2 shrink-0">
+              {(() => {
+                // Orden más nueva abierta del mismo plan (la acumulada que la reemplaza)
+                const nueva = executingPreventivo.ordenId
+                  ? ordenesPlanAbiertas.filter(o => o.id_plan_preventivo === executingPreventivo.id && o.id > (executingPreventivo.ordenId as number)).sort((a, b) => b.id - a.id)[0]
+                  : null;
+                return (
+                  <>
+                    {nueva && (
+                      <span className="hidden sm:inline px-2 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-bold" title="Este plan ya tiene una orden más nueva abierta">
+                        Hay una orden más nueva: {nueva.codigo}
+                      </span>
+                    )}
+                    {/* Cerrar sin ejecutar: se abre desde la lista "Estado del Mantenimiento" (No ejecutada / Cancelada) */}
+                    {cerrarSinEjecutar && executingPreventivo.ordenId && (
+                      <CerrarSinEjecutarModal
+                        tipoInicial={cerrarSinEjecutar}
+                        orden={{ id: executingPreventivo.ordenId as number, codigo: executingPreventivo.codigoOT || null, titulo: executingPreventivo.title }}
+                        ordenMasNueva={nueva?.codigo || null}
+                        userEmail={userEmail}
+                        onCerrar={() => setCerrarSinEjecutar(false)}
+                        onHecho={() => {
+                          setCerrarSinEjecutar(false);
+                          setExecutingPreventivo(null);
+                          setExecutingPreventivoForm(null);
+                          void cargarOrdenesPlanAbiertas();
+                          void fetchHistoryRecords(true);
+                        }}
+                      />
+                    )}
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => {
@@ -11737,6 +11816,7 @@ export default function GestionMantenimientoPage() {
               >
                 <X className="w-5 h-5" />
               </button>
+              </div>
             </div>
 
             {/* Technical Instructions */}
@@ -11770,6 +11850,8 @@ export default function GestionMantenimientoPage() {
                       value={executingPreventivoForm.status}
                       onChange={(e) => {
                         const newSt = e.target.value as any;
+                        // No ejecutada / Cancelada: abre la ventana de cierre sin ejecutar (motivo obligatorio); el estado no cambia aquí
+                        if (newSt === 'No ejecutada' || newSt === 'Cancelada') { setCerrarSinEjecutar(newSt); return; }
                         setExecutingPreventivoForm(prev => prev ? ({
                           ...prev,
                           status: newSt,
@@ -11785,6 +11867,13 @@ export default function GestionMantenimientoPage() {
                       <option value="Pendiente">⏳ Pendiente</option>
                       <option value="Incompleto">⚠️ Incompleto / En Espera</option>
                       <option value="Completado">✅ Completado (Cerrar)</option>
+                      {/* Cerrar sin ejecutar (07/12/2026): solo Planificador (editar) y con orden PREV */}
+                      {puedeEditarPlanificador && executingPreventivo.ordenId && executingPreventivo.status !== 'Completado' && (
+                        <>
+                          <option value="No ejecutada">⚪ No ejecutada (cerrar sin hacer · cuenta como incumplida)</option>
+                          <option value="Cancelada">🚫 Cancelada (no debía existir · sale de indicadores)</option>
+                        </>
+                      )}
                     </select>
                   </div>
 

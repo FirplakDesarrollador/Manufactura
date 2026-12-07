@@ -60,7 +60,7 @@ export async function calcularReorganizacion(supabase: SupabaseClient, desde: st
   if (r.error) throw new Error(r.error.message);
   const ordenes = (r.data || []) as unknown as Orden[];
 
-  const abierta = (o: Orden) => !['Completado', 'Resuelta', 'Cerrada'].includes(String(o.estado || ''));
+  const abierta = (o: Orden) => !['Completado', 'Resuelta', 'Cerrada', 'No ejecutada', 'Cancelada'].includes(String(o.estado || ''));
   const reorganizable = (o: Orden) => o.origen === 'PLAN_PREVENTIVO' && (o.estado || 'Pendiente') === 'Pendiente' && o.asignacion_manual !== true;
   const aMover = ordenes.filter(reorganizable);
   const fijadas = ordenes.filter(o => o.origen === 'PLAN_PREVENTIVO' && abierta(o) && o.asignacion_manual === true).length;
