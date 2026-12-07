@@ -18,11 +18,11 @@ const PASOS: { label: string; fecha: (r: RegistroTrazabilidad) => string | undef
     { label: 'Herrajes', fecha: r => r.herrajes_fecha, usuario: r => r.herrajes_user_name },
     { label: 'Pulido', fecha: r => r.pulido_fecha, usuario: r => r.pulido_user_name },
     // En la base, el ensayo queda en acabado_fecha
-    { label: 'Ensayo', fecha: r => r.acabado_fecha, usuario: r => r.acabado_user_name },
+    { label: 'Insp. 2 · Ensayo', fecha: r => r.acabado_fecha, usuario: r => r.acabado_user_name },
     { label: 'Reparación', fecha: r => r.reparacion_fecha, usuario: r => r.reparacion_user_name },
     { label: 'Saldo', fecha: r => r.saldo_fecha, usuario: r => r.saldo_user_name },
     { label: 'Destrucción', fecha: r => r.destruccion_fecha, usuario: r => r.destruccion_user_name },
-    { label: 'Huacal', fecha: r => r.empaque_fecha, usuario: r => r.empaque_user_name },
+    { label: 'Insp. 3 · Huacales', fecha: r => r.empaque_fecha, usuario: r => r.empaque_user_name },
     { label: 'Digitado', fecha: r => r.digitado_fecha, usuario: r => r.digitado_user_name },
     { label: 'Tránsito', fecha: r => r.transito_fecha, usuario: r => r.transito_user_name },
     { label: 'CEDI', fecha: r => r.cedi_fecha, usuario: r => r.cedi_user_name }

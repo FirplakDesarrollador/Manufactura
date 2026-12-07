@@ -30,8 +30,21 @@ export default function TecnicosMantenimientoPanel({ technicians, empleados, onC
 
     const lista = useMemo(() => technicians.filter(t => t.id !== 9999)
         .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })), [technicians])
-    const activos = lista.filter(t => t.activo !== false && t.turno !== 'INACTIVO')
-    const inactivos = lista.filter(t => !(t.activo !== false && t.turno !== 'INACTIVO'))
+    // Turno de HOY de cada técnico con turnos esta semana: quien descansa hoy (D) o está de vacaciones (V) queda
+    // INACTIVO solo por hoy (la cuadrilla se reubica sola); no es un técnico inactivo
+    const [hoyTurno, setHoyTurno] = useState<Record<number, string | null>>({})
+    useEffect(() => {
+        const d = new Date(); const dom = new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay())
+        const semana = `${dom.getFullYear()}-${String(dom.getMonth() + 1).padStart(2, '0')}-${String(dom.getDate()).padStart(2, '0')}`
+        void supabase.from('mant_turnos_semana').select('tecnico_id, dias').eq('semana', semana).then(({ data }) => {
+            const m: Record<number, string | null> = {}
+            ;((data || []) as { tecnico_id: number; dias: (string | null)[] }[]).forEach(r => { if ((r.dias || []).some(Boolean)) m[r.tecnico_id] = r.dias[d.getDay()] ?? null })
+            setHoyTurno(m)
+        })
+    }, [technicians])
+    const conTurnos = (t: Tecnico) => t.id in hoyTurno
+    const activos = lista.filter(t => (t.activo !== false && t.turno !== 'INACTIVO') || conTurnos(t))
+    const inactivos = lista.filter(t => !((t.activo !== false && t.turno !== 'INACTIVO') || conTurnos(t)))
 
     const avisar = (tipo: 'ok' | 'error', texto: string) => { setAviso({ tipo, texto }); if (tipo === 'ok') setTimeout(() => setAviso(null), 4000) }
 
@@ -97,6 +110,9 @@ export default function TecnicosMantenimientoPanel({ technicians, empleados, onC
         <span key={t.id} className={`group inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full border text-xs font-bold ${inactivo ? 'bg-slate-50 border-slate-200 text-slate-500' : 'bg-white border-[#e2ded5] text-[#324354]'}`}>
             {t.name}
             {inactivo && <span className="text-[9px] font-black uppercase text-slate-400">inactivo</span>}
+            {!inactivo && (t.activo === false || t.turno === 'INACTIVO') && conTurnos(t) && (
+                <span className="text-[9px] font-black uppercase text-amber-600" title="Tiene turnos esta semana; hoy no trabaja">{hoyTurno[t.id] === 'V' ? 'vacaciones' : 'descansa hoy'}</span>
+            )}
             <button type="button" onClick={() => void pedirEliminar(t)} title={`Eliminar a ${t.name} de Mantenimiento (aplica a todo)`}
                 className="w-5 h-5 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-[#d14747]">
                 <Trash2 size={11} />

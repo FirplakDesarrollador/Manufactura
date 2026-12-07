@@ -11,6 +11,7 @@ import VaciadoFibraModule from '@/components/fibra/vaciado/VaciadoFibraModule'
 import PulidoFibraModule from '@/components/fibra/pulido/PulidoFibraModule'
 import HerrajesFibraModule from '@/components/fibra/herrajes/HerrajesFibraModule'
 import EnsayoFibraModule from '@/components/fibra/ensayo/EnsayoFibraModule'
+import Inspeccion1FibraModule from '@/components/fibra/inspeccion1/Inspeccion1FibraModule'
 import ReparacionFibraModule from '@/components/fibra/reparacion/ReparacionFibraModule'
 import EmpaqueFibraModule from '@/components/fibra/empaque/EmpaqueFibraModule'
 import DigitadoFibraModule from '@/components/fibra/digitado/DigitadoFibraModule'
@@ -252,32 +253,6 @@ export default function FibraPage() {
                             <span className="flex-1 text-left">Módulos FV</span>
                         </button>
 
-                        {/* Informe final de turno: de primero; lo diligencia el supervisor (por ahora a mano) */}
-                        <button
-                            onClick={() => setActiveModule('informe')}
-                            title={sidebarOpen ? undefined : 'Informe de turno'}
-                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'informe'
-                                ? 'bg-[#254153] text-white'
-                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
-                                }`}
-                        >
-                            <ClipboardList className="w-4 h-4 shrink-0" />
-                            <span>Informe de turno</span>
-                        </button>
-
-                        {/* Imprimir de una vez las órdenes de la liberación del día */}
-                        <button
-                            onClick={() => setActiveModule('imprimir')}
-                            title={sidebarOpen ? undefined : 'Imprimir órdenes'}
-                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'imprimir'
-                                ? 'bg-[#254153] text-white'
-                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
-                                }`}
-                        >
-                            <Printer className="w-4 h-4 shrink-0" />
-                            <span>Imprimir órdenes</span>
-                        </button>
-
                         {hasPermission('pintura') && (
                             <button
                                 onClick={() => setActiveModule('pintura')}
@@ -354,10 +329,27 @@ export default function FibraPage() {
                             </button>
                         )}
 
+                        {/* Inspección 1 · Acabado 1 (03/12/2026): la notifica Calidad FV; mismo permiso de Ensayo */}
+                        {hasPermission('ensayo') && (
+                            <button
+                                onClick={() => setActiveModule('inspeccion1')}
+                                title={sidebarOpen ? undefined : 'Inspección 1 · Acabado 1'}
+                                className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'inspeccion1'
+                                    ? 'bg-[#254153] text-white'
+                                    : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                    }`}
+                            >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 9 2 2 4-4" />
+                                </svg>
+                                <span className="whitespace-nowrap truncate min-w-0" title="Inspección 1 · Acabado 1">Insp. 1 · Acabado 1</span>
+                            </button>
+                        )}
+
                         {hasPermission('ensayo') && (
                             <button
                                 onClick={() => setActiveModule('ensayo')}
-                                title={sidebarOpen ? undefined : `Ensayo${novedadesProceso.ensayo ? ` · ${novedadesProceso.ensayo} OF con novedades` : ''}`}
+                                title={sidebarOpen ? undefined : `Inspección 2 · Ensayo${novedadesProceso.ensayo ? ` · ${novedadesProceso.ensayo} OF con novedades` : ''}`}
                                 className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'ensayo'
                                     ? 'bg-[#254153] text-white'
                                     : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
@@ -368,7 +360,7 @@ export default function FibraPage() {
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.5 11.5h19v2.5a5 5 0 0 1-5 5h-9a5 5 0 0 1-5-5zM7 19l-1 2M17 19l1 2M5 11.5V5.5a2 2 0 0 1 3.6-1.2" />
                                     <path strokeLinecap="round" strokeWidth={2.5} d="M11 8.5h.01M14.5 7h.01M18 8.5h.01" />
                                 </svg>
-                                <span>Ensayo</span>
+                                <span className="whitespace-nowrap truncate min-w-0" title="Inspección 2 · Ensayo">Insp. 2 · Ensayo</span>
                                 <AvisoNovedades n={novedadesProceso.ensayo} abierto={sidebarOpen} />
                             </button>
                         )}
@@ -393,7 +385,7 @@ export default function FibraPage() {
                         {hasPermission('empaque') && (
                             <button
                                 onClick={() => setActiveModule('empaque')}
-                                title={sidebarOpen ? undefined : `Guacales${novedadesProceso.empaque ? ` · ${novedadesProceso.empaque} OF con novedades` : ''}`}
+                                title={sidebarOpen ? undefined : `Inspección 3 · Huacales${novedadesProceso.empaque ? ` · ${novedadesProceso.empaque} OF con novedades` : ''}`}
                                 className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'empaque'
                                     ? 'bg-[#254153] text-white'
                                     : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
@@ -402,7 +394,7 @@ export default function FibraPage() {
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 5h18v14H3zM3 9.5h18M3 14.5h18M7 5v14M17 5v14" />
                                 </svg>
-                                <span>Guacales</span>
+                                <span className="whitespace-nowrap truncate min-w-0" title="Inspección 3 · Huacales">Insp. 3 · Huacales</span>
                                 <AvisoNovedades n={novedadesProceso.empaque} abierto={sidebarOpen} />
                             </button>
                         )}
@@ -424,6 +416,24 @@ export default function FibraPage() {
                             </button>
                         )}
 
+                        {/* Tránsito (05/12/2026): piezas digitadas camino a CEDI (la pestaña Tránsito de CEDI); permiso de CEDI */}
+                        {hasPermission('cedi') && (
+                            <button
+                                onClick={() => setActiveModule('transito')}
+                                title={sidebarOpen ? undefined : 'Tránsito'}
+                                className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'transito'
+                                    ? 'bg-[#254153] text-white'
+                                    : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                    }`}
+                            >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    {/* Camión de despacho */}
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 6h12v10H2zM14 9h4l3 3.5V16h-7M6.5 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM17.5 19a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" />
+                                </svg>
+                                <span>Tránsito</span>
+                            </button>
+                        )}
+
                         {hasPermission('cedi') && (
                             <button
                                 onClick={() => setActiveModule('cedi')}
@@ -439,6 +449,72 @@ export default function FibraPage() {
                                 <span>CEDI</span>
                             </button>
                         )}
+
+                        {hasPermission('administracion') && (
+                            <button
+                                onClick={() => setActiveModule('administracion')}
+                                title={sidebarOpen ? undefined : 'Administración'}
+                                className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'administracion'
+                                    ? 'bg-[#254153] text-white'
+                                    : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                    }`}
+                            >
+                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    {/* Persona con engranaje: administrador */}
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 21a8 8 0 0 1 10.43-7.62M10 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z" />
+                                    <circle cx="18" cy="18" r="3" strokeWidth={2} />
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 13.5v1.5M18 21v1.5M21.9 15.75l-1.3.75M15.4 19.5l-1.3.75M14.1 15.75l1.3.75M20.6 19.5l1.3.75" />
+                                </svg>
+                                <span>Administración</span>
+                                {faltantesAdmin > 0 && (
+                                    <b title={`${faltantesAdmin} OF con componentes faltantes para la entrega`}
+                                        className={`min-w-[18px] h-[18px] px-1 rounded-full bg-[#d14747] text-white text-[10px] font-black leading-[18px] text-center shadow ${sidebarOpen ? 'ml-auto' : 'absolute -top-1 right-0.5'}`}>
+                                        {faltantesAdmin > 99 ? '99+' : faltantesAdmin}
+                                    </b>
+                                )}
+                            </button>
+                        )}
+
+                        {/* Mapa de procesos: solo consulta, sin permiso propio */}
+                        <button
+                            onClick={() => setActiveModule('mapa')}
+                            title={sidebarOpen ? undefined : 'Mapa de procesos'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'mapa'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                            </svg>
+                            <span>Mapa de procesos</span>
+                        </button>
+                        {/* Informe final de turno (después de los procesos); lo diligencia el supervisor (por ahora a mano) */}
+                        <button
+                            onClick={() => setActiveModule('informe')}
+                            title={sidebarOpen ? undefined : 'Informe de turno'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'informe'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <ClipboardList className="w-4 h-4 shrink-0" />
+                            <span>Informe de turno</span>
+                        </button>
+
+                        {/* Imprimir de una vez las órdenes de la liberación del día */}
+                        <button
+                            onClick={() => setActiveModule('imprimir')}
+                            title={sidebarOpen ? undefined : 'Imprimir órdenes'}
+                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'imprimir'
+                                ? 'bg-[#254153] text-white'
+                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
+                                }`}
+                        >
+                            <Printer className="w-4 h-4 shrink-0" />
+                            <span>Imprimir órdenes</span>
+                        </button>
 
                         {hasPermission('dashboard') && (
                             <button
@@ -470,31 +546,6 @@ export default function FibraPage() {
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
                                 </svg>
                                 <span>Parámetros</span>
-                            </button>
-                        )}
-
-                        {hasPermission('administracion') && (
-                            <button
-                                onClick={() => setActiveModule('administracion')}
-                                title={sidebarOpen ? undefined : 'Administración'}
-                                className={`relative flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'administracion'
-                                    ? 'bg-[#254153] text-white'
-                                    : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
-                                    }`}
-                            >
-                                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    {/* Persona con engranaje: administrador */}
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2 21a8 8 0 0 1 10.43-7.62M10 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10z" />
-                                    <circle cx="18" cy="18" r="3" strokeWidth={2} />
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 13.5v1.5M18 21v1.5M21.9 15.75l-1.3.75M15.4 19.5l-1.3.75M14.1 15.75l1.3.75M20.6 19.5l1.3.75" />
-                                </svg>
-                                <span>Administración</span>
-                                {faltantesAdmin > 0 && (
-                                    <b title={`${faltantesAdmin} OF con componentes faltantes para la entrega`}
-                                        className={`min-w-[18px] h-[18px] px-1 rounded-full bg-[#d14747] text-white text-[10px] font-black leading-[18px] text-center shadow ${sidebarOpen ? 'ml-auto' : 'absolute -top-1 right-0.5'}`}>
-                                        {faltantesAdmin > 99 ? '99+' : faltantesAdmin}
-                                    </b>
-                                )}
                             </button>
                         )}
 
@@ -562,21 +613,6 @@ export default function FibraPage() {
                             )}
                         </button>
 
-                        {/* Mapa de procesos: solo consulta, sin permiso propio */}
-                        <button
-                            onClick={() => setActiveModule('mapa')}
-                            title={sidebarOpen ? undefined : 'Mapa de procesos'}
-                            className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg transition-colors font-medium text-xs w-full ${activeModule === 'mapa'
-                                ? 'bg-[#254153] text-white'
-                                : 'text-gray-700 hover:bg-[#254153]/10 hover:text-[#254153]'
-                                }`}
-                        >
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-                            </svg>
-                            <span>Mapa de procesos</span>
-                        </button>
                     </nav>
                 </aside>
 
@@ -605,6 +641,8 @@ export default function FibraPage() {
                             <HerrajesFibraModule userEmail={user?.email || ''} />
                         ) : activeModule === 'pulido' && hasPermission('pulido') ? (
                             <PulidoFibraModule userEmail={user?.email || ''} />
+                        ) : activeModule === 'inspeccion1' && hasPermission('ensayo') ? (
+                            <Inspeccion1FibraModule />
                         ) : activeModule === 'ensayo' && hasPermission('ensayo') ? (
                             <EnsayoFibraModule userEmail={user?.email || ''} />
                         ) : activeModule === 'reparacion' && hasPermission('reparacion') ? (
@@ -613,8 +651,10 @@ export default function FibraPage() {
                             <EmpaqueFibraModule userEmail={user?.email || ''} />
                         ) : activeModule === 'digitado' && hasPermission('digitado') ? (
                             <DigitadoFibraModule userEmail={user?.email || ''} />
+                        ) : activeModule === 'transito' && hasPermission('cedi') ? (
+                            <CediFibraModule key="transito" userEmail={user?.email || ''} soloTransito />
                         ) : activeModule === 'cedi' && hasPermission('cedi') ? (
-                            <CediFibraModule userEmail={user?.email || ''} />
+                            <CediFibraModule key="cedi" userEmail={user?.email || ''} />
                         ) : activeModule === 'dashboard' && hasPermission('dashboard') ? (
                             <IndicadoresFibraModule />
                         ) : activeModule === 'parametros' && hasPermission('parametros') ? (

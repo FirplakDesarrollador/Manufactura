@@ -53,6 +53,36 @@ const COLOR_ESTADO: Record<EstadoConsumo, string> = {
     bajo: '#0099e5'          // Azul FIRPLAK (por debajo de SAP)
 };
 
+/**
+ * En Vaciado (MS y FV), el peso no cambia según el color ni el acabado:
+ * conserva únicamente la referencia y el tamaño (ej. "LAVAMANOS OSLO 63X48" o "HIDROMASAJE SANTORINI 180X180").
+ */
+function normalizarReferenciaVaciado(refRaw: string): string {
+    const limpia = String(refRaw || '').replace(/\s+/g, ' ').trim().toUpperCase();
+    if (!limpia) return limpia;
+
+    // 1. Si tiene dimensión AxB (o AxBxC), conservar todo hasta el final del tamaño
+    const dimMatch = limpia.match(/\b\d+(?:[.,]\d+)?\s*[X×]\s*\d+(?:[.,]\d+)?(?:\s*[X×]\s*\d+(?:[.,]\d+)?)?\b/);
+    if (dimMatch && dimMatch.index != null) {
+        const hastaTamano = limpia
+            .slice(0, dimMatch.index + dimMatch[0].length)
+            .replace(/\s*[X×]\s*/g, 'X')
+            .replace(/[-\s]+$/g, '')
+            .trim();
+        if (hastaTamano) return hastaTamano;
+    }
+
+    // 2. Si no tiene AxB (ej. "HIDROMASAJE NORUEGA ISLA 156 BLANCO-PANEL DIGITAL"), cortar antes de acabado/color/accesorios
+    const corte = limpia.search(
+        /\b(BRILLANTE|MATE|SATINADO|BLANCO|MARFIL|NEGRO|GRIS|GRANITO|NATURAL|PERLA|CHAMPANA|CHAMPAÑA|GALAXIA|ARENA|BEIGE|HUESO|CREMA|OCRE|CAFE|CAFÉ|VERDE|AZUL|ROJO|TERRACOTA|FORT|BASICA|BÁSICA|NUEVA|FULL|PERF|PERFORACION|PERFORACIÓN|SIN\s+PERF|CON\s+FLAUTA)\b/
+    );
+    if (corte > 0) {
+        return limpia.slice(0, corte).replace(/[-\s]+$/g, '').trim();
+    }
+
+    return limpia;
+}
+
 interface ResumenPieza {
     key: string;
     referencia: string;
@@ -181,7 +211,14 @@ export default function IndicadoresConsumosView({ registros }: IndicadoresConsum
         >();
 
         for (const r of registrosActivos) {
-            const refLabel = r.referencia_2 ? `${r.referencia} + ${r.referencia_2}` : r.referencia;
+            const esVaciado = r.proceso === 'vaciado_ms' || r.proceso === 'vaciado_fv';
+            const ref1 = esVaciado ? normalizarReferenciaVaciado(r.referencia) : r.referencia;
+            const ref2 = r.referencia_2
+                ? esVaciado
+                    ? normalizarReferenciaVaciado(r.referencia_2)
+                    : r.referencia_2
+                : null;
+            const refLabel = ref2 ? `${ref1} + ${ref2}` : ref1;
             const key = `${r.proceso}::${refLabel}`;
             const cur = map.get(key) || {
                 referencia: refLabel,

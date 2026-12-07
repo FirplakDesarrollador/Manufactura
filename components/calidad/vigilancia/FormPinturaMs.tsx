@@ -1,9 +1,10 @@
 'use client'
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { CheckCircle2, AlertTriangle, ArrowLeft, Loader2, Save, X } from 'lucide-react';
 import InputNumero from '@/components/ui/InputNumero'
+import SelectorOperarioTH from './SelectorOperarioTH';
 
 interface FormPinturaMsProps {
     onCancel: () => void;
@@ -18,7 +19,6 @@ const CABINAS = [
 export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProps) {
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    const [paintersList, setPaintersList] = useState<string[]>([]);
 
     // Estados del formulario mapeados 1 a 1 con pv_pintura_ms
     const [cabina, setCabina] = useState<string>('');
@@ -50,28 +50,6 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
     const [puestaPunto, setPuestaPunto] = useState<boolean>(true);
 
     const [observaciones, setObservaciones] = useState<string>('');
-
-    // Cargar lista histórica de pintores únicos para el autocompletado
-    useEffect(() => {
-        const fetchPainters = async () => {
-            try {
-                const { data } = await supabase
-                    .from('pv_pintura_ms')
-                    .select('pintor')
-                    .not('pintor', 'is', null)
-                    .order('created_at', { ascending: false })
-                    .limit(50);
-                
-                if (data) {
-                    const unique = Array.from(new Set(data.map(d => d.pintor?.trim()).filter(Boolean))) as string[];
-                    setPaintersList(unique);
-                }
-            } catch (err) {
-                console.warn('No se pudo cargar la lista previa de pintores:', err);
-            }
-        };
-        fetchPainters();
-    }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -167,7 +145,7 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
     );
 
     return (
-        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-hidden animate-in fade-in duration-200">
+        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-visible animate-in fade-in duration-200">
             {/* Header del formulario */}
             <div className="pt-8 pb-4 text-center">
                 <h2 className="text-2xl sm:text-3xl font-bold text-[#324354] tracking-wider uppercase font-sans">
@@ -208,20 +186,14 @@ export default function FormPinturaMs({ onCancel, onSuccess }: FormPinturaMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Pintor
                     </label>
-                    <div className="sm:w-2/3 relative">
-                        <input
-                            type="text"
-                            list="painters-list"
+                    <div className="sm:w-2/3">
+                        <SelectorOperarioTH
                             value={pintor}
-                            onChange={(e) => setPintor(e.target.value)}
-                            placeholder="Seleccionar o escribir el pintor"
-                            className="w-full py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-400 focus:outline-none focus:ring-0"
+                            onChange={setPintor}
+                            planta="ms"
+                            placeholder="Seleccionar pintor..."
+                            required
                         />
-                        <datalist id="painters-list">
-                            {paintersList.map((p, idx) => (
-                                <option key={idx} value={p} />
-                            ))}
-                        </datalist>
                     </div>
                 </div>
 

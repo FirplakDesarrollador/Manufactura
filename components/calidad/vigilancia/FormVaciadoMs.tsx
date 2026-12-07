@@ -1,9 +1,10 @@
 'use client'
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { supabase } from '@/lib/supabase';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import InputNumero from '@/components/ui/InputNumero'
+import SelectorOperarioTH from './SelectorOperarioTH';
 
 interface FormVaciadoMsProps {
     onCancel: () => void;
@@ -27,7 +28,6 @@ const getTodayFormatted = () => {
 export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProps) {
     const [submitting, setSubmitting] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
-    const [operariosList, setOperariosList] = useState<string[]>([]);
 
     // Campos mapeados 1 a 1 con pv_vaciado_ms
     const [linea, setLinea] = useState<string>('');
@@ -73,28 +73,6 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
         const diff = ini - fin;
         return Math.round(diff * 100) / 100;
     }, [resinaInicial, resinaFinal]);
-
-    // Cargar lista histórica de operarios de vaciado para autocompletado
-    useEffect(() => {
-        const fetchOperarios = async () => {
-            try {
-                const { data } = await supabase
-                    .from('pv_vaciado_ms')
-                    .select('operador')
-                    .not('operador', 'is', null)
-                    .order('created_at', { ascending: false })
-                    .limit(60);
-
-                if (data) {
-                    const unique = Array.from(new Set(data.map(d => d.operador?.trim()).filter(Boolean))) as string[];
-                    setOperariosList(unique);
-                }
-            } catch (err) {
-                console.warn('No se pudo cargar la lista previa de operarios:', err);
-            }
-        };
-        fetchOperarios();
-    }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -195,7 +173,7 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
     );
 
     return (
-        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-hidden animate-in fade-in duration-200">
+        <div className="w-full max-w-2xl mx-auto bg-white rounded-3xl shadow-lg border border-slate-200/90 overflow-visible animate-in fade-in duration-200">
             {/* Header del formulario */}
             <div className="pt-8 pb-4 text-center">
                 <h2 className="text-2xl sm:text-3xl font-bold text-[#324354] tracking-wider uppercase font-sans">
@@ -236,20 +214,14 @@ export default function FormVaciadoMs({ onCancel, onSuccess }: FormVaciadoMsProp
                     <label className="text-xs sm:text-sm font-semibold text-slate-700 sm:w-1/3">
                         Operario
                     </label>
-                    <div className="sm:w-2/3 relative">
-                        <input
-                            type="text"
-                            list="operarios-vaciado-list"
+                    <div className="sm:w-2/3">
+                        <SelectorOperarioTH
                             value={operario}
-                            onChange={(e) => setOperario(e.target.value)}
-                            placeholder="Select..."
-                            className="w-full py-2 px-3 bg-transparent text-slate-800 text-xs sm:text-sm font-medium placeholder:text-slate-400 focus:outline-none focus:ring-0"
+                            onChange={setOperario}
+                            planta="ms"
+                            placeholder="Seleccionar operario..."
+                            required
                         />
-                        <datalist id="operarios-vaciado-list">
-                            {operariosList.map((op, idx) => (
-                                <option key={idx} value={op} />
-                            ))}
-                        </datalist>
                     </div>
                 </div>
 

@@ -7,7 +7,7 @@ export async function getOrdenesFabricacion(): Promise<OrdenFabricacion[]> {
         supabase.from('ordenes_fabricacion_fv').select('*'),
         supabase
             .from('ordenes_fabricacion_fibra')
-            .select('orden_fabricacion, fecha_entrega_lote, fecha_real_liberacion, fecha_ideal_entrega_produccion, fecha_prometida_entrega, fechas_semaforo_actualizadas')
+            .select('orden_fabricacion, molde_descripcion, fecha_entrega_lote, fecha_real_liberacion, fecha_ideal_entrega_produccion, fecha_prometida_entrega, fechas_semaforo_actualizadas')
             .eq('pendiente', true)
     ])
 
@@ -22,6 +22,8 @@ export async function getOrdenesFabricacion(): Promise<OrdenFabricacion[]> {
         const fechas = mapaFechas.get(String(o.orden_fabricacion).trim())
         return {
             ...o,
+            // Sin producto en las tablas de productos (p. ej. la masilla): la descripción que trae SAP (07/12/2026)
+            producto_descripcion: o.producto_descripcion || fechas?.molde_descripcion || null,
             fecha_entrega_lote: fechas?.fecha_entrega_lote || o.fecha_entrega_lote || null,
             fecha_real_liberacion: fechas?.fecha_real_liberacion || o.fecha_real_liberacion || null,
             fecha_ideal_entrega_produccion: fechas?.fecha_ideal_entrega_produccion || o.fecha_ideal_entrega_produccion || null,

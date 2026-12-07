@@ -22,7 +22,9 @@ export interface PlantaCalidad {
     conSerial: boolean          // al registrar se escoge también el serial del molde
     moldeObligatorio: boolean   // todo registro exige el molde (RMOLD): "Referencia molde" activa y sin poder cambiarla
     inicio: string              // primer día con datos para los indicadores
-    conLinea?: boolean          // FV: al registrar se escoge la línea (L1 / L2) y se escribe el número de la orden
+    conLinea?: boolean          // FV: el registro guarda la orden de fabricación (y el histórico muestra OF, línea antigua y entrega a CEDI)
+    conOf?: boolean             // FV (03/12/2026): se registra escogiendo la OF (las de Administración del control de piso), sin línea;
+                                //   si la OF no aparece se escribe a mano y se escoge la referencia
     entregaCedi?: boolean       // FV: en el histórico se marca la pieza como entregada a CEDI
     maxFotos?: number           // FV: varias fotos por pieza (trazabilidad del empaque); sin valor = una sola foto
     // Defectos que no hacen defectuosa la pieza (MS: Opaco y los de logística)
@@ -49,7 +51,7 @@ export const PLANTAS_CALIDAD: Record<PlantaCalidadId, PlantaCalidad> = {
         tReportes: 'fv_reporte_defectos', tDefectos: 'fv_defectos', tReferencias: 'fv_referencias', vDia: 'query_fv_reporte_defectos_dia',
         plantaCriterios: 'Fv', carpetaFotos: 'fv-defectos', placeholderReferencia: 'SELECCIONAR REFERENCIA FV',
         saldos: false, conSerial: false, moldeObligatorio: false, inicio: '2026-11-24',
-        conLinea: true, entregaCedi: true, maxFotos: 5,
+        conLinea: true, conOf: true, entregaCedi: true, maxFotos: 10,
         defectosNoCuentan: []
     }
 }

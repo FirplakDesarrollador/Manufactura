@@ -16,11 +16,23 @@ import { BrokenSinkIcon } from '@/components/icons/BrokenSinkIcon'
 import { usePlantaCalidad, defectoCuenta } from '@/lib/calidad/plantaCalidad'
 import { esGaranteSP } from '@/lib/sistema-produccion/reglas'
 import { permisosCalidadRmold } from '@/lib/calidad/permisos'
+import LiveCameraModal from '@/components/mantenimiento/LiveCameraModal'
+import PhotoAnnotationEditor from '@/components/mantenimiento/PhotoAnnotationEditor'
+import { ETAPAS_FV, piezasTodasDeOf, etapasPorPieza, inspeccionesDePieza, notificarInspeccion, banerasParaEnsayo, unidadSinPiso, esUnidadSinPiso, numeroUnidadSinPiso, NOMBRE_ESTADO_FV, type EtapaFv, type DestinoFv, type PiezaFv, type InspeccionPrevia, type BaneraEnsayo } from '@/lib/calidad/inspeccionFv'
+import OrdenCard from '@/components/pintura/OrdenCard'
+import ListaOfCalidadFv from '@/components/calidad/ListaOfCalidadFv'
+import PuntosCalidadFv from '@/components/fibra/PuntosCalidadFv'
+import { getAllMoldes } from '@/lib/supabase/queries/fibra'
+import type { OrdenFabricacion, Molde } from '@/types/pintura'
+import ChecklistEnsayoFv from '@/components/calidad/ChecklistEnsayoFv'
+import { checklistVacio, puntosSinResponder, noSinCorreccion, noSinCorregir, type ChecklistEnsayo } from '@/lib/calidad/checklistEnsayoFv'
 
 // Registro de defectos en línea de Calidad MS y de Calidad RMOLD (misma pantalla; la ruta decide la planta).
 // RMOLD: la referencia es el tipo de molde y, opcional, el serial del molde.
 // Opción al final de la lista de moldes (RMOLD) para escribir el molde a mano
 const NO_APARECE = '✍️ No aparece – escribir a mano'
+// FV: opción al final de la lista de OF para escribir la OF a mano
+const NO_APARECE_OF = '✍️ No aparece la OF – escribir a mano'
 
 export default function CalidadMsReportPage() {
     const router = useRouter()
@@ -37,6 +49,101 @@ export default function CalidadMsReportPage() {
     const [linea, setLinea] = useState('')
     const [ordenFab, setOrdenFab] = useState('')
     const [ifiLineas, setIfiLineas] = useState<{ linea: string; ifi: number; total: number }[]>([])
+    // FV (03/12/2026): la pieza se registra escogiendo la OF (mismas OF de Administración del control de piso FV)
+    const [ofsFv, setOfsFv] = useState<{ of: string; sku: string; desc: string }[]>([])
+    const [ofManual, setOfManual] = useState(false)
+    const etiquetaOf = (o: { of: string; desc: string }) => `${o.of} · ${o.desc}`
+    // FV por etapas (03/12/2026): Inspección 1 · Acabado 1, 2 · Ensayo, 3 · Huacales. Defectos acumulativos por pieza.
+    const [etapaFv, setEtapaFv] = useState<EtapaFv>(1)
+    const [piezasOf, setPiezasOf] = useState<PiezaFv[]>([])
+    const [piezaSel, setPiezaSel] = useState('')
+    const [previas, setPrevias] = useState<InspeccionPrevia[]>([])
+    const [destinoFv, setDestinoFv] = useState<DestinoFv>('Continua')
+    // Inspección 2 · Ensayo: bañeras que vienen de la inspección 1 y el checklist del ensayo (F-P-36)
+    const [baneras, setBaneras] = useState<BaneraEnsayo[]>([])
+    const [baneraSel, setBaneraSel] = useState('')
+    const [checklist, setChecklist] = useState<ChecklistEnsayo>(checklistVacio())
+    const cargarBaneras = useCallback(() => { banerasParaEnsayo().then(setBaneras).catch(() => setBaneras([])) }, [])
+    useEffect(() => { if (planta.conOf && etapaFv === 2) cargarBaneras() }, [planta.conOf, etapaFv, cargarBaneras])
+    const elegirBanera = (clave: string) => {
+        setBaneraSel(clave)
+        const b = baneras.find(x => x.clave === clave)
+        if (!b) return
+        setOfManual(false)
+        setOrdenFab(b.of)
+        setPiezaSel(b.registrer)
+        const o = ofsFv.find(x => x.of === b.of)
+        const prod = (o && (products.find(p => (p as { sku?: string }).sku === o.sku))) || (b.producto_id != null ? products.find(p => p.id === b.producto_id) : null)
+        setSelectedProduct(prod ? prod.id.toString() : b.producto_id != null ? String(b.producto_id) : '')
+        setClaveSelect(k => k + 1)
+        setChecklist({ ...checklistVacio(), responsable_ensayo: user?.email ? (user.email.split('@')[0]) : '' })
+    }
+    const [cargandoPiezas, setCargandoPiezas] = useState(false)
+    // Unidades de la OF (05/12/2026): TODAS las piezas de la OF en el control de piso, cada una con su revisión de Calidad.
+    // Los defectos siempre quedan en UNA unidad: la pieza (registrer) o, si la OF no tiene piezas en el control de piso,
+    // "Unidad N de M" (registrer OF-<of>-U<n>). Solo se notifica el control de piso si la pieza está en el proceso de la etapa.
+    const [etapasUnidades, setEtapasUnidades] = useState<Map<string, number[]>>(new Map())
+    const [ordenFv, setOrdenFv] = useState<OrdenFabricacion | null>(null)
+    const [moldesFv, setMoldesFv] = useState<Molde[]>([])
+    const [cantManual, setCantManual] = useState(1)
+    const [versionUnidades, setVersionUnidades] = useState(0)
+    const piezaObj = piezasOf.find(p => p.registrer === piezaSel) || null
+    const notificaPiso = !!piezaObj && ETAPAS_FV[etapaFv].estados.includes(piezaObj.estado)
+    const sinPiso = planta.conOf && !!ordenFab.trim() && !cargandoPiezas && (ofManual || piezasOf.length === 0)
+    const totalUnidadesSinPiso = Math.max(1, Math.min(50, ofManual ? cantManual : Number(ordenFv?.cantidad || 0) || 1))
+    const normD = (t: string) => t.replace(/^\s*\d+\.\s*/, '').trim().toLowerCase()
+    // Defecto → etapa donde ya se marcó (para mostrarlo bloqueado en la rejilla)
+    const marcadosAntes = new Map<string, string>()
+    previas.forEach(p => p.defectos.forEach(d => { if (!marcadosAntes.has(normD(d))) marcadosAntes.set(normD(d), p.etapa ? `Insp. ${p.etapa}` : 'registro anterior') }))
+    useEffect(() => { setDestinoFv(ETAPAS_FV[etapaFv].destinos[0].id) }, [etapaFv])
+    useEffect(() => {
+        if (!planta.conOf || ofManual || !ordenFab.trim()) { setPiezasOf([]); setOrdenFv(null); setPiezaSel(prev => (esUnidadSinPiso(prev) && !!ordenFab.trim() && prev.startsWith(`OF-${ordenFab.trim()}-U`) ? prev : '')); return }
+        if (etapaFv === 2 && baneraSel && baneras.find(b => b.clave === baneraSel)?.of !== ordenFab.trim()) setBaneraSel('')
+        let vivo = true
+        setCargandoPiezas(true)
+        piezasTodasDeOf(ordenFab.trim()).then(l => {
+            if (!vivo) return
+            setPiezasOf(l)
+            // Se conserva la unidad escogida si es de esta OF; con una sola pieza en el proceso de la etapa, queda escogida
+            const enProceso = l.filter(p => ETAPAS_FV[etapaFv].estados.includes(p.estado))
+            setPiezaSel(prev => (l.some(p => p.registrer === prev) || (esUnidadSinPiso(prev) && prev.startsWith(`OF-${ordenFab.trim()}-U`)) ? prev : enProceso.length === 1 && l.length === 1 ? enProceso[0].registrer : ''))
+        }).catch(() => { if (vivo) setPiezasOf([]) }).finally(() => { if (vivo) setCargandoPiezas(false) })
+        supabase.from('ordenes_fabricacion_fv').select('*').eq('orden_fabricacion', ordenFab.trim()).limit(1).maybeSingle()
+            .then(({ data }) => { if (vivo) setOrdenFv((data as OrdenFabricacion | null) || null) })
+        return () => { vivo = false }
+    }, [planta.conOf, ofManual, ordenFab, etapaFv, versionUnidades])
+    // Moldes (para la tarjeta de la OF), una vez
+    useEffect(() => { if (planta.conOf) getAllMoldes().then(setMoldesFv).catch(() => setMoldesFv([])) }, [planta.conOf])
+    // Revisión de Calidad (1·2·3) de cada unidad de la OF
+    useEffect(() => {
+        if (!planta.conOf || !ordenFab.trim()) { setEtapasUnidades(new Map()); return }
+        const ids = piezasOf.length ? piezasOf.map(p => p.registrer) : Array.from({ length: totalUnidadesSinPiso }, (_, i) => unidadSinPiso(ordenFab.trim(), i + 1))
+        let vivo = true
+        const t = setTimeout(() => { etapasPorPieza(ids).then(m => { if (vivo) setEtapasUnidades(m) }).catch(() => { if (vivo) setEtapasUnidades(new Map()) }) }, ofManual ? 500 : 0)
+        return () => { vivo = false; clearTimeout(t) }
+    }, [planta.conOf, ordenFab, piezasOf, totalUnidadesSinPiso, ofManual, versionUnidades])
+    // Inspecciones anteriores: de la pieza escogida; si la OF no tiene piezas en el proceso (o se escribió a mano), las de la OF
+    useEffect(() => {
+        if (!planta.conOf || !piezaSel) { setPrevias([]); return }
+        let vivo = true
+        const t = setTimeout(() => {
+            inspeccionesDePieza(piezaSel, ordenFab.trim()).then(l => { if (vivo) setPrevias(l) }).catch(e => { if (vivo) { setPrevias([]); alert(e.message) } })
+        }, ofManual ? 500 : 0)   // OF escrita a mano: espera a que termine de escribir
+        return () => { vivo = false; clearTimeout(t) }
+    }, [planta.conOf, piezaSel, ordenFab, ofManual])
+    // FV: escoger la OF (desde las tarjetas o el buscador de arriba). La referencia sale por SKU (o descripción); si no
+    // está en la lista de FV, se escoge en el panel (la OF NO pasa a "escrita a mano": sus piezas sí están en el piso)
+    const elegirOfFv = (of: string, desc = '', sku = '') => {
+        const o = ofsFv.find(x => x.of === of) || { of, sku, desc }
+        setOfManual(false); setPiezaSel(''); setSelectedDefects({}); setOrdenFab(o.of)
+        const prod = products.find(p => (p as { sku?: string }).sku === o.sku) || products.find(p => p.Referencia.trim().toLowerCase() === String(o.desc || '').trim().toLowerCase())
+        setSelectedProduct(prod ? prod.id.toString() : '')
+        setClaveSelect(k => k + 1)
+    }
+    const volverAListaFv = () => {
+        setOrdenFab(''); setOfManual(false); setPiezaSel(''); setSelectedProduct(''); setSelectedDefects({}); setPrevias([])
+        setClaveSelect(k => k + 1)
+    }
     const buscarOrdenFv = async (of: string) => {
         const t = of.trim()
         if (!planta.conLinea || !t) return
@@ -85,6 +192,15 @@ export default function CalidadMsReportPage() {
 
     const [selectedProduct, setSelectedProduct] = useState<string>('')
     const [selectedDefects, setSelectedDefects] = useState<Record<number, boolean>>({})
+    // FV: OF que llega sin referencia (p. ej. desde "Inspeccionar" del control de piso): se toma por SKU / descripción
+    useEffect(() => {
+        if (!planta.conOf || ofManual || !ordenFab.trim() || selectedProduct || !products.length || !ofsFv.length) return
+        const o = ofsFv.find(x => x.of === ordenFab.trim())
+        if (!o) return
+        const prod = products.find(p => (p as { sku?: string }).sku === o.sku) || products.find(p => p.Referencia.trim().toLowerCase() === String(o.desc || '').trim().toLowerCase())
+        if (prod) setSelectedProduct(prod.id.toString())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [planta.conOf, ofManual, ordenFab, products, ofsFv])
 
     const [photoFile, setPhotoFile] = useState<File | null>(null)
     // FV: varias fotos por pieza (hasta planta.maxFotos) en una ventana antes de guardar
@@ -92,6 +208,11 @@ export default function CalidadMsReportPage() {
     const [ventanaFotos, setVentanaFotos] = useState(false)
     const moldeRefFotos = useRef<string | undefined>(undefined)
     const camaraVariasRef = useRef<HTMLInputElement>(null)
+    // FV (03/12/2026): "Tomar foto" abre la cámara (también en el computador) y cada foto se puede marcar como en las tarjetas TPM
+    const [camaraFv, setCamaraFv] = useState(false)
+    const [anotandoFoto, setAnotandoFoto] = useState<number | null>(null)
+    const aArchivo = async (dataUrl: string, nombre: string) => { const b = await (await fetch(dataUrl)).blob(); return new File([b], nombre, { type: b.type || 'image/jpeg' }) }
+    const urlFoto = (f: File) => URL.createObjectURL(f)
     const adjuntarVariasRef = useRef<HTMLInputElement>(null)
     const agregarFotos = (lista: FileList | null) => {
         if (!lista) return
@@ -153,6 +274,11 @@ export default function CalidadMsReportPage() {
         ])
 
         if (productsRes.data) setProducts(productsRes.data)
+        if (planta.conOf) {
+            const { data: ofs } = await supabase.from('ordenes_fabricacion_fv').select('orden_fabricacion, producto_sku, producto_descripcion').order('orden_fabricacion', { ascending: false })
+            setOfsFv(((ofs || []) as { orden_fabricacion: string; producto_sku: string | null; producto_descripcion: string | null }[])
+                .map(o => ({ of: String(o.orden_fabricacion), sku: o.producto_sku || '', desc: o.producto_descripcion || '' })))
+        }
         if (defectsRes.data) setDefects(defectsRes.data)
         if (reportsRes.data) {
             setTodaysReports(reportsRes.data)
@@ -171,7 +297,7 @@ export default function CalidadMsReportPage() {
             // Saldos y destrucciones del día (mismo criterio de la pantalla de Saldos)
             const saldos = reportsRes.data.filter(r => /saldo|destrucci/i.test(String(r.defectos_lista || ''))).length
             setStats({ buenos, defectuosos, total, ifi, saldos })
-            if (planta.conLinea) {
+            if (planta.conLinea && !planta.conOf) {
                 const ids = reportsRes.data.map(r => r.id).filter(Boolean)
                 const { data: lineas } = ids.length ? await supabase.from(planta.tReportes).select('id, linea').in('id', ids) : { data: [] }
                 const lineaDe = new Map(((lineas || []) as { id: number; linea: string | null }[]).map(x => [x.id, x.linea || '']))
@@ -197,6 +323,10 @@ export default function CalidadMsReportPage() {
                 if (params.get('settings') === 'true') {
                     setIsSettingsOpen(true)
                 }
+                const et = Number(params.get('etapa'))
+                if (et === 1 || et === 2 || et === 3) setEtapaFv(et as EtapaFv)
+                if (params.get('of')) { setOrdenFab(String(params.get('of'))); setClaveSelect(k => k + 1) }
+                if (params.get('pieza')) setPiezaSel(String(params.get('pieza')))
             }
         }
         void load()
@@ -224,7 +354,7 @@ export default function CalidadMsReportPage() {
     const executeSave = async (fileToUpload: File | null = photoFile, moldeRef?: string, variasFotos: File[] = []) => {
         if (!selectedProduct && !moldeManual) return
         
-        const selectedDefectsList = defects.filter(d => selectedDefects[d.id])
+        const selectedDefectsList = defects.filter(d => selectedDefects[d.id] && !marcadosAntes.has(normD(d.defecto || d.Defecto || d.nombre || d.Nombre || '')))
         const selectedDefectNames = selectedDefectsList.map(d => ({ 
             id: d.id, 
             defecto: d.defecto || d.Defecto || d.nombre || d.Nombre 
@@ -268,7 +398,10 @@ export default function CalidadMsReportPage() {
             ...(fotoUrl ? { fotoUrl } : {}),
             ...(fotosUrls.length ? { fotos: fotosUrls } : {}),
             // FV: línea y número de la orden
-            ...(planta.conLinea ? { linea, orden_fabricacion: ordenFab.trim() || null } : {}),
+            ...(planta.conLinea ? { linea: planta.conOf ? null : linea, orden_fabricacion: ordenFab.trim() || null } : {}),
+            // FV por etapas: etapa, pieza, destino y serial del molde
+            ...(planta.conOf ? { etapa: etapaFv, registrer: piezaSel || null, destino: notificaPiso ? destinoFv : null, molde_serial: piezaObj?.molde_serial || (esUnidadSinPiso(piezaSel) ? `Unidad ${numeroUnidadSinPiso(piezaSel)}` : null) } : {}),
+            ...(planta.conOf && etapaFv === 2 ? { checklist } : {}),
             ...(moldeRef ? { Molde: moldeRef } : {}),
             // RMOLD: serial del molde revisado (opcional)
             ...(planta.conSerial && selectedMolde && !escrito ? { Molde: moldesTipo.find(m => String(m.id) === selectedMolde)?.serial ?? moldeRef, molde_id: parseInt(selectedMolde) } : {}),
@@ -276,28 +409,48 @@ export default function CalidadMsReportPage() {
             ...(escrito ? { Molde: serialEscrito.trim(), molde_id: null, molde_manual: moldeManual ? nombreManual.trim() : null, molde_escrito: true } : {})
         }
 
-        const { error } = await supabase.from(planta.tReportes).insert(reportData)
+        // Sin .single(): si la base guarda la fila pero no la devuelve (permiso de lectura), no es un error
+        const { data: filasInsertadas, error } = await supabase.from(planta.tReportes).insert(reportData).select('id')
+        const insertado = (filasInsertadas as { id: number }[] | null)?.[0] || null
+        if (!error && planta.conOf && piezaSel && notificaPiso) {
+            try {
+                await notificarInspeccion(piezaSel, user?.email || '', etapaFv, destinoFv, ordenFab.trim())
+            } catch (e: any) {
+                if (insertado?.id) await supabase.from(planta.tReportes).delete().eq('id', insertado.id)
+                setIsUploading(false)
+                alert(`No se pudo notificar la pieza en el control de piso: ${e?.message || e}\n\nLa inspección no se guardó; intente de nuevo.`)
+                return
+            }
+        }
         
         setIsUploading(false)
         
         if (error) {
-            console.error('Error saving report:', error)
+            console.error('Error saving report:', error.message, error.code, error.details, error.hint)
             // Mensaje con la causa real (p. ej. una columna nueva que falta crear en la base)
             const falta = /molde_manual|molde_escrito/.test(error.message || '') ? '\n\nFalta ejecutar rmold_molde_manual.sql en Supabase.'
+                : /checklist/.test(error.message || '') ? '\n\nFalta ejecutar calidad_fv_checklist_ensayo.sql en Supabase.'
+                : /etapa|registrer|destino|molde_serial/.test(error.message || '') ? '\n\nFalta ejecutar calidad_fv_inspecciones.sql en Supabase.'
                 : /linea|orden_fabricacion|entrega_cedi|fotos/.test(error.message || '') ? '\n\nFalta ejecutar calidad_fv.sql en Supabase.' : ''
             alert(`Error al guardar el reporte: ${error.message}${falta}`)
         } else {
             setLoading(true)
             await fetchData()
             setSelectedDefects({})
-            setSelectedProduct('')
+            if (!planta.conOf) setSelectedProduct('')
             setSelectedMolde('')
             setMoldesTipo([])
             setPhotoFile(null)
             setFotosVarias([])
             setVentanaFotos(false)
             limpiarManual()
-            setOrdenFab('')
+            if (!planta.conOf) { setOrdenFab(''); setOfManual(false) }
+            setPiezaSel('')
+            setPrevias([])
+            setBaneraSel('')
+            setChecklist(checklistVacio())
+            if (planta.conOf && etapaFv === 2) cargarBaneras()
+            setVersionUnidades(v => v + 1)
         }
     }
 
@@ -311,10 +464,35 @@ export default function CalidadMsReportPage() {
             return
         }
         if (!selectedProduct && !moldeManual) {
-            alert('Por favor selecciona un producto')
+            alert(planta.conOf ? 'Escoja la referencia del producto de esta OF.' : 'Por favor selecciona un producto')
             return
         }
-        if (planta.conLinea && !linea) {
+        if (planta.conOf && !ordenFab.trim()) {
+            alert(ofManual ? 'Escriba el número de la orden de fabricación.' : 'Seleccione la orden de fabricación (OF).')
+            return
+        }
+        if (planta.conOf && etapaFv === 3) {
+            const ens = previas.filter(p => p.etapa === 2 && p.noSinCorregir.length)
+            if (ens.length) { alert(`Esta bañera no puede pasar a la Inspección 3: el ensayo (Inspección 2) dejó punto(s) en NO sin corregir: ${ens.flatMap(p => p.noSinCorregir).join(' · ')}.\n\nDebe ir a Reparación y volver a ensayarse.`); return }
+        }
+        if (planta.conOf && etapaFv === 2) {
+            const faltan = puntosSinResponder(checklist)
+            if (faltan.length) { alert(`Faltan ${faltan.length} punto(s) del checklist del ensayo por responder (SI, NO o N.A.), p. ej. ${faltan.slice(0, 3).map(p => p.id).join(', ')}.`); return }
+            const sinCorr = noSinCorreccion(checklist)
+            if (sinCorr.length) { alert(`Indique si se corrigió el problema en los puntos en NO: ${sinCorr.map(p => p.id).join(', ')}.`); return }
+            const pendientes = noSinCorregir(checklist)
+            if (pendientes.length && destinoFv === 'Guacales') { alert(`La bañera tiene ${pendientes.length} punto(s) en NO sin corregir (${pendientes.map(p => p.id).join(', ')}): no puede pasar a la Inspección 3.\n\nEnvíela a Reparación o a Destrucción.`); return }
+            if (!checklist.hora_inicial || !checklist.hora_final) { alert('Escriba la hora inicial y la hora final del ensayo.'); return }
+        }
+        if (planta.conOf) {
+            if (cargandoPiezas) { alert('Cargando las unidades de la OF, espere un momento.'); return }
+            // Los defectos son de UNA unidad, nunca generales de la OF
+            if (!piezaSel) { alert('Escoja la unidad (bañera) que está inspeccionando.'); return }
+            if (!notificaPiso && !confirm(piezaObj
+                ? `La unidad del molde ${piezaObj.molde_serial || '—'} está en ${NOMBRE_ESTADO_FV[piezaObj.estado] || piezaObj.estado} en el control de piso (no en ${ETAPAS_FV[etapaFv].proceso}).\n\nSe guarda la inspección sin mover la pieza. ¿Continuar?`
+                : `La OF ${ordenFab} no tiene piezas en el control de piso: la inspección queda en la Unidad ${numeroUnidadSinPiso(piezaSel)} sin notificar el control de piso. ¿Continuar?`)) return
+        }
+        if (planta.conLinea && !planta.conOf && !linea) {
             alert('Seleccione la línea (L1 o L2).')
             return
         }
@@ -435,7 +613,39 @@ export default function CalidadMsReportPage() {
                     {/* Left: Product Selector & Save button (oculto si el usuario solo ve Hora a hora) */}
                     {soloHoraAHora ? <div /> : (
                     <div className="flex items-center gap-2 sm:gap-3 w-full sm:w-auto sm:flex-1 min-w-0 sm:min-w-min min-[1200px]:max-w-[520px] 2xl:max-w-[600px]">
-                        {planta.conSerial && moldeManual ? (
+                        {planta.conOf ? (ofManual ? (
+                            // OF escrita a mano (no aparece en la lista): número de la OF + referencia del producto
+                            <div className="flex-1 min-w-[160px] flex items-center gap-1">
+                                <input value={ordenFab} onChange={e => setOrdenFab(e.target.value)} placeholder="N.º OF" inputMode="numeric" autoFocus
+                                    title="Número de la orden de fabricación escrito a mano"
+                                    className="h-7 w-[92px] shrink-0 bg-amber-50 border border-amber-400 rounded px-2 text-[#254153] font-bold text-[11px] outline-none focus:ring-2 focus:ring-amber-200" />
+                                <div className="flex-1 min-w-[120px] [contain:inline-size]">
+                                    <SearchableSelect key={`ref-${claveSelect}`} name="producto" options={products.map(p => p.Referencia)} placeholder="REFERENCIA DEL PRODUCTO"
+                                        defaultValue={products.find(p => p.id.toString() === selectedProduct)?.Referencia || ''}
+                                        onValueChange={val => { const p = products.find(x => x.Referencia === val); setSelectedProduct(p ? p.id.toString() : '') }}
+                                        className="w-full h-7 bg-white border border-gray-300 rounded px-2.5 text-[#254153] font-bold text-[11px] focus:border-[#254153] outline-none transition-all flex items-center" />
+                                </div>
+                                <button type="button" onClick={() => { setOfManual(false); setOrdenFab(''); setSelectedProduct(''); setClaveSelect(k => k + 1) }} title="Volver a la lista de OF"
+                                    className="h-7 px-1.5 rounded border border-gray-300 bg-white text-gray-500 hover:text-[#254153] text-[11px] font-bold shrink-0">✕</button>
+                            </div>
+                        ) : (
+                            <div className="flex-1 min-w-[160px] [contain:inline-size]">
+                                <SearchableSelect
+                                    key={`of-${claveSelect}`}
+                                    name="orden"
+                                    options={[...ofsFv.map(etiquetaOf), NO_APARECE_OF]}
+                                    placeholder="BUSCAR ORDEN DE FABRICACIÓN (OF)"
+                                    defaultValue={(() => { const o = ofsFv.find(x => x.of === ordenFab); return o ? etiquetaOf(o) : '' })()}
+                                    onValueChange={(val) => {
+                                        if (val === NO_APARECE_OF) { setOfManual(true); setOrdenFab(''); setSelectedProduct(''); return }
+                                        const o = ofsFv.find(x => etiquetaOf(x) === val)
+                                        if (!o) { volverAListaFv(); return }
+                                        elegirOfFv(o.of, o.desc, o.sku)
+                                    }}
+                                    className="w-full h-7 bg-white border border-gray-300 rounded px-2.5 text-[#254153] font-bold text-[11px] focus:border-[#254153] outline-none transition-all flex items-center"
+                                />
+                            </div>
+                        )) : planta.conSerial && moldeManual ? (
                             <div className="flex-1 min-w-[160px] flex items-center gap-1">
                                 <input value={nombreManual} onChange={e => setNombreManual(e.target.value)} placeholder="Nombre del molde (escrito)" autoFocus
                                     title="El molde no aparece o está mal marcado: escriba su nombre"
@@ -472,7 +682,7 @@ export default function CalidadMsReportPage() {
                             />
                         </div>
                         )}
-                        {planta.conLinea && (<>
+                        {planta.conLinea && !planta.conOf && (<>
                             <select value={linea} onChange={e => setLinea(e.target.value)} title="Línea (obligatoria)"
                                 className={`h-7 w-[70px] shrink-0 bg-white border rounded px-1.5 text-[#254153] font-bold text-[11px] outline-none ${linea ? 'border-gray-300' : 'border-amber-400'}`}>
                                 <option value="">Línea…</option>
@@ -589,6 +799,149 @@ export default function CalidadMsReportPage() {
             {/* Grid */}
             {!soloHoraAHora && (
             <main className="flex-1 w-full bg-white p-4">
+                {planta.conOf && (
+                    <div className="mb-3 flex flex-col gap-2">
+                        {/* 1. Primero la inspección (05/12/2026) */}
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex rounded-lg overflow-hidden border-2 border-[#324354]">
+                                {([1, 2, 3] as EtapaFv[]).map(e => (
+                                    <button key={e} type="button" onClick={() => { setEtapaFv(e); setPiezaSel('') }}
+                                        className={`h-9 px-3 sm:px-4 text-[11px] sm:text-xs font-black whitespace-nowrap ${etapaFv === e ? 'bg-[#324354] text-white' : 'bg-white text-[#324354] hover:bg-slate-100'}`}>
+                                        {ETAPAS_FV[e].nombre}
+                                    </button>
+                                ))}
+                            </div>
+                            {(ordenFab.trim() || ofManual) && (
+                                <button type="button" onClick={volverAListaFv}
+                                    className="h-9 px-3 rounded-lg border border-[#324354] bg-white text-[#324354] text-xs font-bold hover:bg-[#F6F3EE]">← Volver a las órdenes</button>
+                            )}
+                        </div>
+
+                        {/* 2. Sin OF escogida: las tarjetas de las OF (como en Administración del control de piso) */}
+                        {!ordenFab.trim() && !ofManual ? (
+                            <ListaOfCalidadFv etapa={etapaFv} version={versionUnidades}
+                                onElegir={o => elegirOfFv(String(o.orden_fabricacion), o.producto_descripcion || '', o.producto_sku || '')}
+                                onManual={() => { setOfManual(true); setOrdenFab(''); setSelectedProduct(''); setPiezaSel(''); setClaveSelect(k => k + 1) }} />
+                        ) : (
+                            <div className="rounded-xl border border-[#e2ded5] bg-[#F6F3EE] p-2.5 flex flex-col gap-2">
+                                {ofManual && !ordenFab.trim() && <p className="text-[11px] font-bold text-amber-800">Escriba arriba el número de la OF y escoja la referencia del producto.</p>}
+                                {!ofManual && ordenFv && (
+                                    <div className="rounded-lg overflow-hidden border-2 border-gray-300 bg-white [&>button]:border-0 [&>button]:rounded-none [&>button]:ring-0 [&>button]:shadow-none">
+                                        <OrdenCard planta="fv" resaltarSku orden={ordenFv} isActive={false} onClick={() => {}} moldes={moldesFv} />
+                                    </div>
+                                )}
+                                {/* La referencia de la OF no está en la lista de FV: se escoge aquí */}
+                                {!ofManual && ordenFab.trim() && !selectedProduct && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <span className="text-[11px] font-black text-amber-800">La referencia de esta OF no está en la lista de FV: escójala</span>
+                                        <div className="w-[320px] max-w-full [contain:inline-size]">
+                                            <SearchableSelect key={`refof-${claveSelect}`} name="producto-of" options={products.map(p => p.Referencia)} placeholder="REFERENCIA DEL PRODUCTO"
+                                                defaultValue="" onValueChange={val => { const p = products.find(x => x.Referencia === val); setSelectedProduct(p ? p.id.toString() : '') }}
+                                                className="w-full h-8 bg-white border border-amber-400 rounded px-2.5 text-[#254153] font-bold text-[11px] outline-none flex items-center" />
+                                        </div>
+                                    </div>
+                                )}
+                                {ordenFab.trim() && (
+                                    <>
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <span className="text-[11px] font-black uppercase text-[#324354]">
+                                                {cargandoPiezas ? 'Cargando unidades…' : sinPiso ? 'Escoja la unidad (la OF no tiene piezas en el control de piso)' : `Escoja la unidad que va a inspeccionar (${piezasOf.length})`}
+                                            </span>
+                                            {sinPiso && ofManual && (
+                                                <label className="flex items-center gap-1 text-[11px] font-bold text-slate-600">Cantidad de la OF
+                                                    <input type="number" min={1} max={50} value={cantManual} onChange={e => setCantManual(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                                                        className="h-7 w-16 bg-white border border-gray-300 rounded px-2 text-[11px] font-bold text-[#254153]" />
+                                                </label>
+                                            )}
+                                            <span className="text-[10px] text-slate-500 font-semibold">Amarillo = pendiente de la {ETAPAS_FV[etapaFv].corto} · puntos 1·2·3 = inspecciones registradas (verde) o pendientes (gris).</span>
+                                        </div>
+                                        {!cargandoPiezas && (
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-1.5">
+                                                {(sinPiso
+                                                    ? Array.from({ length: totalUnidadesSinPiso }, (_, i) => ({ id: unidadSinPiso(ordenFab.trim(), i + 1), titulo: `Unidad ${i + 1} de ${totalUnidadesSinPiso}`, sub: 'Sin control de piso', enProceso: true }))
+                                                    : piezasOf.map((p, i) => ({ id: p.registrer, titulo: `Unidad ${i + 1} · Molde ${p.molde_serial || '—'}`, sub: NOMBRE_ESTADO_FV[p.estado] || p.estado, enProceso: ETAPAS_FV[etapaFv].estados.includes(p.estado) }))
+                                                ).map(u => {
+                                                    const sel = piezaSel === u.id
+                                                    const hechas = etapasUnidades.get(u.id)
+                                                    const yaEtapa = !!hechas?.includes(etapaFv)
+                                                    const pendiente = u.enProceso && !yaEtapa
+                                                    return (
+                                                        <button key={u.id} type="button" onClick={() => setPiezaSel(sel ? '' : u.id)}
+                                                            title={sinPiso ? 'Unidad sin control de piso: se guarda la inspección sin notificar el piso' : u.enProceso ? `Está en ${ETAPAS_FV[etapaFv].proceso}: al guardar se notifica el control de piso` : 'No está en el proceso de esta inspección: se guarda la inspección sin moverla'}
+                                                            className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border-2 text-left transition-colors ${sel ? 'bg-[#324354] border-[#324354] text-white ring-2 ring-[#deb841]' : pendiente ? 'bg-[#deb841]/15 border-[#deb841] text-[#324354] hover:bg-[#deb841]/25' : 'bg-white border-[#e2ded5] text-slate-500 hover:bg-slate-50'}`}>
+                                                            <span className="flex-1 min-w-0">
+                                                                <span className="block text-[12px] font-black truncate">{u.titulo}</span>
+                                                                <span className={`block text-[10px] font-bold truncate ${sel ? 'text-white/80' : pendiente ? 'text-[#7a5f0e]' : 'text-slate-400'}`}>
+                                                                    {u.sub}{yaEtapa ? ` · ya tiene la ${ETAPAS_FV[etapaFv].corto}` : pendiente ? ` · pendiente de la ${ETAPAS_FV[etapaFv].corto}` : ''}
+                                                                </span>
+                                                            </span>
+                                                            <PuntosCalidadFv etapas={hechas} />
+                                                        </button>
+                                                    )
+                                                })}
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        )}
+
+                        {/* 3. Unidad escogida: franja fija con lo que se está registrando */}
+                        {piezaSel && (
+                            <div className="sticky top-[88px] z-30 rounded-xl border-2 border-[#324354] bg-white shadow-md p-2.5 flex flex-wrap items-center gap-2">
+                                <span className="text-[10px] font-black uppercase bg-[#324354] text-white px-2 py-1 rounded-md">Registrando</span>
+                                <span className="text-sm font-black text-[#324354] min-w-0">
+                                    {ETAPAS_FV[etapaFv].nombre} · OF {ordenFab}{' · '}
+                                    {piezaObj ? `Unidad ${piezasOf.indexOf(piezaObj) + 1} · Molde ${piezaObj.molde_serial || '—'}` : esUnidadSinPiso(piezaSel) ? `Unidad ${numeroUnidadSinPiso(piezaSel)} (sin control de piso)` : piezaSel}
+                                </span>
+                                {notificaPiso ? (
+                                    <select value={destinoFv} onChange={e => setDestinoFv(e.target.value as DestinoFv)}
+                                        className={`h-8 bg-white border rounded-lg px-2 text-[11px] font-black outline-none ${destinoFv === 'Reparacion' ? 'border-orange-400 text-orange-700' : destinoFv === 'Destruccion' ? 'border-red-400 text-red-700' : 'border-gray-300 text-[#254153]'}`}
+                                        title="Lo que pasa con la pieza al guardar la inspección">
+                                        {ETAPAS_FV[etapaFv].destinos.map(d => {
+                                            const bloqueado = etapaFv === 2 && d.id === 'Guacales' && noSinCorregir(checklist).length > 0
+                                            return <option key={d.id} value={d.id} disabled={bloqueado}>{d.label}{bloqueado ? ' (no: hay NO sin corregir)' : ''}</option>
+                                        })}
+                                    </select>
+                                ) : (
+                                    <span className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-2 py-1">
+                                        {piezaObj ? `Está en ${NOMBRE_ESTADO_FV[piezaObj.estado] || piezaObj.estado}: se guarda sin moverla en el control de piso` : 'Sin control de piso: se guarda sin notificar el piso'}
+                                    </span>
+                                )}
+                                <div className="ml-auto flex items-center gap-2">
+                                    <button type="button" onClick={() => setPiezaSel('')}
+                                        className="h-9 px-3 rounded-lg border border-[#e2ded5] bg-white text-[#324354] text-xs font-bold hover:bg-[#F6F3EE]">Cambiar unidad</button>
+                                    <button type="button" onClick={handleSave} disabled={isUploading}
+                                        className={`h-9 px-4 rounded-lg text-white text-xs font-black uppercase tracking-wider ${isUploading ? 'bg-gray-400 cursor-not-allowed' : 'bg-[#254153] hover:bg-black'}`}>
+                                        {isUploading ? 'Guardando…' : 'Ejecutar'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                        {/* Defectos acumulados en las inspecciones anteriores de la unidad */}
+                        {piezaSel && (
+                            previas.length ? (
+                                <div className="flex flex-col gap-1 px-1">
+                                    {previas.map(p => (
+                                        <p key={p.id} className="text-[11px] text-slate-700">
+                                            <span className="font-black text-amber-800">{p.etapa ? ETAPAS_FV[p.etapa as EtapaFv]?.nombre || `Etapa ${p.etapa}` : 'Registro anterior'}</span>
+                                            <span className="text-slate-400"> · {new Date(p.created_at).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · {p.usuario}{p.destino ? ` · ${p.destino}` : ''}</span>
+                                            {': '}{p.defectos.length ? p.defectos.join(', ') : <span className="text-emerald-700 font-bold">sin defectos</span>}
+                                        </p>
+                                    ))}
+                                </div>
+                            ) : <p className="text-[11px] text-slate-500 px-1">La unidad no tiene inspecciones anteriores.</p>
+                        )}
+                    </div>
+                )}
+                {planta.conOf && etapaFv === 2 && piezaSel && (
+                    <div className="mb-3">
+                        <ChecklistEnsayoFv valor={checklist} onCambio={setChecklist} of={ordenFab.trim()}
+                            referencia={products.find(p => p.id.toString() === selectedProduct)?.Referencia} />
+                        <p className="mt-2 text-[11px] font-black uppercase text-slate-500">Defectos encontrados en el ensayo (se suman a los de la inspección 1)</p>
+                    </div>
+                )}
+                {(!planta.conOf || !!piezaSel) && (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 2xl:grid-cols-7 gap-3">
                     {defects.map((defect, index) => {
                         const defectName = defect.defecto || defect.Defecto || defect.nombre || defect.Nombre || 'Defecto'
@@ -611,10 +964,12 @@ export default function CalidadMsReportPage() {
                                 isSelected={!!selectedDefects[defect.id]}
                                 onToggle={() => handleToggleDefect(defect.id)}
                                 alarmColor={alarmColor}
+                                previo={planta.conOf ? marcadosAntes.get(normD(defectName)) : undefined}
                             />
                         )
                     })}
                 </div>
+                )}
             </main>
             )}
 
@@ -650,7 +1005,7 @@ export default function CalidadMsReportPage() {
                             <h3 className="text-lg font-black text-[#324354]">Fotos de la pieza</h3>
                             <span className="text-xs font-black text-slate-500">{fotosVarias.length} / {planta.maxFotos}</span>
                         </div>
-                        <p className="text-[11px] text-slate-500 mb-3">Tome al menos una foto (hasta {planta.maxFotos}). Son la trazabilidad del empaque.</p>
+                        <p className="text-[11px] text-slate-500 mb-3">Tome o adjunte al menos una foto (hasta {planta.maxFotos}). Con <strong>Marcar</strong> puede señalar el defecto en la foto. Son la trazabilidad del empaque.</p>
                         <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 mb-3">
                             {fotosVarias.map((f, i) => (
                                 <div key={i} className="relative aspect-square rounded-lg overflow-hidden border border-slate-300 bg-slate-100">
@@ -659,22 +1014,27 @@ export default function CalidadMsReportPage() {
                                     <span className="absolute top-1 left-1 text-[9px] font-black bg-white/90 text-[#324354] rounded px-1">{i === 0 ? '★ 1' : i + 1}</span>
                                     <button type="button" onClick={() => setFotosVarias(p => p.filter((_, k) => k !== i))} title="Quitar foto"
                                         className="absolute top-1 right-1 w-5 h-5 rounded-full bg-white/90 text-[#d14747] text-xs font-black leading-none">×</button>
+                                    <button type="button" onClick={() => setAnotandoFoto(i)} title="Marcar / señalar en la foto (lápiz, círculo, flecha, texto)"
+                                        className="absolute bottom-1 inset-x-1 h-6 rounded-md bg-[#324354]/90 hover:bg-[#324354] text-white text-[10px] font-black">✏️ Marcar</button>
                                 </div>
                             ))}
-                            {fotosVarias.length < (planta.maxFotos || 1) && (
-                                <button type="button" onClick={() => camaraVariasRef.current?.click()}
+                            {fotosVarias.length < (planta.maxFotos || 1) && (<>
+                                <button type="button" onClick={() => setCamaraFv(true)}
                                     className="aspect-square rounded-lg border-2 border-dashed border-amber-400 bg-amber-50 text-amber-800 text-[11px] font-black flex flex-col items-center justify-center gap-1 hover:bg-amber-100">
                                     <span className="text-xl leading-none">📷</span> Tomar foto
                                 </button>
-                            )}
+                                <button type="button" onClick={() => adjuntarVariasRef.current?.click()}
+                                    className="aspect-square rounded-lg border-2 border-dashed border-[#324354]/40 bg-[#F6F3EE] text-[#324354] text-[11px] font-black flex flex-col items-center justify-center gap-1 hover:bg-[#ece7df]">
+                                    <span className="text-xl leading-none">📎</span> Adjuntar
+                                </button>
+                            </>)}
                         </div>
                         <input ref={camaraVariasRef} type="file" accept="image/*" capture="environment" className="hidden"
                             onChange={e => { agregarFotos(e.target.files); e.target.value = '' }} />
                         <input ref={adjuntarVariasRef} type="file" accept="image/*" multiple className="hidden"
                             onChange={e => { agregarFotos(e.target.files); e.target.value = '' }} />
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#e2ded5]">
-                            <button type="button" onClick={() => adjuntarVariasRef.current?.click()} disabled={fotosVarias.length >= (planta.maxFotos || 1)}
-                                className="h-9 px-3 rounded-lg bg-[#324354] text-white text-xs font-bold disabled:opacity-40">Adjuntar</button>
+                            <span className="text-[11px] text-slate-500">La foto ★ 1 queda como principal.</span>
                             <div className="flex gap-2">
                                 <button type="button" onClick={() => { setVentanaFotos(false); setFotosVarias([]) }}
                                     className="h-9 px-3 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold">Cancelar</button>
@@ -687,6 +1047,24 @@ export default function CalidadMsReportPage() {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* FV: cámara en vivo para "Tomar foto" */}
+            <LiveCameraModal isOpen={camaraFv} onClose={() => setCamaraFv(false)}
+                onCapture={async (dataUrl) => {
+                    setCamaraFv(false)
+                    const f = await aArchivo(dataUrl, `foto-${Date.now()}.jpg`)
+                    setFotosVarias(prev => [...prev, f].slice(0, planta.maxFotos || 1))
+                }} />
+            {/* FV: marcar / señalar sobre la foto (mismo editor de las tarjetas TPM) */}
+            {anotandoFoto != null && fotosVarias[anotandoFoto] && (
+                <PhotoAnnotationEditor imageSrc={urlFoto(fotosVarias[anotandoFoto])} onCancel={() => setAnotandoFoto(null)}
+                    onSave={async (dataUrl) => {
+                        const i = anotandoFoto
+                        const f = await aArchivo(dataUrl, `foto-marcada-${Date.now()}.jpg`)
+                        setFotosVarias(prev => prev.map((x, k) => (k === i ? f : x)))
+                        setAnotandoFoto(null)
+                    }} />
             )}
 
             {/* Custom Modal for Molde Reference */}

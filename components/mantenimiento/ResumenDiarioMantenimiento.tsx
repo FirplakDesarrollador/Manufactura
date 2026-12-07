@@ -6,8 +6,10 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import type { ResumenDiario } from '@/lib/mantenimiento/resumenDiario';
-import { AlertTriangle, CheckCircle2, Clock, RefreshCw, Loader2, Info, ChevronDown, ChevronRight, CalendarDays, UserX, X, User } from 'lucide-react';
+import type { ResumenDiario, NovedadResumen, OrdenResumen } from '@/lib/mantenimiento/resumenDiario';
+import { AlertTriangle, CheckCircle2, Clock, RefreshCw, Loader2, Info, ChevronDown, ChevronRight, CalendarDays, UserX, X, User, MessageSquare } from 'lucide-react';
+import SelectorMultipleExcel from '@/components/ui/SelectorMultipleExcel';
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList, ReferenceLine } from 'recharts';
 
 type Fila = { fecha: string; generado_at: string; datos: ResumenDiario };
 
@@ -16,6 +18,22 @@ const pctBg = (v: number | null | undefined) => v == null ? 'bg-slate-200' : v >
 const fechaLarga = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' });
 const fechaCorta = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'short', day: 'numeric' }).replace('.', '');
 const horaDe = (v?: string | null) => (v ? v.slice(11, 16) : '');
+const LIM_SUP = 80, LIM_INF = 60;
+const C_VERDE = '#59a96a', C_AMAR = '#deb841', C_ROJO = '#d14747', C_META = '#3b8f50';
+const colorPct = (v: number | null | undefined) => (v == null ? '#cbd5e1' : v >= LIM_SUP ? C_VERDE : v >= LIM_INF ? C_AMAR : C_ROJO);
+const TipDia = ({ active, payload }: any) => {
+  if (!active || !payload?.length) return null;
+  const d = payload[0].payload;
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl shadow-md p-2.5 text-[11px] min-w-[180px] space-y-0.5">
+      <p className="font-black text-slate-800 capitalize mb-1">{d.titulo}</p>
+      <p className="flex justify-between gap-3"><span className="text-slate-600">Cumplimiento</span><span className="font-black" style={{ color: colorPct(d.valor) }}>{d.valor == null ? '—' : `${d.valor.toLocaleString('es-CO')} %`}</span></p>
+      <p className="flex justify-between gap-3"><span className="text-slate-600">A tiempo / programadas</span><span className="font-black">{d.ok} / {d.n}</span></p>
+      <p className="flex justify-between gap-3"><span className="text-slate-600">Horas ejec. / prog.</span><span className="font-black">{d.hEjec} / {d.hProg}</span></p>
+      <p className="flex justify-between gap-3"><span className="text-slate-600">Límites</span><span className="font-black">sup. {LIM_SUP} % · inf. {LIM_INF} %</span></p>
+    </div>
+  );
+};
 const ayerColombia = () => new Date(Date.now() - 5 * 3600000 - 86400000).toISOString().slice(0, 10);
 
 export default function ResumenDiarioMantenimiento() {
@@ -26,8 +44,13 @@ export default function ResumenDiarioMantenimiento() {
   const [generando, setGenerando] = useState(false);
   const [fechaGenerar, setFechaGenerar] = useState(ayerColombia());
   const [verCierres, setVerCierres] = useState(false);
-  // Filtro por técnico (lista o clic en su fila): cambia indicadores, tendencia, novedades y listas
-  const [tecnico, setTecnico] = useState<string | null>(null);
+  // Filtro por técnicos (lista tipo Excel, uno, varios o todos; o clic en su fila): cambia indicadores, tendencia, novedades y listas
+  const [tecnicosSel, setTecnicosSel] = useState<string[]>([]);
+  const filtrando = tecnicosSel.length > 0;
+  const incluye = (n?: string) => !filtrando || (!!n && tecnicosSel.includes(n));
+  const alternarTecnico = (n: string) => setTecnicosSel(p => (p.includes(n) ? p.filter(x => x !== n) : [...p, n]));
+  // Comentarios del técnico en las órdenes sin cerrar, leídos EN VIVO (el técnico puede escribirlos después del barrido de las 6:00 a. m.)
+  const [comentarios, setComentarios] = useState<Record<string, string>>({});
   const autoGenerado = React.useRef(false);
 
   const cargar = async (elegir?: string) => {
@@ -67,27 +90,64 @@ export default function ResumenDiarioMantenimiento() {
   };
 
   const base = useMemo(() => filas.find(f => f.fecha === sel)?.datos || null, [filas, sel]);
+  useEffect(() => {
+    const codigos = [...new Set((base?.noCumplidas || []).map(o => o.codigo).filter(c => !c.startsWith('#')))];
+    if (!codigos.length) { setComentarios({}); return; }
+    let vivo = true;
+    (async () => {
+      const out: Record<string, string> = {};
+      for (let i = 0; i < codigos.length; i += 150) {
+        const { data } = await supabase.from('mantenimiento_ordenes').select('codigo, comentarios_ejecucion').in('codigo', codigos.slice(i, i + 150));
+        (data || []).forEach((r: any) => { const c = String(r.comentarios_ejecucion || '').trim(); if (c) out[r.codigo] = c; });
+      }
+      if (vivo) setComentarios(out);
+    })();
+    return () => { vivo = false; };
+  }, [base]);
   const tecnicosLista = useMemo(() => [...new Set(filas.flatMap(f => f.datos.tecnicos.map(x => x.nombre)))].sort((a, b) => a.localeCompare(b, 'es')), [filas]);
-  // Con técnico elegido: sus números, sus novedades y sus órdenes
+  // Con técnicos elegidos: la suma de sus números, sus novedades y sus órdenes. Siempre con los comentarios en vivo.
   const actual = useMemo(() => {
-    if (!base || !tecnico) return base;
-    const f = base.tecnicos.find(x => x.nombre === tecnico);
+    if (!base) return base;
+    const noCumplidas: OrdenResumen[] = base.noCumplidas.map(o => ({ ...o, comentario: comentarios[o.codigo] ?? o.comentario ?? null }));
+    // Novedades: las del barrido (sin las de comentario de una foto vieja) + un comentario por orden, debajo de la novedad de su técnico
+    const novedades: NovedadResumen[] = base.novedades.filter(n => !n.comentario);
+    noCumplidas.filter(o => o.comentario).forEach(o => {
+      const nov: NovedadResumen = { nivel: 'info', tecnico: o.tecnico, codigo: o.codigo, comentario: o.comentario!, texto: `${o.codigo} · ${o.titulo}` };
+      let pos = -1; novedades.forEach((n, i) => { if (n.tecnico === o.tecnico) pos = i; });
+      if (pos >= 0) novedades.splice(pos + 1, 0, nov); else novedades.push(nov);
+    });
+    if (!filtrando) return { ...base, noCumplidas, novedades } as ResumenDiario;
+    const fs = base.tecnicos.filter(x => tecnicosSel.includes(x.nombre));
+    const suma = (k: 'programadas' | 'cumplidas' | 'noCumplidas' | 'recuperadas' | 'cierres' | 'horasProg' | 'horasEjec' | 'atrasadasAcum') => Math.round(fs.reduce((s, f) => s + (f[k] || 0), 0) * 10) / 10;
+    const prog = suma('programadas'), cumpl = suma('cumplidas');
     return {
       ...base,
       totales: {
         ...base.totales,
-        programadas: f?.programadas || 0, cumplidas: f?.cumplidas || 0, noCumplidas: f?.noCumplidas || 0, recuperadas: f?.recuperadas || 0,
-        cierres: f?.cierres || 0, horasProg: f?.horasProg || 0, horasEjec: f?.horasEjec || 0, pct: f?.pct ?? null, atrasadasAcum: f?.atrasadasAcum || 0,
+        programadas: prog, cumplidas: cumpl, noCumplidas: suma('noCumplidas'), recuperadas: suma('recuperadas'), cierres: suma('cierres'),
+        horasProg: suma('horasProg'), horasEjec: suma('horasEjec'), pct: prog ? Math.round((cumpl / prog) * 1000) / 10 : null, atrasadasAcum: suma('atrasadasAcum'),
         correctivosNuevos: NaN,
       },
-      tecnicos: base.tecnicos.filter(x => x.nombre === tecnico),
-      novedades: base.novedades.filter(n => n.tecnico === tecnico),
-      noCumplidas: base.noCumplidas.filter(o => o.tecnico === tecnico),
-      cierres: base.cierres.filter(o => o.tecnico === tecnico),
+      tecnicos: fs,
+      novedades: novedades.filter(n => incluye(n.tecnico)),
+      noCumplidas: noCumplidas.filter(o => incluye(o.tecnico)),
+      cierres: base.cierres.filter(o => incluye(o.tecnico)),
     } as ResumenDiario;
-  }, [base, tecnico]);
-  const pctDia = (d: ResumenDiario) => (tecnico ? d.tecnicos.find(x => x.nombre === tecnico)?.pct ?? null : d.totales.pct);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, tecnicosSel, comentarios]);
+  const pctDia = (d: ResumenDiario) => {
+    if (!filtrando) return d.totales.pct;
+    const fs = d.tecnicos.filter(x => tecnicosSel.includes(x.nombre));
+    const prog = fs.reduce((s, f) => s + f.programadas, 0);
+    return prog ? Math.round((fs.reduce((s, f) => s + f.cumplidas, 0) / prog) * 1000) / 10 : null;
+  };
+  const tecnicoTxt = tecnicosSel.length === 1 ? tecnicosSel[0] : `los ${tecnicosSel.length} técnicos elegidos`;
   const tendencia = useMemo(() => [...filas].slice(0, 14).reverse(), [filas]);
+  const datosGrafica = tendencia.map(f => {
+    const fs = filtrando ? f.datos.tecnicos.filter(x => tecnicosSel.includes(x.nombre)) : null;
+    const sum = (k: 'programadas' | 'cumplidas' | 'horasEjec' | 'horasProg') => Math.round((fs ? fs.reduce((s, x) => s + (x[k] || 0), 0) : (f.datos.totales[k] || 0)) * 10) / 10;
+    return { key: f.fecha, label: fechaCorta(f.fecha), titulo: fechaLarga(f.fecha), valor: pctDia(f.datos), ok: sum('cumplidas'), n: sum('programadas'), hEjec: sum('horasEjec'), hProg: sum('horasProg') };
+  });
   const t = actual?.totales;
 
   return (
@@ -103,13 +163,9 @@ export default function ResumenDiarioMantenimiento() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="flex items-center gap-1 h-8 bg-white border border-[#e2ded5] rounded-lg px-2 font-bold text-[#324354]" title="Filtrar por técnico (también con clic en su nombre)">
-              <User size={14} />
-              <select value={tecnico || ''} onChange={e => setTecnico(e.target.value || null)} className="bg-transparent outline-none text-xs font-bold max-w-[190px]">
-                <option value="">Todos los técnicos</option>
-                {tecnicosLista.map(n => <option key={n} value={n}>{n}</option>)}
-              </select>
-            </label>
+            {/* Técnicos: lista tipo Excel (uno, varios o todos); también se marcan con clic en su fila */}
+            <SelectorMultipleExcel opciones={tecnicosLista} seleccion={tecnicosSel} onSeleccion={setTecnicosSel}
+              todos="Todos los técnicos" plural="técnicos" icono={<User size={14} className="shrink-0" />} ancho="w-[220px]" />
             <label className="flex items-center gap-1 h-8 bg-[#F6F3EE] border border-[#e2ded5] rounded-lg px-2 font-bold text-[#324354]">
               <CalendarDays size={14} />
               <input type="date" value={fechaGenerar} max={new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10)}
@@ -127,22 +183,27 @@ export default function ResumenDiarioMantenimiento() {
           </div>
         </div>
 
-        {/* Tendencia de los últimos días: clic para ver ese día */}
-        {tendencia.length > 0 && (
-          <div className="flex items-end gap-1.5 overflow-x-auto pb-1">
-            {tendencia.map(f => {
-              const p = pctDia(f.datos);
-              return (
-                <button key={f.fecha} type="button" onClick={() => setSel(f.fecha)} title={`${fechaLarga(f.fecha)}: ${p ?? '—'} % cumplimiento${tecnico ? ` de ${tecnico}` : ''}`}
-                  className={`flex flex-col items-center gap-0.5 px-1.5 py-1 rounded-lg shrink-0 transition-all ${sel === f.fecha ? 'bg-[#324354]/10 ring-2 ring-[#324354]' : 'hover:bg-slate-50'}`}>
-                  <span className={`text-[10px] font-black ${pctColor(p)}`}>{p == null ? '—' : `${Math.round(p)}%`}</span>
-                  <span className="w-6 h-12 bg-slate-100 rounded flex items-end overflow-hidden">
-                    <span className={`w-full ${pctBg(p)}`} style={{ height: `${Math.max(4, p ?? 0)}%` }} />
-                  </span>
-                  <span className="text-[9px] font-bold text-slate-500 capitalize whitespace-nowrap">{fechaCorta(f.fecha)}</span>
-                </button>
-              );
-            })}
+        {/* Cumplimiento por día (mismo estilo del tablero de Indicadores): clic en una columna para ver ese día */}
+        {datosGrafica.length > 0 && (
+          <div>
+            <p className="text-xs sm:text-sm font-black text-slate-800">Cumplimiento por día{filtrando ? ` · ${tecnicoTxt}` : ''}</p>
+            <div className="h-[220px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={datosGrafica} margin={{ top: 22, right: 4, left: 54, bottom: 0 }} style={{ cursor: 'pointer' }}
+                  onClick={(e: any) => { const d = datosGrafica[Number(e?.activeIndex)]; if (d) setSel(d.key); }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={0} />
+                  <YAxis tick={{ fontSize: 9 }} width={32} domain={[0, 100]} tickFormatter={v => `${v}%`} />
+                  <Tooltip content={<TipDia />} cursor={{ fill: '#f1f5f9' }} />
+                  <ReferenceLine y={LIM_SUP} stroke={C_META} strokeDasharray="4 4" strokeWidth={1.5} label={{ value: `Sup. ${LIM_SUP}%`, position: 'left', offset: 34, fill: C_META, fontSize: 9, fontWeight: 800 }} />
+                  <ReferenceLine y={LIM_INF} stroke={C_ROJO} strokeDasharray="4 4" strokeWidth={1.5} label={{ value: `Inf. ${LIM_INF}%`, position: 'left', offset: 34, fill: C_ROJO, fontSize: 9, fontWeight: 800 }} />
+                  <Bar dataKey="valor" radius={[4, 4, 0, 0]} isAnimationActive={false} maxBarSize={48}>
+                    {datosGrafica.map(d => <Cell key={d.key} fill={colorPct(d.valor)} fillOpacity={sel && sel !== d.key ? 0.35 : 1} />)}
+                    <LabelList dataKey="valor" position="top" content={(p: any) => p.value == null ? null : <text x={p.x + p.width / 2} y={p.y - 5} textAnchor="middle" fontSize={10} fontWeight={800} fill="#334155">{Number(p.value).toFixed(1)}</text>} />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
         )}
       </section>
@@ -159,11 +220,11 @@ export default function ResumenDiarioMantenimiento() {
         <>
           <div className="flex flex-wrap items-center gap-2 px-1">
             <h3 className="text-sm font-black text-[#324354] capitalize">{fechaLarga(actual.fecha)}</h3>
-            {tecnico && (
-              <button type="button" onClick={() => setTecnico(null)} className="flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#324354] text-white text-[11px] font-bold" title="Quitar filtro">
-                {tecnico} <X size={12} />
+            {tecnicosSel.map(n => (
+              <button key={n} type="button" onClick={() => alternarTecnico(n)} className="flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#324354] text-white text-[11px] font-bold" title="Quitar de la selección">
+                {n} <X size={12} />
               </button>
-            )}
+            ))}
           </div>
           {/* KPIs del día */}
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
@@ -179,7 +240,7 @@ export default function ResumenDiarioMantenimiento() {
               { l: 'Atrasadas cerradas', v: t.recuperadas, c: 'text-sky-700', ayuda: 'Órdenes de días anteriores que se cerraron este día' },
               { l: 'Horas ejec. / prog.', v: `${t.horasEjec} / ${t.horasProg}`, c: 'text-[#324354]' },
               { l: 'Atrasadas acumuladas', v: t.atrasadasAcum, c: 'text-amber-700', ayuda: 'Órdenes abiertas con fecha hasta este día (al momento del barrido)' },
-              { l: 'Correctivos nuevos', v: Number.isNaN(t.correctivosNuevos) ? '—' : t.correctivosNuevos, c: 'text-rose-700', ayuda: tecnico ? 'Es de toda la planta (no por técnico)' : undefined },
+              { l: 'Correctivos nuevos', v: Number.isNaN(t.correctivosNuevos) ? '—' : t.correctivosNuevos, c: 'text-rose-700', ayuda: filtrando ? 'Es de toda la planta (no por técnico)' : undefined },
             ].map(k => (
               <div key={k.l} className="bg-white border border-[#e2ded5] rounded-xl px-3 py-2 shadow-2xs" title={k.ayuda}>
                 <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">{k.l}</p>
@@ -195,10 +256,15 @@ export default function ResumenDiarioMantenimiento() {
                 <AlertTriangle size={15} className="text-[#d14747]" /> Novedades ({actual.novedades.length})
               </h4>
               {actual.novedades.length === 0 ? (
-                <p className="text-xs text-slate-500 font-semibold flex items-center gap-1.5"><CheckCircle2 size={14} className="text-[#3b8f50]" /> {tecnico ? `Sin novedades de ${tecnico} este día.` : 'Sin novedades: todo lo programado se cerró.'}</p>
+                <p className="text-xs text-slate-500 font-semibold flex items-center gap-1.5"><CheckCircle2 size={14} className="text-[#3b8f50]" /> {filtrando ? `Sin novedades de ${tecnicoTxt} este día.` : 'Sin novedades: todo lo programado se cerró.'}</p>
               ) : (
                 <ul className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
-                  {actual.novedades.map((n, i) => (
+                  {actual.novedades.map((n, i) => n.comentario ? (
+                    <li key={i} className="text-[11.5px] leading-snug rounded-lg px-2.5 py-1.5 border flex gap-2 bg-sky-50 border-sky-200 text-sky-950 ml-4">
+                      <MessageSquare size={13} className="shrink-0 mt-0.5 text-sky-700" />
+                      <span><strong>Comentario de {n.tecnico}</strong> <span className="text-sky-700">({n.texto})</span>: <em>“{n.comentario}”</em></span>
+                    </li>
+                  ) : (
                     <li key={i} className={`text-[11.5px] leading-snug rounded-lg px-2.5 py-1.5 border flex gap-2 ${n.nivel === 'alta' ? 'bg-rose-50 border-rose-200 text-rose-900' : n.nivel === 'media' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
                       {n.nivel === 'info' ? <Info size={13} className="shrink-0 mt-0.5" /> : <AlertTriangle size={13} className="shrink-0 mt-0.5" />}
                       <span>{n.texto}</span>
@@ -222,8 +288,8 @@ export default function ResumenDiarioMantenimiento() {
                   </thead>
                   <tbody>
                     {(base?.tecnicos || []).map(f => (
-                      <tr key={`${f.id}-${f.nombre}`} onClick={() => setTecnico(prev => (prev === f.nombre ? null : f.nombre))} title={tecnico === f.nombre ? 'Clic para ver todos' : 'Clic para ver solo este técnico'}
-                        className={`border-b border-slate-100 cursor-pointer transition-colors ${tecnico === f.nombre ? 'bg-[#324354]/10 ring-2 ring-inset ring-[#324354]' : tecnico ? 'opacity-50 hover:opacity-100' : f.programadas && f.cierres === 0 && !f.descansa ? 'bg-rose-50/60 hover:bg-rose-100/60' : 'hover:bg-slate-50'}`}>
+                      <tr key={`${f.id}-${f.nombre}`} onClick={() => alternarTecnico(f.nombre)} title={tecnicosSel.includes(f.nombre) ? 'Clic para quitarlo de la selección' : 'Clic para agregarlo a la selección'}
+                        className={`border-b border-slate-100 cursor-pointer transition-colors ${tecnicosSel.includes(f.nombre) ? 'bg-[#324354]/10 ring-2 ring-inset ring-[#324354]' : filtrando ? 'opacity-50 hover:opacity-100' : f.programadas && f.cierres === 0 && !f.descansa ? 'bg-rose-50/60 hover:bg-rose-100/60' : 'hover:bg-slate-50'}`}>
                         <td className="px-2 py-1.5 font-bold text-slate-800 whitespace-nowrap underline decoration-dotted underline-offset-2">{f.nombre === 'Sin técnico' ? <span className="flex items-center gap-1 text-amber-700"><UserX size={12} /> Sin técnico</span> : f.nombre}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap">{f.turno ? <span className={`px-1.5 rounded font-bold ${f.descansa ? 'bg-slate-200 text-slate-600' : 'bg-sky-50 text-sky-800'}`}>{f.turno}</span> : <span className="text-slate-300">—</span>}</td>
                         <td className="px-2 py-1.5 text-right font-bold">{f.programadas || '—'}</td>
@@ -260,7 +326,8 @@ export default function ResumenDiarioMantenimiento() {
                         <td className="px-2 py-1.5 font-black text-[#324354] whitespace-nowrap">{o.codigo}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap">{o.tipo}{o.prioridad && o.tipo !== 'Preventivo' ? <span className="text-slate-400"> · {o.prioridad}</span> : null}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap font-bold">{o.tecnico}</td>
-                        <td className="px-2 py-1.5 min-w-[220px]">{o.titulo}{o.motivo && <span className="block text-[10px] text-amber-700">Motivo: {o.motivo}</span>}</td>
+                        <td className="px-2 py-1.5 min-w-[220px]">{o.titulo}{o.motivo && <span className="block text-[10px] text-amber-700">Motivo: {o.motivo}</span>}
+                          {o.comentario && <span className="mt-0.5 flex items-start gap-1 text-[10.5px] text-sky-800 bg-sky-50 border border-sky-200 rounded px-1.5 py-0.5"><MessageSquare size={11} className="shrink-0 mt-0.5" /><span><strong>Comentario del técnico:</strong> {o.comentario}</span></span>}</td>
                         <td className="px-2 py-1.5 min-w-[140px] text-slate-600">{o.maquina}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap">{o.planta}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap"><span className={`px-1.5 rounded font-bold ${o.estado === 'Incompleto' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-800'}`}>{o.estado}</span></td>

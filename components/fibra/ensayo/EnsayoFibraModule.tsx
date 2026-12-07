@@ -9,8 +9,8 @@ export default function EnsayoFibraModule({ userEmail }: { userEmail: string }) 
     return (
         <ModuloPiezasFibra
             cargarPiezas={getRegistrosParaEnsayo}
-            tituloLista="Piezas pendientes de ensayo"
-            sinPiezas="No hay piezas pendientes de ensayo"
+            tituloLista="Piezas pendientes de Inspección 2 · Ensayo"
+            sinPiezas="No hay piezas pendientes de la inspección 2 (ensayo)"
             renderPieza={p => <RegistroEnsayoCard {...p} usuarioEmail={userEmail} />}
         />
     )

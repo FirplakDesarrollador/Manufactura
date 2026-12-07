@@ -5,7 +5,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, ArrowUpDown, Filter, X } from 'lucide-react'
+import { ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, Filter, X } from 'lucide-react'
 
 export type Orden = { col: string; dir: 'asc' | 'desc' } | null
 
@@ -54,16 +54,17 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
     return (
         <>
             {/* Título + ordenar (clic: menor a mayor → mayor a menor → sin orden) y embudo para filtrar */}
-            <span className={`inline-flex items-center gap-0.5 whitespace-nowrap ${alinear === 'center' ? 'justify-center' : ''}`}>
+            <span className={`inline-flex items-center gap-0.5 ${alinear === 'center' ? 'justify-center' : ''}`}>
                 <button type="button" title={ayuda ? `${ayuda}. Clic para ordenar` : `Ordenar por ${titulo}`}
                     onClick={() => onOrden(ordenada === 'asc' ? { col, dir: 'desc' } : ordenada === 'desc' ? null : { col, dir: 'asc' })}
-                    className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider rounded px-1 py-0.5 hover:bg-slate-200/60 ${activo || ordenada ? 'text-[#324354]' : 'text-gray-400'}`}>
+                    className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider leading-tight text-left rounded px-1 py-0.5 hover:bg-white/10 ${activo || ordenada ? 'text-amber-300' : 'text-white'}`}>
                     {titulo}
-                    {ordenada === 'asc' ? <ArrowUp size={12} /> : ordenada === 'desc' ? <ArrowDown size={12} /> : <ArrowUpDown size={11} className="opacity-60" />}
+                    {/* Sin flechas cuando no está ordenada (el orden se elige en el embudo); solo indica la columna ordenada */}
+                    {ordenada === 'asc' ? <ArrowUp size={12} /> : ordenada === 'desc' ? <ArrowDown size={12} /> : null}
                 </button>
                 <button ref={btn} type="button" onClick={abrir} title={`Filtrar ${titulo}`}
-                    className={`p-0.5 rounded hover:bg-slate-200/60 ${activo ? 'text-[#324354]' : 'text-gray-400'}`}>
-                    <Filter size={11} className={activo ? 'fill-[#324354]' : 'opacity-60'} />
+                    className={`p-0.5 rounded hover:bg-white/10 shrink-0 ${activo ? 'text-amber-300' : 'text-white/70'}`}>
+                    <Filter size={11} className={activo ? 'fill-amber-300' : 'opacity-70'} />
                 </button>
             </span>
             {abierto && typeof document !== 'undefined' && createPortal(
@@ -74,9 +75,17 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
                     {ordenada && <button type="button" onClick={() => { onOrden(null); setAbierto(false) }} className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><X size={14} /> Quitar orden</button>}
                     <div className="border-t border-slate-100 my-1.5" />
                     <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar…" className="w-full h-7 px-2 mb-1.5 rounded-lg border border-slate-200 bg-slate-50 outline-none focus:ring-2 focus:ring-[#7B8E90]" />
-                    <label className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer font-bold">
-                        <input type="checkbox" className="accent-[#324354]" checked={!activo} onChange={() => onSeleccion([])} /> (Seleccionar todo)
-                    </label>
+                    {q.trim() && visibles.length > 0 ? (
+                        // Como Excel: con una búsqueda escrita, marcar solo lo que coincide (ej. "12/2026" = todo diciembre)
+                        <button type="button" onClick={() => { const v = visibles.map(x => x.valor); onSeleccion(v.length === valores.length ? [] : v) }}
+                            className="w-full text-left flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer font-bold text-[#324354]">
+                            <Filter size={12} /> Ver solo los {visibles.length} resultados de la búsqueda
+                        </button>
+                    ) : (
+                        <label className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer font-bold">
+                            <input type="checkbox" className="accent-[#324354]" checked={!activo} onChange={() => onSeleccion([])} /> (Seleccionar todo)
+                        </label>
+                    )}
                     <div className="max-h-56 overflow-y-auto">
                         {visibles.map(v => (
                             <label key={v.valor} className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer">

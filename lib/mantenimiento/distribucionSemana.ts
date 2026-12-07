@@ -28,10 +28,10 @@ export const DEFECTO_PLANTA: Record<string, HorarioDia[]> = {
   CEFI: L_V_S(h('06:00', '20:40'), h('06:00', '20:40')),
 };
 
-/** Horario de cada turno de mantenimiento */
+/** Horario de cada turno de mantenimiento (respaldo: el catálogo editable está en mant_turnos_catalogo) */
 export const HORARIO_TURNO: Record<string, string> = {
   T1: '05:30 – 12:50', T2: '07:30 – 14:50', T3: '14:50 – 22:10', T4: '22:10 – 05:30', T5: '13:20 – 20:40',
-  T6: '06:30 – 15:50', T7: '12:50 – 20:40', T8: '06:00 – 13:20', T9: '20:40 – 04:00',
+  T6: '06:30 – 15:50', T7: '12:50 – 20:10', T8: '06:00 – 13:20', T9: '20:40 – 04:00',
 };
 
 const DIA_MS = 86400000;
@@ -47,6 +47,8 @@ export type DatosSemanas = {
   turnos: Record<string, FilaTurnos[]>;
   horario: Record<string, Record<string, HorarioDia[]>>;
   ocultos: Set<number>;
+  /** horario de cada turno ('05:30 – 12:50') leído de mant_turnos_catalogo; sin tabla → HORARIO_TURNO */
+  horarioTurno: Record<string, string>;
   /** domingo de la semana en curso (de donde se copia lo que falte) */
   semanaActual: string;
 };
@@ -54,13 +56,15 @@ export type DatosSemanas = {
 /** Lee turnos, horario de plantas y técnicos quitados para las semanas indicadas (domingos). Sin tablas → vacío. */
 export async function cargarDatosSemanas(supabase: SupabaseClient, semanas: string[], semanaActual: string): Promise<DatosSemanas> {
   const todas = [...new Set([...semanas, semanaActual])];
-  const datos: DatosSemanas = { turnos: {}, horario: {}, ocultos: new Set(), semanaActual };
+  const datos: DatosSemanas = { turnos: {}, horario: {}, ocultos: new Set(), horarioTurno: { ...HORARIO_TURNO }, semanaActual };
   const t = await supabase.from('mant_turnos_semana').select('semana, tecnico_id, dias').in('semana', todas);
   if (!t.error) (t.data || []).forEach((r: any) => { (datos.turnos[r.semana] = datos.turnos[r.semana] || []).push({ tecnico_id: r.tecnico_id, dias: r.dias || [] }); });
   const hp = await supabase.from('mant_horario_plantas').select('semana, planta, dias').in('semana', todas);
   if (!hp.error) (hp.data || []).forEach((r: any) => { (datos.horario[r.semana] = datos.horario[r.semana] || {})[r.planta] = r.dias || []; });
   const o = await supabase.from('mant_turnos_orden').select('tecnico_id, oculto');
   if (!o.error) (o.data || []).forEach((r: any) => { if (r.oculto) datos.ocultos.add(r.tecnico_id); });
+  const cat = await supabase.from('mant_turnos_catalogo').select('codigo, inicio, fin');
+  if (!cat.error && cat.data?.length) datos.horarioTurno = Object.fromEntries(cat.data.map((r: any) => [r.codigo, `${r.inicio} – ${r.fin}`]));
   return datos;
 }
 
@@ -101,7 +105,7 @@ export function distribucionDia(datos: DatosSemanas, fecha: string, tecnicos: { 
     const suyas = (tecnicos.find(t => t.id === f.tecnico_id)?.plantas || []).map(s => s.toUpperCase());
     const k = plantas.map((p, j) => (suyas.includes(p.toUpperCase()) ? j : -1)).filter(j => j >= 0);
     const usar = k.length ? k : plantas.map((_, j) => j);
-    const r = modalidadDeHoy(cod, cod ? HORARIO_TURNO[cod] : undefined, usar.map(j => hp[j]), idx, usar.map(j => sig[j]));
+    const r = modalidadDeHoy(cod, cod ? (datos.horarioTurno?.[cod] ?? HORARIO_TURNO[cod]) : undefined, usar.map(j => hp[j]), idx, usar.map(j => sig[j]));
     if (r) res[f.tecnico_id] = r;
   });
   return { listo: true, provisional: !propias, res };

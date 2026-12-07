@@ -291,6 +291,15 @@ export interface FiltroPeriodoVigilancia {
 
 export type EstadoSemaforoVigilancia = 'excelente' | 'alerta' | 'critico' | 'sin_datos';
 
+export interface DesgloseOperarioItem {
+    operario: string;
+    totalEvaluaciones: number;
+    cumplen: number;
+    noCumplen: number;
+    porcentaje: number;
+    estado: EstadoSemaforoVigilancia;
+}
+
 export interface CumplimientoItemResult {
     columna: string;
     nombre: string;
@@ -300,6 +309,8 @@ export interface CumplimientoItemResult {
     noCumplen: number;
     porcentaje: number;
     estado: EstadoSemaforoVigilancia;
+    operarios?: string[];
+    desgloseOperarios?: DesgloseOperarioItem[];
 }
 
 export interface CumplimientoProcesoResult {
@@ -380,6 +391,84 @@ export interface FiltroCalendarioPbi {
     meses: number[];
     semanas: string[];
     dias: string[];
+    operarios?: string[];
+}
+
+const normTextoOp = (s: string) =>
+    String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
+// Asociación de registros antiguos / variaciones ortográficas → nombre oficial en TH y TI (empleados)
+const ALIAS_OPERARIOS_OFICIALES: Record<string, string> = {
+    'ever': 'Ever Palomeque Mena',
+    'hever': 'Ever Palomeque Mena',
+    'ever palomeque mena': 'Ever Palomeque Mena',
+    'yedison': 'Yedison García Zapata',
+    'yeison': 'Yedison García Zapata',
+    'yedoson': 'Yedison García Zapata',
+    'yedson': 'Yedison García Zapata',
+    'yedison garcia zapata': 'Yedison García Zapata',
+    'jeffrey': 'Jeffrey Ojeda Infante',
+    'yefry': 'Jeffrey Ojeda Infante',
+    'jeffrey ojeda infante': 'Jeffrey Ojeda Infante',
+    'cristian': 'Cristian Camilo Espinal Álvarez',
+    'cristian camilo espinal alvarez': 'Cristian Camilo Espinal Álvarez',
+    'pino': 'Fernando de Jesus Pino Yepes',
+    'oino': 'Fernando de Jesus Pino Yepes',
+    'fernando de jesus pino yepes': 'Fernando de Jesus Pino Yepes',
+    'colmenares': 'Yerferson Alexander Colmenares',
+    'yerferson alexander colmenares': 'Yerferson Alexander Colmenares',
+    'sebastian': 'Sebastián Restrepo Osorio',
+    'sebatian': 'Sebastián Restrepo Osorio',
+    'sebastian restrepo osorio': 'Sebastián Restrepo Osorio',
+    'favian': 'Fabian Andres Benítez Serpa',
+    'fabian andres benitez serpa': 'Fabian Andres Benítez Serpa',
+    'leo': 'Leonel Francisco Del Toro Martínez',
+    'leonel francisco del toro martinez': 'Leonel Francisco Del Toro Martínez',
+    'sonia helena puerta puerta': 'Sonia Helena Puerta Puerta',
+    'luisa fernanda caicedo urrutia': 'Luisa Fernanda Caicedo Urrutia',
+    'andres': 'Andrés Felipe Chacón Corredor',
+    'andres felipe chacon corredor': 'Andrés Felipe Chacón Corredor',
+    'will alexis villegas montoya': 'Will Alexis Villegas Montoya',
+    'arbey leon chaverra': 'Arbey León Chaverra',
+    'luis antonio malave cova': 'Luis Antonio Malave Cova',
+    'jose manuel durango furniel': 'Jose Manuel Durango Furniel',
+    'stiven': 'Jhon Estiven Tique Murillo',
+    'estiven': 'Jhon Estiven Tique Murillo',
+    'estiven murillo': 'Jhon Estiven Tique Murillo',
+    'jhon estiven tique murillo': 'Jhon Estiven Tique Murillo',
+    'jhonny': 'Jhonny'
+};
+
+// Valores de prueba / inválidos en registros viejos que no corresponden a operarios reales
+const OPERARIOS_IGNORADOS = new Set(['1', '2', 'prueba', 'prueba2', 'yo', 'fulano de tal']);
+
+export function normalizarNombreOperario(
+    raw: unknown,
+    catalogoEmpleadosNorm?: Map<string, string>
+): string {
+    const limpio = String(raw ?? '').replace(/\s+/g, ' ').trim();
+    if (!limpio) return '';
+    const clave = normTextoOp(limpio);
+    if (OPERARIOS_IGNORADOS.has(clave)) return '';
+    if (ALIAS_OPERARIOS_OFICIALES[clave]) return ALIAS_OPERARIOS_OFICIALES[clave];
+    if (catalogoEmpleadosNorm && catalogoEmpleadosNorm.has(clave)) {
+        return catalogoEmpleadosNorm.get(clave)!;
+    }
+    return limpio;
+}
+
+export function extraerOperarioRegistro(
+    row: Record<string, any> | null | undefined,
+    catalogoEmpleadosNorm?: Map<string, string>
+): string {
+    if (!row) return '';
+    const raw = row.pintor ?? row.Pintor ?? row.operador ?? row.operario ?? row.auditadoPor ?? '';
+    return normalizarNombreOperario(raw, catalogoEmpleadosNorm);
 }
 
 function isoToFechaBogota(iso: string | null | undefined): string | null {
@@ -437,6 +526,7 @@ export function calcularDashboardDesdeRegistros(
     const meses = filtro?.meses ?? [];
     const semanas = filtro?.semanas ?? [];
     const dias = filtro?.dias ?? [];
+    const operariosFiltro = filtro?.operarios ?? [];
 
     const pasaFecha = (fecha: string): boolean => {
         if (!anios.length && !meses.length && !semanas.length && !dias.length) return true;
@@ -448,9 +538,15 @@ export function calcularDashboardDesdeRegistros(
         return true;
     };
 
+    const pasaOperario = (row: Record<string, any>): boolean => {
+        if (!operariosFiltro.length) return true;
+        const op = extraerOperarioRegistro(row);
+        return op !== '' && operariosFiltro.includes(op);
+    };
+
     const resultadosPorProceso: CumplimientoProcesoResult[] = CATALOGO_ITEMS_VIGILANCIA.map((proc) => {
         const crudos = registrosPorTabla[proc.tabla] || [];
-        const filtrados = crudos.filter((r) => pasaFecha(r.fecha));
+        const filtrados = crudos.filter((r) => pasaFecha(r.fecha) && pasaOperario(r.row));
 
         if (filtrados.length === 0) {
             return {
@@ -471,7 +567,9 @@ export function calcularDashboardDesdeRegistros(
                     cumplen: 0,
                     noCumplen: 0,
                     porcentaje: 0,
-                    estado: 'sin_datos' as const
+                    estado: 'sin_datos' as const,
+                    operarios: [],
+                    desgloseOperarios: []
                 }))
             };
         }
@@ -483,16 +581,41 @@ export function calcularDashboardDesdeRegistros(
         const itemsCalculados: CumplimientoItemResult[] = proc.items.map((itemMeta) => {
             let cumplenCount = 0;
             let totalItemEval = 0;
+            const conteoOps = new Map<string, { total: number; cumplen: number }>();
 
             for (const { row } of filtrados) {
                 const val = row[itemMeta.columna];
                 if (val !== undefined && val !== null) {
                     totalItemEval++;
-                    if (val === true || val === 1 || val === 'true') {
+                    const ok = val === true || val === 1 || val === 'true';
+                    if (ok) {
                         cumplenCount++;
+                    }
+                    const op = extraerOperarioRegistro(row);
+                    if (op) {
+                        const prev = conteoOps.get(op) || { total: 0, cumplen: 0 };
+                        prev.total += 1;
+                        if (ok) prev.cumplen += 1;
+                        conteoOps.set(op, prev);
                     }
                 }
             }
+
+            const desgloseOperarios: DesgloseOperarioItem[] = Array.from(conteoOps.entries())
+                .sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]))
+                .map(([operario, stats]) => {
+                    const opPct = stats.total > 0 ? (stats.cumplen / stats.total) * 100 : 0;
+                    return {
+                        operario,
+                        totalEvaluaciones: stats.total,
+                        cumplen: stats.cumplen,
+                        noCumplen: stats.total - stats.cumplen,
+                        porcentaje: Number(opPct.toFixed(1)),
+                        estado: clasificarSemaforo(opPct, stats.total)
+                    };
+                });
+
+            const operariosOrdenados = desgloseOperarios.map((d) => d.operario);
 
             const pct = totalItemEval > 0 ? (cumplenCount / totalItemEval) * 100 : 0;
             sumChequeos += totalItemEval;
@@ -506,7 +629,9 @@ export function calcularDashboardDesdeRegistros(
                 cumplen: cumplenCount,
                 noCumplen: totalItemEval - cumplenCount,
                 porcentaje: Number(pct.toFixed(1)),
-                estado: clasificarSemaforo(pct, totalItemEval)
+                estado: clasificarSemaforo(pct, totalItemEval),
+                operarios: operariosOrdenados,
+                desgloseOperarios
             };
         });
 

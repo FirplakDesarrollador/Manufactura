@@ -54,6 +54,7 @@ const formatoCOP = (val?: number) => {
 }
 
 const ALMACENES_DISPONIBLES = [
+    { codigo: 'CN-02', nombre: 'Almacén Manufactura', localidad: 'Manufactura' },
     { codigo: 'MP-01', nombre: 'Materias Primas', localidad: 'Principal' },
     { codigo: 'MP-02', nombre: 'Importaciones - Mercancía', localidad: 'Principal' },
     { codigo: 'MP-03', nombre: 'Planta Fibra de Vidrio', localidad: 'Planta FV' },
@@ -110,7 +111,8 @@ export default function InventariosCiclicosPage() {
     const [mostrarModalSAP, setMostrarModalSAP] = useState(false)
     const [consultandoSAP, setConsultandoSAP] = useState(false)
     const [sapFechaDesde, setSapFechaDesde] = useState('2026-03-03')
-    const [sapFechaHasta, setSapFechaHasta] = useState('2026-11-25')
+    // Hasta: por defecto hoy (fecha local)
+    const [sapFechaHasta, setSapFechaHasta] = useState(() => new Date().toLocaleDateString('en-CA'))
     const [sapCodigoDesde, setSapCodigoDesde] = useState('')
     const [sapCodigoHasta, setSapCodigoHasta] = useState('')
     const [sapGrupoArticulos, setSapGrupoArticulos] = useState('TODOS')
@@ -502,6 +504,7 @@ export default function InventariosCiclicosPage() {
                             <option value="CEFI">CEFI</option>
                             <option value="MOLD">Moldes</option>
                             <option value="PT">Producto Terminado</option>
+                            <option value="MANUFACTURA">Almacén Manufactura (CN-02)</option>
                         </select>
 
                         {/* Filtro Estado */}

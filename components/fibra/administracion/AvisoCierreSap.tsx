@@ -43,7 +43,7 @@ export default function AvisoCierreSap() {
                                     <td className="px-2 py-1 font-mono whitespace-nowrap">{parseDBTimestamp(f.created_at).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
                                     <td className="px-2 py-1 font-bold text-[#324354]">{f.orden_fabricacion || '—'}</td>
                                     <td className="px-2 py-1">{f.molde_serial || 'Sin molde'}</td>
-                                    <td className="px-2 py-1">{f.estado_antes === 'Empaque' ? 'Digitado' : f.estado_antes === 'Guacales' ? 'Huacales' : f.estado_antes || '—'}</td>
+                                    <td className="px-2 py-1">{f.estado_antes === 'Empaque' ? 'Digitado' : f.estado_antes === 'Guacales' ? 'Insp. 3 · Huacales' : f.estado_antes === 'Ensayo' ? 'Insp. 1 / 2 · Ensayo' : f.estado_antes || '—'}</td>
                                 </tr>
                             ))}
                         </tbody>

@@ -5,6 +5,7 @@ import { useEffect, useState, useMemo } from 'react'
 import InputNumero from '@/components/ui/InputNumero'
 import FiltroColumnaExcel, { type Orden } from '@/components/ui/FiltroColumnaExcel'
 import DetalleRepuesto from '@/components/almacen/DetalleRepuesto'
+import NuevoRepuestoModal from '@/components/almacen/NuevoRepuestoModal'
 import * as XLSX from 'xlsx'
 import ConfirmarMovimiento, { type TipoMovimiento } from '@/components/almacen/ConfirmarMovimiento'
 
@@ -45,20 +46,24 @@ interface UnifiedInventoryTableProps {
     maquinasCatalogo?: any[]
     /** Permiso "Repuestos (asignar máquinas)" */
     puedeAsignarMaquinas?: boolean
+    /** Texto para el buscador al llegar desde otra pantalla (p. ej. la ficha de una máquina) */
+    busquedaInicial?: string
 }
 export type MaquinaCat = { id: number; codigo_equipo?: string; nombre_equipo: string; nombre_alterno?: string; planta?: string }
 export const etiquetaMaquina = (m: MaquinaCat) => [m.codigo_equipo, m.nombre_equipo].filter(Boolean).join(' · ')
 
-export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlantFilter, maquinasCatalogo = [], puedeAsignarMaquinas = false }: UnifiedInventoryTableProps) {
+export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlantFilter, maquinasCatalogo = [], puedeAsignarMaquinas = false, busquedaInicial = '' }: UnifiedInventoryTableProps) {
     const [parts, setParts] = useState<SparePart[]>([])
     const [loading, setLoading] = useState(true)
-    const [searchTerm, setSearchTerm] = useState('')
+    const [searchTerm, setSearchTerm] = useState(busquedaInicial)
+    useEffect(() => { if (busquedaInicial) setSearchTerm(busquedaInicial) }, [busquedaInicial])
     const [updatingId, setUpdatingId] = useState<string | null>(null)
     const [successId, setSuccessId] = useState<string | null>(null)
     const [localStocks, setLocalStocks] = useState<Record<number, string>>({})
     const [showLowStockOnly, setShowLowStockOnly] = useState(false)
     const [showMinOnly, setShowMinOnly] = useState(false)
     const [detalle, setDetalle] = useState<SparePart | null>(null)
+    const [creando, setCreando] = useState(false)
     // Filtros y orden por columna (estilo Excel)
     const [filtrosCol, setFiltrosCol] = useState<Record<string, string[]>>({})
     const [orden, setOrden] = useState<Orden>(null)
@@ -135,6 +140,39 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
         const { error } = await supabase.from('mantenimiento_repuestos_maquinas').insert({ repuesto_id: repuestoId, maquina_id: maquinaId, asignado_por: usuario.nombre || usuario.email })
         if (error && !/duplicate/i.test(error.message)) { alert(/relation|schema cache/i.test(error.message) ? 'Falta crear la tabla: ejecute mantenimiento_repuestos_maquinas.sql en Supabase.' : `No se pudo asignar la máquina: ${error.message}`); return }
         setAsignaciones(prev => { const m = new Map(prev); const l = m.get(repuestoId) || []; if (!l.includes(maquinaId)) m.set(repuestoId, [...l, maquinaId]); return m })
+    }
+    // Editar la ficha: guarda solo las columnas cambiadas (y la foto nueva, si la hay)
+    const guardarRepuesto = async (p: SparePart, cambios: Record<string, string | null>, foto: File | null): Promise<boolean> => {
+        const id = Number(p.Modified)
+        const datos: Record<string, any> = { ...cambios }
+        if (foto) {
+            const nombre = `${id}_${Date.now()}.jpg`
+            const { error: eImg } = await supabase.storage.from('Repuestos').upload(nombre, foto, { contentType: foto.type || 'image/jpeg', upsert: false })
+            if (eImg) { alert(`No se pudo subir la foto: ${eImg.message}. Ejecute mantenimiento_repuestos_crear.sql en Supabase.`); return false }
+            datos.Imagen = nombre
+        }
+        const { error } = await supabase.from('mantenimiento_repuestos').update(datos).eq('Modified', id)
+        if (error) { alert(`No se guardaron los cambios: ${error.message}`); return false }
+        const nuevo = { ...p, ...datos } as SparePart
+        setParts(prev => prev.map(x => (Number(x.Modified) === id ? nuevo : x)))
+        setDetalle(nuevo)
+        return true
+    }
+    // Eliminar un repuesto: deja un último movimiento (stock → 0) en el histórico y quita sus máquinas asignadas
+    const eliminarRepuesto = async (p: SparePart) => {
+        const id = Number(p.Modified)
+        const stock = Number(localStocks[p.Modified] ?? p['Stock actual'] ?? 0)
+        const { error } = await supabase.from('mantenimiento_repuestos').delete().eq('Modified', id)
+        if (error) { alert(/row-level security|permission/i.test(error.message) ? 'No tiene permiso para eliminar repuestos: ejecute mantenimiento_repuestos_eliminar.sql en Supabase.' : `No se pudo eliminar: ${error.message}`); return }
+        await supabase.from('mantenimiento_repuestos_movimientos').insert({
+            repuesto_id: id, descripcion: p.Descripcion, maquina: p.Maquina || null, sku: p['Sku/Modelo'] || null,
+            stock_anterior: stock, stock_nuevo: 0, tipo: 'ajuste', referencia: 'Repuesto eliminado del inventario',
+            usuario_nombre: usuario.nombre, usuario_email: usuario.email,
+        })
+        await supabase.from('mantenimiento_repuestos_maquinas').delete().eq('repuesto_id', id)
+        setParts(prev => prev.filter(x => Number(x.Modified) !== id))
+        setAsignaciones(prev => { const m = new Map(prev); m.delete(id); return m })
+        setDetalle(null)
     }
     const quitarMaquina = async (repuestoId: number, maquinaId: number) => {
         const { error } = await supabase.from('mantenimiento_repuestos_maquinas').delete().eq('repuesto_id', repuestoId).eq('maquina_id', maquinaId)
@@ -217,7 +255,7 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
             onSeleccion={v => setFiltrosCol(prev => ({ ...prev, [k]: v }))} orden={orden} onOrden={setOrden} />
     }
     // Excel con TODOS los repuestos y todas sus columnas útiles (sin las columnas internas de SharePoint)
-    const descargarExcel = () => {
+    const descargarExcel = async () => {
         const filas = parts.map(p => {
             const stock = Number(localStocks[p.Modified] ?? p['Stock actual'] ?? 0)
             const min = Number(p.Minimo || 0), max = Number(campo(p, 'Maximo')) || 0
@@ -234,22 +272,19 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
         hoja['!cols'] = Object.keys(filas[0] || {}).map(k => ({ wch: Math.min(45, Math.max(10, k.length + 2, ...filas.map(f => String((f as any)[k] ?? '').length))) }))
         const libro = XLSX.utils.book_new()
         XLSX.utils.book_append_sheet(libro, hoja, 'Repuestos')
-        XLSX.writeFile(libro, `Repuestos_mantenimiento_${new Date().toISOString().slice(0, 10)}.xlsx`)
-    }
-    const descargarMovimientos = async () => {
-        const todos: any[] = []
+        // Segunda hoja: histórico de movimientos (consumos, entradas, ajustes)
+        const movs: any[] = []
         for (let i = 0; ; i += 1000) {
             const { data, error } = await supabase.from('mantenimiento_repuestos_movimientos').select('*').order('created_at', { ascending: false }).range(i, i + 999)
-            if (error) { alert(/relation|schema cache/i.test(error.message) ? 'Falta crear el histórico: ejecute mantenimiento_repuestos_movimientos.sql en Supabase.' : error.message); return }
-            todos.push(...(data || []))
+            if (error) break
+            movs.push(...(data || []))
             if (!data || data.length < 1000) break
         }
-        if (!todos.length) { alert('Aún no hay movimientos registrados.'); return }
-        const filas = todos.map(m => ({ 'Fecha': new Date(m.created_at).toLocaleString('es-CO'), 'Repuesto': m.descripcion, 'SKU': m.sku, 'Máquina': m.maquina, 'Tipo': m.tipo, 'Stock antes': Number(m.stock_anterior), 'Stock después': Number(m.stock_nuevo), 'Cantidad': Number(m.cantidad), 'Referencia': m.referencia, 'Usuario': m.usuario_nombre }))
-        const hoja = XLSX.utils.json_to_sheet(filas)
-        const libro = XLSX.utils.book_new()
-        XLSX.utils.book_append_sheet(libro, hoja, 'Movimientos')
-        XLSX.writeFile(libro, `Movimientos_repuestos_${new Date().toISOString().slice(0, 10)}.xlsx`)
+        const filasMov = movs.map(m => ({ 'Fecha': new Date(m.created_at).toLocaleString('es-CO'), 'Repuesto': m.descripcion, 'SKU': m.sku, 'Máquina': m.maquina, 'Tipo': m.tipo, 'Stock antes': Number(m.stock_anterior), 'Stock después': Number(m.stock_nuevo), 'Cantidad': Number(m.cantidad), 'Referencia': m.referencia, 'Usuario': m.usuario_nombre }))
+        const hojaMov = filasMov.length ? XLSX.utils.json_to_sheet(filasMov) : XLSX.utils.aoa_to_sheet([['Aún no hay movimientos registrados']])
+        hojaMov['!cols'] = [{ wch: 20 }, { wch: 40 }, { wch: 16 }, { wch: 18 }, { wch: 10 }, { wch: 11 }, { wch: 13 }, { wch: 10 }, { wch: 28 }, { wch: 28 }]
+        XLSX.utils.book_append_sheet(libro, hojaMov, 'Movimientos')
+        XLSX.writeFile(libro, `Repuestos_mantenimiento_${new Date().toISOString().slice(0, 10)}.xlsx`)
     }
     const hayFiltrosCol = Object.values(filtrosCol).some(v => v.length) || !!orden
 
@@ -326,10 +361,19 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                     <input
                         type="text"
                         placeholder="Buscar por descripción, máquina, SKU, marca, proveedor o ubicación..."
-                        className="block w-full pl-11 pr-4 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
+                        className="block w-full pl-11 pr-11 py-2.5 text-sm bg-white border border-gray-200 rounded-xl shadow-sm focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
                         value={searchTerm}
                         onChange={(e) => setSearchTerm(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Escape') setSearchTerm('') }}
                     />
+                    {searchTerm && (
+                        <button type="button" onClick={() => setSearchTerm('')} title="Borrar búsqueda" aria-label="Borrar búsqueda"
+                            className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-[#324354]">
+                            <span className="w-6 h-6 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center">
+                                <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M6 18L18 6M6 6l12 12" /></svg>
+                            </span>
+                        </button>
+                    )}
                 </div>
 
                 {externalPlantFilter && (
@@ -347,24 +391,26 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                     </div>
                 )}
 
-                <div className="flex gap-2">
-                    <button type="button" onClick={descargarExcel} title="Descargar en Excel todos los repuestos con todas sus columnas"
-                        className="h-auto self-stretch px-4 py-2.5 rounded-xl text-sm shadow-sm bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold flex items-center gap-1.5">
+                <div className="flex w-full md:w-auto gap-2">
+                    <button type="button" onClick={descargarExcel} title="Descargar en Excel: hoja Repuestos (todos, con todas sus columnas) y hoja Movimientos (histórico)"
+                        className="flex-1 md:flex-none justify-center h-auto self-stretch px-2 md:px-4 py-2.5 rounded-xl text-xs md:text-sm shadow-sm bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-600 font-bold flex items-center gap-1.5">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3" /></svg>
                         Excel
                     </button>
-                    <button type="button" onClick={descargarMovimientos} title="Descargar en Excel el histórico de movimientos (consumos, entradas, ajustes)"
-                        className="h-auto self-stretch px-4 py-2.5 rounded-xl text-sm shadow-sm bg-[#324354] hover:bg-[#25323f] text-white font-bold">
-                        Movimientos
-                    </button>
+                    {puedeAsignarMaquinas && (
+                        <button type="button" onClick={() => setCreando(true)} title="Registrar un repuesto nuevo"
+                            className="flex-1 md:flex-none justify-center h-auto self-stretch px-2 md:px-4 py-2.5 rounded-xl text-xs md:text-sm shadow-sm bg-[#324354] hover:bg-[#25323f] text-white font-bold flex items-center gap-1.5 whitespace-nowrap">
+                            <span className="text-base leading-none">+</span> <span className="hidden sm:inline">Nuevo repuesto</span><span className="sm:hidden">Nuevo</span>
+                        </button>
+                    )}
                     <button
                         onClick={() => setShowLowStockOnly(!showLowStockOnly)}
-                        className={`flex items-center gap-2 px-4 py-2.5 text-sm rounded-xl font-bold transition-all shadow-sm border ${showLowStockOnly
+                        className={`flex-1 md:flex-none justify-center flex items-center gap-1.5 md:gap-2 px-2 md:px-4 py-2.5 text-xs md:text-sm rounded-xl font-bold transition-all shadow-sm border ${showLowStockOnly
                             ? 'bg-red-500 text-white border-red-600 ring-4 ring-red-100'
                             : 'bg-white text-gray-700 border-gray-200 hover:border-red-200 hover:bg-red-50/50'
                             }`}
                     >
-                        <svg className={`h-5 w-5 ${showLowStockOnly ? 'text-white' : 'text-red-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className={`h-4 w-4 md:h-5 md:w-5 shrink-0 ${showLowStockOnly ? 'text-white' : 'text-red-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                         </svg>
                         <span className="hidden lg:inline">{showLowStockOnly ? 'Mostrando bajo stock' : 'Ver bajo stock'}</span>
@@ -378,12 +424,12 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
 
                     <button
                         onClick={() => setShowMinOnly(!showMinOnly)}
-                        className={`flex items-center gap-2 px-4 py-2.5 text-sm rounded-xl font-bold transition-all shadow-sm border ${showMinOnly
+                        className={`flex-1 md:flex-none justify-center flex items-center gap-1.5 md:gap-2 px-2 md:px-4 py-2.5 text-xs md:text-sm rounded-xl font-bold transition-all shadow-sm border ${showMinOnly
                             ? 'bg-amber-500 text-white border-amber-600 ring-4 ring-amber-100'
                             : 'bg-white text-gray-700 border-gray-200 hover:border-amber-200 hover:bg-amber-50/50'
                             }`}
                     >
-                        <svg className={`h-5 w-5 ${showMinOnly ? 'text-white' : 'text-amber-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <svg className={`h-4 w-4 md:h-5 md:w-5 shrink-0 ${showMinOnly ? 'text-white' : 'text-amber-500'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                         <span className="hidden lg:inline">{showMinOnly ? 'Mostrando en mínimo' : 'Ver en mínimo'}</span>
@@ -409,19 +455,54 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                 </div>
             )}
             <div className="bg-white rounded-2xl border border-gray-100 shadow-xl overflow-hidden min-h-[400px]">
-                <div className="overflow-x-auto">
+                {/* Celular: una tarjeta por repuesto (como Órdenes); el stock se cambia en el detalle */}
+                <div className="md:hidden divide-y divide-gray-100">
+                    {filteredParts.length === 0 ? (
+                        <p className="py-10 text-center text-gray-400 text-sm">No hay repuestos con estos filtros{searchTerm ? ` para "${searchTerm}"` : ''}</p>
+                    ) : filteredParts.map(part => {
+                        const st = Number(localStocks[part.Modified] || 0)
+                        const mn = Number(part.Minimo || 0)
+                        const mx = Number(campo(part, 'Maximo')) || 0
+                        const color = st > mn ? 'text-green-700 border-green-200 bg-green-50' : st === mn && mn !== 0 ? 'text-amber-600 border-amber-200 bg-amber-50' : st < mn ? 'text-red-600 border-red-200 bg-red-50' : 'text-gray-900 border-gray-200 bg-white'
+                        const l = maquinasDe(part)
+                        const pedir = porPedir(st, mn, mx)
+                        return (
+                            <button key={`m_${part.Modified}`} type="button" onClick={() => setDetalle(part)} className="w-full text-left px-3 py-2.5 flex gap-3 active:bg-indigo-50/40">
+                                {part.Imagen
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    ? <img src={`https://vuiuorjzonpyobpelyld.supabase.co/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} alt="" loading="lazy" className="w-14 h-14 rounded-full object-cover border border-gray-200 shrink-0 bg-gray-50" onError={e => { e.currentTarget.style.visibility = 'hidden' }} />
+                                    : <div className="w-14 h-14 rounded-full bg-gray-50 border border-gray-200 shrink-0" />}
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[13px] font-bold text-gray-900 leading-snug">{part.Descripcion}</p>
+                                    {texto(part['Sku/Modelo']) && <p className="text-[10px] font-mono text-gray-400">{part['Sku/Modelo']}</p>}
+                                    <p className="text-[11px] mt-0.5 flex flex-wrap gap-x-2 text-slate-600">
+                                        <span className="font-semibold text-[#324354]">{l.length ? etiquetaMaquina(l[0]) + (l.length > 1 ? ` +${l.length - 1}` : '') : (part.Maquina || '—')}</span>
+                                        {texto(part.Proveedor) && <span>{texto(part.Proveedor)}</span>}
+                                        <span className="font-bold text-indigo-500">{part.Ubicación || '-'}</span>
+                                    </p>
+                                </div>
+                                <div className="shrink-0 flex flex-col items-end gap-1">
+                                    <span className={`min-w-[44px] text-center px-2 py-1 rounded-lg border text-sm font-black ${color}`}>{localStocks[part.Modified] || '0'}</span>
+                                    <span className="text-[10px] text-gray-500 font-bold whitespace-nowrap">{mn || 0} – {mx || '—'}</span>
+                                    {pedir > 0 && <span className="px-1.5 py-0.5 rounded-md bg-red-50 text-red-700 text-[10px] font-black border border-red-200">Pedir {pedir}</span>}
+                                </div>
+                            </button>
+                        )
+                    })}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                     <table className="min-w-full divide-y divide-gray-200">
-                        <thead className="bg-gray-50/50">
+                        <thead className="bg-[#324354]">
                             <tr>
-                                <th className="px-1.5 py-2 text-center text-[10px] font-bold text-gray-400 uppercase tracking-wider">Img</th>
-                                <th className="px-2 py-2 text-left ">{encabezado('desc')}</th>
+                                <th className="px-1.5 py-2.5 text-center text-[10px] font-bold text-white uppercase tracking-wider">Img</th>
+                                <th className="px-2 py-2 text-left w-[32%] min-w-[300px]">{encabezado('desc')}</th>
                                 <th className="px-2 py-2 text-left ">{encabezado('maquina')}</th>
                                 <th className="px-2 py-2 text-left ">{encabezado('prov')}</th>
                                 <th className="px-1.5 py-2 text-center ">{encabezado('stock')}</th>
                                 <th className="px-1.5 py-2 text-center ">{encabezado('min')}</th>
                                 <th className="px-1.5 py-2 text-center ">{encabezado('max')}</th>
                                 <th className="px-1.5 py-2 text-center ">{encabezado('pedir')}</th>
-                                <th className="px-2 py-2 text-left ">{encabezado('ubic')}</th>
+                                <th className="px-2 py-2 text-left w-[1%] whitespace-nowrap">{encabezado('ubic')}</th>
                             </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-50">
@@ -450,19 +531,19 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                                                         <img 
                                                             src={`https://vuiuorjzonpyobpelyld.supabase.co/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} 
                                                             alt=""
-                                                            onError={e => { const i = e.currentTarget; i.onerror = null; i.src = "data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 width=%2732%27 height=%2732%27><rect width=%2732%27 height=%2732%27 fill=%27%23f1f5f9%27/></svg>"; i.title = "La imagen no se encontró en el almacenamiento" }}
-                                                            className="w-8 h-8 object-cover rounded-md border border-gray-200 inline-block shadow-sm hover:scale-150 transition-transform bg-white"
+                                                            onError={e => { const i = e.currentTarget; i.onerror = null; i.src = "data:image/svg+xml;utf8,<svg xmlns=%27http://www.w3.org/2000/svg%27 width=%2764%27 height=%2764%27><rect width=%2764%27 height=%2764%27 fill=%27%23f1f5f9%27/></svg>"; i.title = "La imagen no se encontró en el almacenamiento" }}
+                                                            className="w-20 h-20 object-cover rounded-full ring-2 ring-white border border-gray-200 inline-block shadow-md hover:scale-[1.8] hover:relative hover:z-20 transition-transform bg-white"
                                                             loading="lazy"
                                                         />
                                                     </a>
                                                 ) : (
-                                                    <div className="w-8 h-8 bg-gray-50 rounded-md border border-gray-100 mx-auto flex items-center justify-center text-[7px] text-gray-400 font-bold uppercase">
+                                                    <div className="w-20 h-20 bg-gray-50 rounded-full border border-gray-200 mx-auto flex items-center justify-center text-[9px] text-gray-400 font-bold uppercase">
                                                         Sin
                                                     </div>
                                                 )}
                                             </td>
                                             <td className="px-2 py-1.5">
-                                                <div className="text-xs font-bold text-gray-900 max-w-[260px] whitespace-normal break-words leading-snug hover:text-indigo-600 hover:underline">{part.Descripcion}</div>
+                                                <div className="text-xs font-bold text-gray-900 max-w-[480px] whitespace-normal break-words leading-snug hover:text-indigo-600 hover:underline">{part.Descripcion}</div>
                                                 {texto(part['Sku/Modelo']) && <div className="text-[10px] font-mono text-gray-400">{part['Sku/Modelo']}</div>}
                                             </td>
                                             <td className="px-2 py-1.5">
@@ -535,6 +616,16 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                 </div>
             </div>
 
+            {creando && (
+                <NuevoRepuestoModal siguienteId={Math.max(0, ...parts.map(p => Number(p.Modified) || 0)) + 1} usuario={usuario}
+                    onClose={() => setCreando(false)}
+                    onCreado={fila => {
+                        setParts(prev => [...prev, fila as SparePart])
+                        setLocalStocks(prev => ({ ...prev, [fila.Modified]: fila['Stock actual'] }))
+                        setCreando(false)
+                        setDetalle(fila as SparePart)   // abre su ficha para asignar máquinas
+                    }} />
+            )}
             {pendiente && (
                 <ConfirmarMovimiento descripcion={pendiente.part.Descripcion} anterior={pendiente.anterior} nuevo={pendiente.nuevo}
                     onCancelar={() => { setLocalStocks(prev => ({ ...prev, [pendiente.part.Modified]: String(pendiente.anterior) })); setPendiente(null) }}
@@ -546,7 +637,7 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
             {detalle && (
                 <DetalleRepuesto repuestoId={detalle.Modified} repuesto={detalle}
                     maquinasAsignadas={maquinasDe(detalle)} catalogo={maquinasCatalogo as MaquinaCat[]} puedeAsignar={puedeAsignarMaquinas}
-                    onAsignarMaquina={id => asignarMaquina(Number(detalle.Modified), id)} onQuitarMaquina={id => quitarMaquina(Number(detalle.Modified), id)} stock={localStocks[detalle.Modified] ?? detalle['Stock actual']} campo={n => campo(detalle, n)} onClose={() => setDetalle(null)}
+                    onAsignarMaquina={id => asignarMaquina(Number(detalle.Modified), id)} onQuitarMaquina={id => quitarMaquina(Number(detalle.Modified), id)} onEliminar={() => eliminarRepuesto(detalle)} onGuardar={(cambios, foto) => guardarRepuesto(detalle, cambios, foto)} stock={localStocks[detalle.Modified] ?? detalle['Stock actual']} campo={n => campo(detalle, n)} onClose={() => setDetalle(null)}
                     onCambiarStock={nuevo => { const anterior = Number(localStocks[detalle.Modified] ?? detalle['Stock actual'] ?? 0); if (nuevo !== anterior) setPendiente({ part: detalle, anterior, nuevo }) }} />
             )}
         </div>
