@@ -15,6 +15,7 @@ import { ocupacionMoldesFv, liberarMoldeFv, OcupacionMolde } from '@/lib/supabas
 import { toast } from 'sonner'
 import ImportarPosicionesFv from './ImportarPosicionesFv'
 import HistorialMovimientosFv from './HistorialMovimientosFv'
+import PuntosCalidadFv, { useEtapasCalidadFv, textoCalidad } from '@/components/fibra/PuntosCalidadFv'
 import { MapPin as MapaIcon, RefreshCw, AlertTriangle, ArrowLeft, ArrowRight, ArrowDown, ArrowUp, Search, X, ChevronDown, FileDown, Loader2, ClipboardPaste, Unlock, History } from 'lucide-react'
 
 // Mapa de procesos FV, dibujado con las proporciones del layout de la planta. Cada proceso tiene sus mesas físicas
@@ -62,10 +63,12 @@ const PROCESOS: Proceso[] = [
     { id: 'desmoldez', label: 'Desmolde', tituloIzq: true, sinContador: true, tipo: 'espera', etapas: [], caja: [1072, 170, 1470, 308] },
     { id: 'herrajesz', label: 'Instalación\nHerrajes', tituloIzq: true, tipo: 'notificacion', etapas: ['herrajes'], crear: 'herrajes', caja: [974, 322, 1470, 394] },
     { id: 'pintura', label: 'Pintura', tipo: 'notificacion', etapas: ['pintura'], crear: 'pintura', caja: [1484, 92, 1694, 164] },
-    { id: 'huacales', label: 'Huacales', tipo: 'notificacion', etapas: ['empaque'], destino: 'huacales', caja: [6, 470, 208, 608] },
+    { id: 'huacales', label: 'Inspección 3', tipo: 'notificacion', etapas: ['empaque'], destino: 'huacales', caja: [6, 470, 208, 608] },
     { id: 'acabado2', label: 'Acabado 2', sinContador: true, tipo: 'sin-notificacion', etapas: [], caja: [216, 470, 418, 608] },
-    { id: 'ensayo', label: 'Ensayo', tipo: 'notificacion', etapas: ['acabado'], destino: 'ensayo', caja: [426, 470, 530, 608] },
-    { id: 'ensamble', label: 'Ensamble 2 · Ensamble 1 · Acabado 1', nombres: ['Ensamble\n2', 'Ensamble\n1', 'Acabado\n1'], enColumnas: true, sinContador: true, tipo: 'sin-notificacion', etapas: [], caja: [538, 470, 936, 608] },
+    { id: 'ensayo', label: 'Inspección 2', tipo: 'notificacion', etapas: ['acabado'], destino: 'ensayo', caja: [426, 470, 530, 608] },
+    { id: 'ensamble', label: 'Ensamble 2 · Ensamble 1', nombres: ['Ensamble\n2', 'Ensamble\n1'], enColumnas: true, sinContador: true, tipo: 'sin-notificacion', etapas: [], caja: [538, 470, 736, 608] },
+    // Inspección 1 · Acabado 1 (05/12/2026): punto de notificación (la notifica Calidad FV); comparte el tramo de Ensayo
+    { id: 'inspeccion1', label: 'Inspección 1 - Acabado', sinContador: true, tipo: 'notificacion', etapas: [], destino: 'ensayo', caja: [738, 470, 936, 608] },
     { id: 'pulido', label: 'Pulido', tipo: 'notificacion', etapas: ['pulido'], destino: 'pulido', caja: [948, 470, 1248, 608] },
     { id: 'nivelacion', label: 'Nivelación', sinContador: true, tipo: 'sin-notificacion', etapas: [], caja: [1256, 470, 1458, 608] },
     { id: 'reparacion', label: 'Reparación', tipo: 'notificacion', etapas: ['reparacion', 'reparacion_larga'], destino: 'reparacion', caja: [216, 644, 516, 716] },
@@ -121,12 +124,12 @@ const ZONAS: Zona[] = [
     { id: 'vaciado', proceso: 'vaciado', label: 'Vaciado', n: 2, cols: 2, x: 864, y: 98, crear: 'vaciado', regreso: 'pintura' },
     { id: 'desmolde', proceso: 'nivelacion', label: 'Nivelación', n: 4, cols: 2, x: 1262, y: 476, crear: 'herrajes', regreso: 'herrajes' },
     { id: 'pulido', proceso: 'pulido', label: 'Pulido', n: 6, cols: 3, x: 954, y: 476, destino: 'pulido' },
-    { id: 'acabado', proceso: 'ensamble', label: 'Acabado 1', n: 4, cols: 2, x: 740, y: 476, destino: 'ensayo' },
+    { id: 'acabado', proceso: 'inspeccion1', label: 'Inspección 1 - Acabado', n: 4, cols: 2, x: 744, y: 476, destino: 'ensayo' },
     { id: 'ensamble1', proceso: 'ensamble', label: 'Ensamble 1', n: 2, cols: 1, x: 642, y: 476, destino: 'ensayo' },
     { id: 'ensamble2', proceso: 'ensamble', label: 'Ensamble 2', n: 2, cols: 1, x: 544, y: 476, destino: 'ensayo' },
-    { id: 'ensayo', proceso: 'ensayo', label: 'Ensayo', n: 2, cols: 1, x: 432, y: 476, destino: 'ensayo' },
+    { id: 'ensayo', proceso: 'ensayo', label: 'Inspección 2 · Ensayo', n: 2, cols: 1, x: 432, y: 476, destino: 'ensayo' },
     { id: 'acabado2', proceso: 'acabado2', label: 'Acabado 2', n: 4, cols: 2, x: 222, y: 476, destino: 'huacales' },
-    { id: 'huacales', proceso: 'huacales', label: 'Huacales', n: 4, cols: 2, x: 12, y: 476, destino: 'huacales' },
+    { id: 'huacales', proceso: 'huacales', label: 'Inspección 3 · Huacales', n: 4, cols: 2, x: 12, y: 476, destino: 'huacales' },
     { id: 'reparacion', proceso: 'reparacion', label: 'Reparación', n: 3, cols: 3, x: 222, y: 650, destino: 'reparacion' },
     { id: 'digitado', proceso: 'digitado', label: 'Digitado', n: 6, cols: 6, x: 12, y: 352, auto: true, destino: 'digitado' },
     { id: 'transito', proceso: 'transito', label: 'Tránsito', n: 6, cols: 6, x: 12, y: 258, auto: true, destino: 'transito' },
@@ -169,6 +172,34 @@ const cambiaEstadoEn = (z: Zona, estado: string) => {
     if (!z.regreso) return false
     const desde = indiceTramo(estado), hacia = indiceTramo(ESTADO_REGRESO[z.regreso])
     return hacia >= 0 && desde >= 0 && desde !== hacia
+}
+// Calidad FV (05/12/2026): las inspecciones solo las notifica el inspector desde la app Calidad FV.
+//  - Las mesas de inspección (Inspección 1 - Acabado, Inspección 2 · Ensayo, Inspección 3 · Huacales) solo reciben
+//    piezas que ya están en su mismo proceso: así el arqueo las ubica sin cambiar su estado.
+//  - Ninguna pieza entra a Huacales / Acabado 2 (estado Guacales = pasó la Inspección 2) arrastrándola desde un proceso
+//    anterior; sí puede volver desde Digitado / Tránsito.
+//  - Pulido → Ensamble sigue igual (es la notificación de Pulido: la pieza queda pendiente de inspección).
+const ZONAS_INSPECCION = new Set(['acabado', 'ensayo', 'huacales'])
+const PROCESOS_INSPECCION = new Set(['inspeccion1', 'ensayo', 'huacales'])
+const TRAMOS_DESPUES_HUACALES = new Set(['digitado', 'transito', 'cedi'])
+// Estados en los que se muestran los puntos de Calidad de la pieza
+const ESTADOS_CON_CALIDAD = new Set(['Ensayo', 'Acabado', 'Guacales', 'Reparacion', 'Reparacion_larga', 'Empaque', 'Digitado', 'Transito', 'Cedi'])
+const AVISO_CALIDAD = 'Las inspecciones las registra el inspector desde la app Calidad FV: aquí solo se puede reubicar la pieza dentro de su mismo proceso.'
+/** Motivo por el que no se puede soltar la pieza (o null si se puede) */
+const bloqueoCalidad = (zonaOProceso: { zona?: Zona; proceso?: Proceso }, estado: string | null) => {
+    const tramo = estado ? tramoDeEstado(estado) : undefined
+    const z = zonaOProceso.zona
+    if (z) {
+        if (ZONAS_INSPECCION.has(z.id) && !(tramo && tramo.zonas.includes(z.id))) return AVISO_CALIDAD
+        if (z.destino === 'huacales' && tramo?.id !== 'guacales' && !(tramo && TRAMOS_DESPUES_HUACALES.has(tramo.id))) return AVISO_CALIDAD
+        return null
+    }
+    const p = zonaOProceso.proceso
+    if (p && PROCESOS_INSPECCION.has(p.id)) {
+        const zonasDelProceso = ZONAS.filter(x => x.proceso === p.id).map(x => x.id)
+        if (!(tramo && zonasDelProceso.some(zid => tramo.zonas.includes(zid)))) return AVISO_CALIDAD
+    }
+    return null
 }
 // ¿Es devolución (viene de un proceso posterior)?
 const esRegreso = (z: Zona, estado: string) => cambiaEstadoEn(z, estado) && indiceTramo(estado) > indiceTramo(ESTADO_REGRESO[z.regreso!])
@@ -223,6 +254,8 @@ export default function MapaProcesosFibraModule() {
     const [sobre, setSobre] = useState<string | null>(null)
     const [moviendo, setMoviendo] = useState(false)
     const [piezasMapa, setPiezasMapa] = useState<PiezaMapaFv[]>([])
+    // Revisión de Calidad FV (puntos 1·2·3) de las piezas desde Ensayo en adelante
+    const calidadPiezas = useEtapasCalidadFv(useMemo(() => piezasMapa.filter(p => ESTADOS_CON_CALIDAD.has(p.estado)).map(p => p.registrer), [piezasMapa]))
     const [errorMesas, setErrorMesas] = useState<string | null>(null)
     const [listaAbierta, setListaAbierta] = useState<string | null>(null)
     // Tamaño real del plano en pantalla: el plano se estira distinto a lo ancho y a lo alto, así que las OF de
@@ -455,12 +488,14 @@ export default function MapaProcesosFibraModule() {
         // una pieza que la tenga fijada; las que llenan en orden se corren a la siguiente casilla libre
         const ocupante = mesas.enMesa[m.id]
         if ((ocupante && (!m.zona.auto || ocupante.mesa === m.id)) || arrastre.mesa === m.id) return false
+        if (bloqueoCalidad({ zona: m.zona }, arrastre.nueva ? null : arrastre.estado)) return false
         if (arrastre.nueva) return !!(m.zona.crear || m.zona.destino)
         const t = tramoDeEstado(arrastre.estado)
         return (!!t && t.zonas.includes(m.zona.id)) || !!m.zona.destino || cambiaEstadoEn(m.zona, arrastre.estado)
     }
     const puedeEnProceso = (p: Proceso) => {
         if (SOLO_POR_MODULO.has(p.id)) return false
+        if (arrastre && bloqueoCalidad({ proceso: p }, arrastre.nueva ? null : arrastre.estado)) return false
         if (arrastre?.nueva) return !!(p.crear || p.destino)
         if (arrastre && p.id === 'programado') return true
         if (!arrastre || !p.destino) return false
@@ -470,6 +505,7 @@ export default function MapaProcesosFibraModule() {
     // Soltar en una mesa: dentro del mismo tramo solo cambia la mesa; en otro tramo cambia el estado (trazabilidad)
     const soltarEnMesa = (m: Mesa) => {
         const pieza = arrastre
+        if (pieza && bloqueoCalidad({ zona: m.zona }, pieza.nueva ? null : pieza.estado)) { terminarArrastre(); toast.error(AVISO_CALIDAD, { duration: 8000 }); return }
         terminarArrastre()
         if (!pieza || !puedeEnMesa(m)) return
         const mesaId = m.id
@@ -501,6 +537,7 @@ export default function MapaProcesosFibraModule() {
     // Soltar en un proceso (fuera de sus mesas): cambia el estado y la pieza queda sin mesa
     const soltarEnProceso = (p: Proceso) => {
         const pieza = arrastre
+        if (pieza && bloqueoCalidad({ proceso: p }, pieza.nueva ? null : pieza.estado)) { terminarArrastre(); toast.error(AVISO_CALIDAD, { duration: 8000 }); return }
         terminarArrastre()
         if (!pieza || !puedeEnProceso(p)) return
         if (pieza.nueva) {
@@ -561,17 +598,20 @@ export default function MapaProcesosFibraModule() {
     const ROJO_ATRASO = 'bg-[#d14747]/85 text-white ring-1 ring-[#a93a3a] hover:bg-[#d14747]'
     const chipPieza = (x: PiezaMesa, estiloBase: string, enMesa: boolean) => {
         const estilo = atrasadaT(x.of) ? ROJO_ATRASO : estiloBase
+        const conCalidad = !x.nueva && ESTADOS_CON_CALIDAD.has(x.estado)
+        const etapasCal = calidadPiezas.get(x.registrer)
         return (
         <button key={x.registrer} onClick={() => setDetalleOf(x.of)}
             draggable={!moviendo}
             onDragStart={e => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', x.registrer); setArrastre(x); setListaAbierta(null) }}
             onDragEnd={terminarArrastre}
-            title={`OF ${x.of} · ${x.descripcion || 'sin descripción'} · pieza ${x.registrer} (${x.estado}) · Entrega Lote (T) ${fechaT(x.of)?.split('-').reverse().join('/') || 'sin fecha'}${atrasadaT(x.of) ? ' (ATRASADA A CLIENTE)' : ''} · clic para ver el detalle · clic sostenido y arrastrar a una mesa o a otro proceso`}
+            title={`OF ${x.of} · ${x.descripcion || 'sin descripción'} · pieza ${x.registrer} (${x.estado})${conCalidad ? ` · ${textoCalidad(etapasCal)}` : ''} · Entrega Lote (T) ${fechaT(x.of)?.split('-').reverse().join('/') || 'sin fecha'}${atrasadaT(x.of) ? ' (ATRASADA A CLIENTE)' : ''} · clic para ver el detalle · clic sostenido y arrastrar a una mesa o a otro proceso`}
             className={`${enMesa ? 'w-full h-full flex flex-col items-center justify-center text-center px-0.5 overflow-hidden' : 'max-w-full flex items-baseline gap-0.5 text-[9px] px-1 leading-[14px] whitespace-nowrap'} font-bold rounded cursor-grab active:cursor-grabbing ${arrastre?.registrer === x.registrer ? 'opacity-40' : ''} ${coincide(x) ? 'bg-[#59a96a] text-white ring-2 ring-[#3b8f50]' : estilo}`}>
             {enMesa ? (
                 <>
                     {x.nombre && nombreCortado(x.nombre, 'w-full justify-center text-[10px]')}
                     <span className="block font-mono text-lg font-black leading-none">{x.of.slice(-4)}</span>
+                    {conCalidad && <span className="mt-0.5"><PuntosCalidadFv etapas={etapasCal} tamano="sm" conTitulo={false} /></span>}
                 </>
             ) : (
                 <>
@@ -661,7 +701,7 @@ export default function MapaProcesosFibraModule() {
                 {p.nombres ? (
                     // Ensamble: un nombre centrado sobre cada grupo de mesas; Desmolde · Herrajes · Nivelación: uno por renglón
                     <div className={p.id === 'ensamble' ? 'grid w-full items-end' : 'flex flex-col items-center w-full'}
-                        style={p.id === 'ensamble' ? { gridTemplateColumns: '1fr 1fr 2fr' } : undefined}>
+                        style={p.id === 'ensamble' ? { gridTemplateColumns: '1fr 1fr' } : undefined}>
                         {p.nombres.map(n => <span key={n} className="text-[11px] font-black text-[#25323f] leading-tight px-0.5 text-center whitespace-pre-line">{n}</span>)}
                     </div>
                 ) : DOS_RENGLONES.has(p.id) ? (

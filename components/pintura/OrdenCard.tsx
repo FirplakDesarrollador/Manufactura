@@ -10,6 +10,7 @@ import { useFechasSemaforoFv } from '@/lib/fibra/fechasSemaforo'
 import { usePesosVaciado } from '@/lib/fibra/usePesosVaciado'
 import { cediSoloSap } from '@/lib/fibra/completadaSap'
 import { limiteDesmanchado } from '@/lib/supabase/queries/pintura'
+import { useInspeccionesOfFv } from '@/lib/fibra/conteoInspeccionFv'
 
 // Copia el número de la OF al portapapeles (con respaldo para navegadores sin permiso de portapapeles)
 const copiarOf = async (of: unknown) => {
@@ -81,6 +82,8 @@ const MiniMetric = ({ label, value, color, fv, siempre, nota, titulo }: { label:
 
 export default function OrdenCard({ orden, isActive, onClick, moldes, planta, conDetalle = true, pesos, resaltarSku }: OrdenCardProps) {
     const [verDetalle, setVerDetalle] = useState(false)
+    // FV (05/12/2026): las piezas en Ensayo se separan en Insp. 1 (sin la inspección 1 de Calidad) e Insp. 2 (esperan ensayo)
+    const insp = useInspeccionesOfFv(planta === 'fv' ? orden.orden_fabricacion : null, planta === 'fv' ? Math.max(0, orden.acabado || 0) : 0)
     // FV: las 4 fechas del Semáforo guardadas al cargar las órdenes
     const semaforo = useFechasSemaforoFv(planta === 'fv')
     const fechasSem = semaforo?.mapa.get(String(orden.orden_fabricacion ?? '').trim())
@@ -353,18 +356,20 @@ export default function OrdenCard({ orden, isActive, onClick, moldes, planta, co
             {/* Right Section: Process Grid */}
             {planta === 'fv' ? (
                 // FV: mismo orden del encabezado. En la base, las piezas en Ensayo cuentan en `acabado` y las de
-                // Guacales (por poner o ya en huacal) en `empaque`; la reparación larga suma en Reparación
-                <div className="sm:col-span-2 flex-1 lg:pl-3 grid grid-cols-4 sm:grid-cols-7 gap-1">
+                // Guacales (por poner o ya en huacal) en `empaque`; la reparación larga suma en Reparación.
+                // 05/12/2026: nombres de Calidad FV: Insp. 1 · Acabado, Insp. 2 · Ensayo, Insp. 3 · Huacales
+                <div className="sm:col-span-2 flex-1 lg:pl-3 grid grid-cols-4 sm:grid-cols-8 gap-1">
                     <MiniMetric label="Cantidad" value={cantidadTotal} color={isExcedido ? "bg-[#d14747] border-[#d14747] [&>span]:!text-white" : "bg-[#324354] border-[#324354] [&>span]:!text-white"} fv siempre />
                     <MiniMetric label="Programado" value={programadoCalculado} color="bg-[#7B8E90]/20 border-[#7B8E90]/60" fv siempre />
                     <MiniMetric label="Pintura" value={Math.max(0, orden.pintura || 0)} fv />
                     <MiniMetric label="Vaciado" value={Math.max(0, orden.vaciado || 0)} fv />
                     <MiniMetric label="Herrajes" value={Math.max(0, orden.herrajes || 0)} fv />
                     <MiniMetric label="Pulido" value={Math.max(0, orden.pulido || 0)} fv />
-                    <MiniMetric label="Ensayo" value={Math.max(0, orden.acabado || 0)} fv />
+                    <MiniMetric label="Insp. 1 Acabado" value={insp.insp1} fv titulo="Inspección 1 · Acabado 1: piezas pulidas que esperan la inspección 1 de Calidad FV" />
+                    <MiniMetric label="Insp. 2 Ensayo" value={insp.insp2} fv titulo="Inspección 2 · Ensayo: piezas con la inspección 1 que esperan el ensayo" />
 
                     <MiniMetric label="Reparación" value={Math.max(0, orden.reparacion || 0) + Math.max(0, orden.reparacion_larga || 0)} fv />
-                    <MiniMetric label="Huacales" value={Math.max(0, orden.empaque || 0)} fv />
+                    <MiniMetric label="Insp. 3 Huacales" value={Math.max(0, orden.empaque || 0)} fv titulo="Inspección 3 · Huacales: piezas ensayadas que esperan el huacal" />
                     <MiniMetric label="Saldo" value={Math.max(0, orden.saldo || 0)} fv />
                     <MiniMetric label="Destrucción" value={Math.max(0, orden.destruccion || 0)} fv />
                     <MiniMetric label="Digitado" value={Math.max(0, orden.digitado || 0)} fv />

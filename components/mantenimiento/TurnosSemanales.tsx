@@ -5,7 +5,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CalendarDays, Copy, Eye, EyeOff, Factory, GripVertical, Loader2, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Copy, Eye, EyeOff, Factory, GripVertical, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { PLANTAS_SP } from '@/lib/sistema-produccion/cumplimiento';
 import { MAX_NP, MIN_PR, modalidadDeHoy, type HorarioDia, type Modalidad } from '@/lib/mantenimiento/turnosModalidad';
@@ -36,8 +36,10 @@ const COLOR_MOD: Record<Modalidad, string> = {
   PRNP: 'bg-amber-50 text-amber-700 border-amber-200', INACTIVO: 'bg-slate-100 text-slate-500 border-slate-200',
 };
 
-// Turnos del horario de mantenimiento (colores del cuadro que se compartía en Excel)
-export const TURNOS_MANT: { codigo: string; horario: string; color: string; texto?: string }[] = [
+// Turnos del horario de mantenimiento (colores del cuadro que se compartía en Excel). Respaldo: desde el 05/12/2026 se
+// editan en la tabla mant_turnos_catalogo (botón "Editar turnos"); si la tabla no existe se usan estos.
+export type TurnoMant = { codigo: string; horario: string; color: string; texto?: string };
+export const TURNOS_MANT: TurnoMant[] = [
   { codigo: 'T1', horario: '05:30 – 12:50', color: '#FFC966' },
   { codigo: 'T2', horario: '07:30 – 14:50', color: '#9DDCF5' },
   { codigo: 'T3', horario: '14:50 – 22:10', color: '#FFF200' },
@@ -51,9 +53,9 @@ export const TURNOS_MANT: { codigo: string; horario: string; color: string; text
 const DESCANSO = { codigo: 'D', nombre: 'Descanso', color: '#E5E7EB' };
 const VACACIONES = { codigo: 'V', nombre: 'Vacaciones', color: '#C4B5FD' };
 // Código y texto de ayuda de una celda
-const info = (c: string | null | undefined) => !c ? { cod: '—', sub: '' }
+const infoDe = (turnos: TurnoMant[], c: string | null | undefined) => !c ? { cod: '—', sub: '' }
   : c === 'D' ? { cod: 'D', sub: 'Descanso' } : c === 'V' ? { cod: 'V', sub: 'Vacaciones' }
-  : { cod: c, sub: TURNOS_MANT.find(x => x.codigo === c)?.horario || '' };
+  : { cod: c, sub: turnos.find(x => x.codigo === c)?.horario || 'Turno eliminado' };
 const DIAS = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
 
 type Fila = { tecnico_id: number; tecnico_nombre: string; dias: (string | null)[] };
@@ -96,6 +98,10 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
   // Técnicos quitados de la tabla de turnos (siguen en la cuadrilla); se pueden volver a mostrar
   const [ocultos, setOcultos] = useState<Set<number>>(new Set());
   const [verOcultos, setVerOcultos] = useState(false);
+  // Técnicos sin turnos en la semana actual ni en la próxima: ocultos por defecto (se recuerda en el navegador)
+  const [verSinTurno, setVerSinTurnoSt] = useState(false);
+  useEffect(() => { try { if (localStorage.getItem('mant_turnos_ver_sin_turno') === '1') setVerSinTurnoSt(true); } catch { /* sin almacenamiento */ } }, []);
+  const setVerSinTurno = (v: boolean) => { setVerSinTurnoSt(v); try { localStorage.setItem('mant_turnos_ver_sin_turno', v ? '1' : '0'); } catch { /* sin almacenamiento */ } };
   const [arrastrando, setArrastrando] = useState<number | null>(null);
   const [sobre, setSobre] = useState<number | null>(null);
   // Horario de las plantas por semana: { semana: { planta: [7 días] } }
@@ -106,6 +112,10 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
   const [reubicando, setReubicando] = useState(false);
   const [avisoReubicacion, setAvisoReubicacion] = useState<string | null>(null);
   const ultimoIntento = useRef('');
+  // Catálogo de turnos (mant_turnos_catalogo); sin tabla → los fijos
+  const [turnos, setTurnos] = useState<TurnoMant[]>(TURNOS_MANT);
+  const [editTurnos, setEditTurnos] = useState(false);
+  const info = (c: string | null | undefined) => infoDe(turnos, c);
 
   const hoy = new Date();
   const semanas = useMemo(() => {
@@ -136,6 +146,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
       (hp.data || []).forEach((r: { semana: string; planta: string; dias: HorarioDia[] }) => { (m[r.semana] = m[r.semana] || {})[r.planta] = r.dias || []; });
       setHorario(m);
     }
+    const cat = await supabase.from('mant_turnos_catalogo').select('codigo, inicio, fin, color, texto, orden').order('orden').order('codigo');
+    if (!cat.error && cat.data?.length) setTurnos(cat.data.map((r: any) => ({ codigo: r.codigo, horario: `${r.inicio} – ${r.fin}`, color: r.color, texto: r.texto || undefined })));
     let o = await supabase.from('mant_turnos_orden').select('tecnico_id, orden, oculto');
     if (o.error && /oculto/.test(o.error.message)) o = await supabase.from('mant_turnos_orden').select('tecnico_id, orden') as typeof o;
     if (!o.error) {
@@ -149,7 +161,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
   useEffect(() => { void cargar(); }, [cargar]);
 
   // Técnicos activos (y los que ya tienen turnos en la semana aunque ahora estén inactivos)
-  const lista = useMemo(() => {
+  const { lista, sinTurno } = useMemo(() => {
     const deSemana = filas[claveSemana] || [];
     const ids = new Set(deSemana.map(f => f.tecnico_id));
     // Activos y los que tienen turnos en alguna de las dos semanas (en descanso hoy quedan Inactivos, pero siguen en la tabla)
@@ -163,12 +175,14 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
     // Primero los que tienen turnos, en el orden del primer turno de la semana; luego el resto por nombre
     const primero = (id: number) => {
       const d = deSemana.find(f => f.tecnico_id === id)?.dias.find(x => x && x !== 'D' && x !== 'V');
-      return d ? TURNOS_MANT.findIndex(t => t.codigo === d) : 99;
+      return d ? turnos.findIndex(t => t.codigo === d) : 99;
     };
     // El orden guardado (arrastrando) manda; los técnicos sin orden van al final
     const ord = (id: number) => (id in orden ? orden[id] : 100000);
-    return todos.filter(t => verOcultos || !ocultos.has(t.id)).sort((a, b) => ord(a.id) - ord(b.id) || (ids.has(b.id) ? 1 : 0) - (ids.has(a.id) ? 1 : 0) || primero(a.id) - primero(b.id) || a.nombre.localeCompare(b.nombre));
-  }, [technicians, filas, claveSemana, orden, ocultos, verOcultos]);
+    const ordenados = todos.filter(t => verOcultos || !ocultos.has(t.id)).sort((a, b) => ord(a.id) - ord(b.id) || (ids.has(b.id) ? 1 : 0) - (ids.has(a.id) ? 1 : 0) || primero(a.id) - primero(b.id) || a.nombre.localeCompare(b.nombre));
+    const sinTurno = ordenados.filter(t => !conTurnos.has(t.id)).length;
+    return { lista: verSinTurno ? ordenados : ordenados.filter(t => conTurnos.has(t.id)), sinTurno };
+  }, [technicians, filas, claveSemana, orden, ocultos, verOcultos, turnos, verSinTurno]);
 
   // Quitar (o volver a mostrar) un técnico de la tabla de turnos
   const ocultar = async (id: number, valor: boolean) => {
@@ -279,11 +293,11 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
       const suyas = (tec?.especialidad || tec?.planta || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
       const idx = plantas.map((p, k) => (suyas.includes(p.toUpperCase()) ? k : -1)).filter(k => k >= 0);
       const usar = idx.length ? idx : plantas.map((_, k) => k);
-      const r = modalidadDeHoy(cod, TURNOS_MANT.find(t => t.codigo === cod)?.horario, usar.map(k => hp[k]), diaIdx, usar.map(k => sig[k]));
+      const r = modalidadDeHoy(cod, turnos.find(t => t.codigo === cod)?.horario, usar.map(k => hp[k]), diaIdx, usar.map(k => sig[k]));
       if (r) res[f.tecnico_id] = { ...r, plantas: idx.length ? idx.map(k => plantas[k]) : null };
     });
     return { listo: true, res };
-  }, [horario, filas, diasDeSemana, technicians, ocultos]);
+  }, [horario, filas, diasDeSemana, technicians, ocultos, turnos]);
   const ubicacion = useMemo(() => calcularDistribucion(semanaHoy, hoyIdx, iso(semanas.proxima)),
     [calcularDistribucion, semanaHoy, hoyIdx, semanas]);
   // Los 7 días de la próxima semana, para la cuadrilla (vista "Próxima semana")
@@ -362,7 +376,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
     if (!c) return { background: '#ffffff', color: '#94a3b8' };
     if (c === 'D') return { background: DESCANSO.color, color: '#64748b' };
     if (c === 'V') return { background: VACACIONES.color, color: '#3b0764' };
-    const t = TURNOS_MANT.find(x => x.codigo === c);
+    const t = turnos.find(x => x.codigo === c);
     return t ? { background: t.color, color: t.texto || '#1f2937' } : { background: '#fff', color: '#1f2937' };
   };
 
@@ -387,6 +401,13 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
               </button>
             ))}
           </div>
+          {sinTurno > 0 && (
+            <button type="button" onClick={() => setVerSinTurno(!verSinTurno)}
+              title={verSinTurno ? 'Esconder los técnicos que no tienen turnos en la semana actual ni en la próxima' : 'Mostrar los técnicos sin turnos para asignarles uno'}
+              className="h-7 px-3 rounded-lg bg-white border border-[#e2ded5] text-slate-600 text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]">
+              {verSinTurno ? <EyeOff size={13} /> : <Eye size={13} />} {verSinTurno ? `Ocultar sin turno (${sinTurno})` : `Ver sin turno (${sinTurno})`}
+            </button>
+          )}
           {ocultos.size > 0 && (
             <button type="button" onClick={() => setVerOcultos(v => !v)}
               className="h-7 px-3 rounded-lg bg-white border border-[#e2ded5] text-slate-600 text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]">
@@ -469,7 +490,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                           title={info(dias[i]).sub || 'Sin turno'} aria-label={`Turno ${DIAS[i].toLowerCase()} de ${t.nombre}`}
                           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                           <option value="">— Sin turno</option>
-                          {TURNOS_MANT.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.horario}</option>)}
+                          {turnos.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.horario}</option>)}
                           <option value="D">D · Descanso</option>
                           <option value="V">V · Vacaciones</option>
                         </select>
@@ -480,7 +501,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                         title="Poner el mismo turno de lunes a sábado (domingo descanso), o vacaciones toda la semana"
                         className="w-full h-7 bg-white border border-slate-200 rounded text-[10px] font-bold text-slate-600 outline-none cursor-pointer">
                         <option value="">Lun–Sáb…</option>
-                        {TURNOS_MANT.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.horario}</option>)}
+                        {turnos.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.horario}</option>)}
                         <option value="V">V · Vacaciones (toda la semana)</option>
                       </select>
                     </td>
@@ -488,7 +509,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                 );
               })}
               {!lista.length && (
-                <tr><td colSpan={9} className="border border-slate-300 py-8 text-center text-slate-400 font-semibold">No hay técnicos activos.</td></tr>
+                <tr><td colSpan={9} className="border border-slate-300 py-8 text-center text-slate-400 font-semibold">{sinTurno > 0 ? `Nadie tiene turnos esta semana ni la próxima. Toque "Ver sin turno (${sinTurno})" para asignarlos.` : 'No hay técnicos activos.'}</td></tr>
               )}
             </tbody>
           </table>
@@ -497,7 +518,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
 
       {/* Convenciones de turnos */}
       <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
-        {TURNOS_MANT.map(x => (
+        {turnos.map(x => (
           <span key={x.codigo} className="flex items-center gap-1.5 text-[11px] font-bold rounded-md border border-slate-300 overflow-hidden">
             <span className="px-1.5 py-0.5 bg-[#F6F3EE] text-[#324354]">{x.codigo}</span>
             <span className="px-1.5 py-0.5" style={{ background: x.color, color: x.texto || '#1f2937' }}>{x.horario}</span>
@@ -511,8 +532,17 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
           <span className="px-1.5 py-0.5 bg-[#F6F3EE] text-[#324354]">V</span>
           <span className="px-1.5 py-0.5" style={{ background: VACACIONES.color, color: '#3b0764' }}>Vacaciones</span>
         </span>
+        <button type="button" onClick={() => setEditTurnos(true)} title="Agregar, editar o eliminar turnos"
+          className="h-6 px-2.5 rounded-md bg-[#324354] text-white text-[11px] font-bold flex items-center gap-1 hover:bg-[#254153]">
+          <Pencil size={12} /> Editar turnos
+        </button>
       </div>
     </section>
+    {editTurnos && (
+      <EditorTurnos turnos={turnos} userEmail={userEmail} onClose={() => setEditTurnos(false)}
+        enUso={c => Object.values(filas).flat().some(f => f.dias.includes(c))}
+        onGuardado={l => { setTurnos(l); setEditTurnos(false); }} />
+    )}
 
     {/* Horario de las plantas en la semana: con él y el turno de hoy de cada técnico se ubica la cuadrilla */}
     <section className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-[#e2ded5] space-y-3 w-full mt-4">
@@ -672,5 +702,123 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
       )}
     </section>
     </>
+  );
+}
+
+// ── Editor del catálogo de turnos (agregar, editar, eliminar) ──
+type FilaEdit = { codigo: string; original?: string; inicio: string; fin: string; color: string; letraBlanca: boolean };
+const partir = (h: string) => { const m = h.match(/(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})/); return m ? [m[1].padStart(5, '0'), m[2].padStart(5, '0')] : ['06:00', '14:00']; };
+
+function EditorTurnos({ turnos, userEmail, enUso, onClose, onGuardado }: {
+  turnos: TurnoMant[]; userEmail?: string; enUso: (codigo: string) => boolean;
+  onClose: () => void; onGuardado: (l: TurnoMant[]) => void;
+}) {
+  const [lista, setLista] = useState<FilaEdit[]>(() => turnos.map(t => {
+    const [inicio, fin] = partir(t.horario);
+    return { codigo: t.codigo, original: t.codigo, inicio, fin, color: t.color, letraBlanca: (t.texto || '').toLowerCase() === '#ffffff' };
+  }));
+  const [borrados, setBorrados] = useState<string[]>([]);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape' && !guardando) onClose(); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [onClose, guardando]);
+
+  const set = (i: number, c: Partial<FilaEdit>) => setLista(l => l.map((x, j) => (j === i ? { ...x, ...c } : x)));
+  const agregar = () => {
+    const usados = new Set(lista.map(x => x.codigo.toUpperCase()));
+    let n = 1; while (usados.has(`T${n}`)) n++;
+    setLista(l => [...l, { codigo: `T${n}`, inicio: '06:00', fin: '14:00', color: '#E0F2FE', letraBlanca: false }]);
+  };
+  const quitar = (i: number) => {
+    const x = lista[i];
+    if (x.original && enUso(x.original)) { setError(`${x.original} está puesto en los turnos de esta semana o la próxima: cámbielo a los técnicos antes de eliminarlo.`); return; }
+    if (x.original) setBorrados(b => [...b, x.original!]);
+    setLista(l => l.filter((_, j) => j !== i));
+    setError(null);
+  };
+
+  const guardar = async () => {
+    setError(null);
+    const cods = lista.map(x => x.codigo.trim().toUpperCase());
+    if (cods.some(c => !c)) { setError('Todos los turnos necesitan un código.'); return; }
+    if (cods.some(c => c === 'D' || c === 'V')) { setError('D y V están reservados para Descanso y Vacaciones.'); return; }
+    if (new Set(cods).size !== cods.length) { setError('Hay códigos repetidos.'); return; }
+    if (lista.some(x => !/^\d{2}:\d{2}$/.test(x.inicio) || !/^\d{2}:\d{2}$/.test(x.fin))) { setError('Revise las horas de inicio y fin.'); return; }
+    // Un código renombrado que ya está puesto en los turnos dejaría esas celdas sin horario
+    const renombrado = lista.find(x => x.original && x.original !== x.codigo.trim().toUpperCase() && enUso(x.original));
+    if (renombrado) { setError(`${renombrado.original} está puesto en los turnos de esta semana o la próxima: no se puede cambiar su código (sí su horario y color).`); return; }
+    setGuardando(true);
+    const ahora = new Date().toISOString();
+    const filas = lista.map((x, k) => ({
+      codigo: x.codigo.trim().toUpperCase(), inicio: x.inicio, fin: x.fin, color: x.color,
+      texto: x.letraBlanca ? '#ffffff' : null, orden: k + 1, actualizado_por: userEmail || null, actualizado_at: ahora,
+    }));
+    const quitarCods = [...borrados, ...lista.filter(x => x.original && x.original !== x.codigo.trim().toUpperCase()).map(x => x.original!)]
+      .filter(c => !filas.some(f => f.codigo === c));
+    const up = await supabase.from('mant_turnos_catalogo').upsert(filas, { onConflict: 'codigo' });
+    let err = up.error;
+    if (!err && quitarCods.length) err = (await supabase.from('mant_turnos_catalogo').delete().in('codigo', quitarCods)).error;
+    setGuardando(false);
+    if (err) {
+      setError(/mant_turnos_catalogo|relation|schema cache/i.test(err.message) ? 'Falta ejecutar mant_turnos_catalogo.sql en Supabase.' : `No se guardó: ${err.message}`);
+      return;
+    }
+    onGuardado(filas.map(f => ({ codigo: f.codigo, horario: `${f.inicio} – ${f.fin}`, color: f.color, texto: f.texto || undefined })));
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-5 overflow-y-auto"
+      onMouseDown={e => { if (e.target === e.currentTarget && !guardando) onClose(); }}>
+      <div className="bg-white rounded-2xl border-2 border-[#324354] shadow-2xl w-full max-w-2xl max-h-[94vh] overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between gap-3 p-4 border-b border-[#e2ded5]">
+          <div>
+            <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">Configuración</span>
+            <h3 className="text-xl font-black text-[#324354] mt-1">Turnos de mantenimiento</h3>
+          </div>
+          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600" title="Cerrar"><X size={18} /></button>
+        </div>
+        <div className="p-4 space-y-2 overflow-y-auto">
+          <p className="text-[11px] text-slate-500">Si la hora de fin es menor que la de inicio, el turno pasa de medianoche (p. ej. 22:10 – 05:30). Los cambios de horario se aplican a la ubicación de la cuadrilla y a la asignación de preventivos.</p>
+          <div className="grid grid-cols-[70px_1fr_1fr_44px_70px_28px] gap-1.5 items-center text-[10px] font-black uppercase text-slate-500 px-1">
+            <span>Código</span><span>Inicio</span><span>Fin</span><span>Color</span><span>Letra</span><span />
+          </div>
+          {lista.map((x, i) => (
+            <div key={i} className="grid grid-cols-[70px_1fr_1fr_44px_70px_28px] gap-1.5 items-center">
+              <input value={x.codigo} onChange={e => set(i, { codigo: e.target.value.toUpperCase().slice(0, 6) })}
+                className="h-8 px-2 rounded-lg border border-gray-300 text-xs font-black text-center outline-none focus:ring-2 focus:ring-[#324354]/20"
+                style={{ background: x.color, color: x.letraBlanca ? '#ffffff' : '#1f2937' }} />
+              <input type="time" value={x.inicio} onChange={e => set(i, { inicio: e.target.value })} className="h-8 px-2 rounded-lg border border-gray-300 text-xs font-bold" />
+              <input type="time" value={x.fin} onChange={e => set(i, { fin: e.target.value })} className="h-8 px-2 rounded-lg border border-gray-300 text-xs font-bold" />
+              <input type="color" value={x.color} onChange={e => set(i, { color: e.target.value })} className="h-8 w-full rounded-lg border border-gray-300 cursor-pointer" title="Color del turno" />
+              <button type="button" onClick={() => set(i, { letraBlanca: !x.letraBlanca })} title="Color de la letra"
+                className={`h-8 rounded-lg border text-[10px] font-black ${x.letraBlanca ? 'bg-[#324354] text-white border-[#324354]' : 'bg-white text-[#324354] border-gray-300'}`}>
+                {x.letraBlanca ? 'Blanca' : 'Oscura'}
+              </button>
+              <button type="button" onClick={() => quitar(i)} title="Eliminar turno" className="h-8 flex items-center justify-center text-slate-400 hover:text-[#d14747]"><Trash2 size={14} /></button>
+            </div>
+          ))}
+          <button type="button" onClick={agregar} className="h-8 px-3 rounded-lg border border-dashed border-[#324354] text-[#324354] text-xs font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]">
+            <Plus size={14} /> Agregar turno
+          </button>
+          {error && (
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#d14747] bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              <AlertTriangle size={14} className="shrink-0" /> {error}
+            </div>
+          )}
+        </div>
+        <div className="flex justify-end gap-2 p-3 bg-[#F6F3EE] border-t border-[#e2ded5]">
+          <button type="button" onClick={onClose} disabled={guardando} className="h-9 px-4 rounded-lg bg-white border border-[#e2ded5] text-slate-600 text-xs font-bold">Cancelar</button>
+          <button type="button" onClick={() => void guardar()} disabled={guardando}
+            className="h-9 px-4 rounded-lg bg-[#324354] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50">
+            {guardando && <Loader2 size={13} className="animate-spin" />} Guardar turnos
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
   );
 }

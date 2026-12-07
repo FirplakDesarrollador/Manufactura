@@ -30,6 +30,10 @@ export interface MoverApi {
     devolver: (p: PiezaMover, email: string) => Promise<void>
     registrar: (orden: OrdenFabricacion, moldeId: number | null, destino: string, email: string) => Promise<void>
     cambiarMolde: (p: PiezaMover, moldeNuevoId: number, email: string, motivo: string) => Promise<void>
+    // FV (05/12/2026): revisión de Calidad de cada pieza (puntos 1·2·3) y destinos que avisan si hay piezas sin revisión
+    calidad?: (ids: string[]) => Promise<Map<string, number[]>>
+    PuntosCalidad?: React.ComponentType<{ etapas?: number[] }>
+    avisoSinCalidad?: (destino: string) => boolean
 }
 
 export default function MoverOf({ api, orden, moldes, usuarioEmail, onHecho }: {
@@ -78,7 +82,7 @@ export default function MoverOf({ api, orden, moldes, usuarioEmail, onHecho }: {
         key: string; registrer?: string; estado: string; molde?: string | null; moldeId?: number | null
         necesitaMolde?: boolean; ocupadoPor?: string; moldeNuevoId?: number | null
     }
-    const [eleccion, setEleccion] = useState<{ op: OpcionMover; unidades: Unidad[]; sel: Set<string>; libres: Molde[]; kit: boolean } | null>(null)
+    const [eleccion, setEleccion] = useState<{ op: OpcionMover; unidades: Unidad[]; sel: Set<string>; libres: Molde[]; kit: boolean; calidad?: Map<string, number[]> } | null>(null)
 
     const mover = async (op: OpcionMover) => {
         setAbierto(false)
@@ -119,12 +123,21 @@ export default function MoverOf({ api, orden, moldes, usuarioEmail, onHecho }: {
         let siguiente = 0
         for (const u of unidades) if (u.necesitaMolde) u.moldeNuevoId = libres[siguiente++]?.id ?? null
 
+        // Revisión de Calidad de las piezas (FV): si falla la consulta, no se muestran los puntos (no bloquea el movimiento)
+        let calidad: Map<string, number[]> | undefined
+        if (api.calidad) { try { calidad = await api.calidad(unidades.filter(u => u.registrer).map(u => u.registrer!)) } catch { calidad = undefined } }
+
         // Con una sola unidad queda marcada; con más, ninguna (se escoge unidad por unidad)
-        setEleccion({ op, unidades, sel: new Set(unidades.length === 1 && !(unidades[0].necesitaMolde && !unidades[0].moldeNuevoId) ? [unidades[0].key] : []), libres, kit })
+        setEleccion({ op, unidades, sel: new Set(unidades.length === 1 && !(unidades[0].necesitaMolde && !unidades[0].moldeNuevoId) ? [unidades[0].key] : []), libres, kit, calidad })
     }
 
-    const ejecutar = async (op: OpcionMover, elegidas: Unidad[], kit: boolean) => {
+    const ejecutar = async (op: OpcionMover, elegidas: Unidad[], kit: boolean, calidad?: Map<string, number[]>) => {
         if (!usuarioEmail) return
+        // FV: a Digitado / Tránsito se deja pasar aunque falte la revisión de Calidad, pero con aviso (queda la marca en la pieza)
+        if (api.avisoSinCalidad?.(op.id)) {
+            const sin = elegidas.filter(u => !u.registrer || (calidad?.get(u.registrer)?.length ?? 0) < 3)
+            if (sin.length && !confirm(`${sin.length} de ${elegidas.length} unidad(es) NO tienen completa la revisión de Calidad FV (Inspección 1, 2 y 3).\n\n¿Moverlas de todas formas a ${op.label}? Quedarán marcadas como "sin revisión de calidad".`)) return
+        }
         setMoviendo(true)
         let hechas = 0
         const errores: string[] = []
@@ -216,6 +229,7 @@ export default function MoverOf({ api, orden, moldes, usuarioEmail, onHecho }: {
                                                 {u.registrer ? <>Molde <b>{u.molde || 'sin molde'}</b></> : eleccion.kit ? 'Kit sin molde' : 'En Programado'}
                                                 {u.ocupadoPor && <span className="block text-[10px] font-bold text-amber-700">Su molde lo ocupa la OF {u.ocupadoPor}: se cambia de molde</span>}
                                             </span>
+                                            {api.PuntosCalidad && eleccion.calidad && u.registrer && <api.PuntosCalidad etapas={eleccion.calidad.get(u.registrer)} />}
                                             <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-[#deb841]/20 text-[#7a5f0e] shrink-0">{api.nombreEstado[u.estado] || u.estado}</span>
                                         </label>
                                         {u.necesitaMolde && (
@@ -237,7 +251,7 @@ export default function MoverOf({ api, orden, moldes, usuarioEmail, onHecho }: {
                             <button type="button" disabled={moviendo} onClick={() => setEleccion(null)}
                                 className="h-9 px-4 rounded-lg border border-[#e2ded5] bg-white text-[#324354] text-xs font-bold hover:bg-slate-50">Cancelar</button>
                             <button type="button" disabled={moviendo || eleccion.sel.size === 0}
-                                onClick={() => ejecutar(eleccion.op, eleccion.unidades.filter(u => eleccion.sel.has(u.key)), eleccion.kit)}
+                                onClick={() => ejecutar(eleccion.op, eleccion.unidades.filter(u => eleccion.sel.has(u.key)), eleccion.kit, eleccion.calidad)}
                                 className="h-9 px-4 rounded-lg bg-[#324354] hover:bg-[#254153] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50">
                                 {moviendo ? <Loader2 size={14} className="animate-spin" /> : <ArrowRightLeft size={14} />}
                                 Mover {eleccion.sel.size} unidad(es) a {eleccion.op.label}

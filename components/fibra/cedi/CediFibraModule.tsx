@@ -15,7 +15,8 @@ import CediList from './CediList'
 import OrdenCard from '@/components/pintura/OrdenCard'
 import * as XLSX from 'xlsx'
 
-export default function CediFibraModule({ userEmail }: { userEmail: string }) {
+// soloTransito (05/12/2026): módulo Tránsito del menú: solo las OF con piezas en tránsito y su pestaña Tránsito abierta
+export default function CediFibraModule({ userEmail, soloTransito = false }: { userEmail: string; soloTransito?: boolean }) {
     const [ordenes, setOrdenes] = useState<OrdenFabricacion[]>([])
     const [registros, setRegistros] = useState<RegistroTrazabilidad[]>([])
     const [allMoldes, setAllMoldes] = useState<Molde[]>([])
@@ -89,7 +90,7 @@ export default function CediFibraModule({ userEmail }: { userEmail: string }) {
     const { baseFilteredOrdenes, metrics } = useMetricasFibra(ordenes, registros, searchText, selectedDate)
 
     const filteredOrdenes = useMemo(() => baseFilteredOrdenes
-        .filter(o => (o.transito || 0) > 0 || (o.cedi || 0) > 0)
+        .filter(o => soloTransito ? (o.transito || 0) > 0 : (o.transito || 0) > 0 || (o.cedi || 0) > 0)
         .sort((a, b) => {
             const rawA = a.fecha_entrega_lote || a.fecha_ideal_produccion || a.fecha_entrega_estimada
             const rawB = b.fecha_entrega_lote || b.fecha_ideal_produccion || b.fecha_entrega_estimada
@@ -98,7 +99,7 @@ export default function CediFibraModule({ userEmail }: { userEmail: string }) {
             const valA = isNaN(dateA) ? Infinity : dateA
             const valB = isNaN(dateB) ? Infinity : dateB
             return valA - valB
-        }), [baseFilteredOrdenes])
+        }), [baseFilteredOrdenes, soloTransito])
 
     const selectedOrder = ordenes.find(o => o.id === selectedOrderId)
 
@@ -267,6 +268,7 @@ export default function CediFibraModule({ userEmail }: { userEmail: string }) {
                             <CediList
                                 order={selectedOrder}
                                 userEmail={userEmail}
+                                tabInicial={soloTransito ? 'Transito' : undefined}
                                 onRefresh={loadData}
                             />
                         </div>
