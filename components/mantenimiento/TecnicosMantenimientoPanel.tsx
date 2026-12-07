@@ -15,7 +15,7 @@ import { supabase } from '@/lib/supabase'
 type Tecnico = { id: number; name: string; turno: string; documento?: string; activo?: boolean }
 type Empleado = { id: number | string; nombreCompleto: string; cargo?: string; planta?: string; activo?: boolean }
 
-const CERRADOS = '("Completado","Resuelta","Cerrada","cerrada","Cancelada")'
+const CERRADOS = '("Completado","Resuelta","Cerrada","cerrada","Cancelada","No ejecutada")'
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 export default function TecnicosMantenimientoPanel({ technicians, empleados, onCambio }: {
