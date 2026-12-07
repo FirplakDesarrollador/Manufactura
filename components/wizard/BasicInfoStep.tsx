@@ -59,8 +59,12 @@ const PLANTA_TALENTO_HUMANO: Record<string, string[]> = {
     MBL: ["muebles", "muebles (calidad)"],
     CEFI: ["cefi"],
     RMOLD: ["rr moldes"],
-    MOLD: ["moldes"],
+    MOLD: ["moldes", "fabricacion de moldes"],
     CALID: ["calidad", "marmol (calidad)", "muebles (calidad)", "fibra (calidad)"],
+};
+// Puestos de la planta que en Talento Humano no tienen la planta asignada (se sugieren igual)
+const PUESTOS_EXTRA: Record<string, string[]> = {
+    MOLD: ["Laminador de moldes"],
 };
 // Nombres de Talento Humano sin espacios sobrantes (algunos traen dobles o al final y no se encontraban al buscar)
 const limpiarNombre = (n: string) => String(n || "").replace(/\s+/g, " ").trim();
@@ -70,7 +74,9 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
     const { evaluacionActual, iniciarEvaluacion, actualizarEvaluacion } = useStore();
     const [operarios, setOperarios] = useState<string[]>([]);
     // Operarios con su planta: el campo Operario sugiere primero los de la planta elegida y debajo todo el personal
-    const [empleados, setEmpleados] = useState<{ nombre: string; planta: string }[]>([]);
+    const [empleados, setEmpleados] = useState<{ nombre: string; planta: string; cargo: string }[]>([]);
+    // Cargos con su planta: el campo Puesto sugiere primero los de la planta elegida
+    const [cargosPlanta, setCargosPlanta] = useState<{ cargo: string; planta: string }[]>([]);
     const [puestos, setPuestos] = useState<string[]>([]);
     const [activePopup, setActivePopup] = useState<boolean>(false);
     const [currentUserName, setCurrentUserName] = useState<string>("");
@@ -89,7 +95,7 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
 
                         const { data: dataOp, error: errOp } = await externalSupabase
                             .from('empleados')
-                            .select('nombreCompleto, planta')
+                            .select('nombreCompleto, planta, cargo')
                             .eq('activo', true)
                             .order('nombreCompleto', { ascending: true });
 
@@ -97,18 +103,19 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
                             console.warn('Talento Humano (empleados) no disponible:', errOp.message || errOp);
                         } else if (dataOp && dataOp.length > 0) {
                             loadedOperarios = [...new Set(dataOp.map(d => limpiarNombre(d.nombreCompleto)))];
-                            setEmpleados(dataOp.map(d => ({ nombre: limpiarNombre(d.nombreCompleto), planta: sinTildes(d.planta) })));
+                            setEmpleados(dataOp.map(d => ({ nombre: limpiarNombre(d.nombreCompleto), planta: sinTildes(d.planta), cargo: limpiarNombre(d.cargo) })));
                         }
 
                         const { data: dataCargos, error: errCargos } = await externalSupabase
                             .from('cargos')
-                            .select('cargo')
+                            .select('cargo, planta')
                             .order('cargo', { ascending: true });
 
                         if (errCargos) {
                             console.warn('Talento Humano (cargos) no disponible:', errCargos.message || errCargos);
                         } else if (dataCargos && dataCargos.length > 0) {
-                            loadedPuestos = dataCargos.map(d => d.cargo).filter(Boolean);
+                            loadedPuestos = [...new Set(dataCargos.map(d => limpiarNombre(d.cargo)).filter(Boolean))];
+                            setCargosPlanta(dataCargos.map(d => ({ cargo: limpiarNombre(d.cargo), planta: sinTildes(d.planta) })));
                         }
                     } catch (extErr) {
                         console.warn('Error consultando base externa:', extErr);
@@ -268,6 +275,12 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
     // Sugeridos: personal de la planta elegida según Talento Humano. Se puede elegir cualquier persona de Firplak
     // (pudo ser trasladada sin que la cambiaran en el Gestor de Personal)
     const plantasTH = PLANTA_TALENTO_HUMANO[formData.planta] || [];
+    // Puestos sugeridos: cargos de la planta en Talento Humano, los que tiene hoy su personal y los extra
+    const puestosDePlanta = [...new Set([
+        ...cargosPlanta.filter(c => plantasTH.includes(c.planta)).map(c => c.cargo),
+        ...empleados.filter(e => plantasTH.includes(e.planta)).map(e => e.cargo),
+        ...(PUESTOS_EXTRA[formData.planta] || []),
+    ].filter(c => c && puestos.includes(c)))].sort((a, b) => a.localeCompare(b, "es"));
     const delaPlanta = [...new Set(empleados.filter(e => plantasTH.includes(e.planta)).map(e => e.nombre))].sort((a, b) => a.localeCompare(b, "es"));
 
     return (
@@ -317,7 +330,10 @@ export default function BasicInfoStep({ onNext }: { onNext: () => void }) {
                             <SearchableSelect 
                                 name="puesto" 
                                 label="Puesto" 
-                                options={puestos} 
+                                options={puestos}
+                                destacados={puestosDePlanta}
+                                tituloDestacados={`Puestos de ${formData.planta} en Talento Humano`}
+                                tituloResto="Todos los puestos de Firplak"
                                 placeholder="Seleccione un puesto" 
                                 required={true}
                                 defaultValue={formData.puesto}
