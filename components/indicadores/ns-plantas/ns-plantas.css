@@ -1,0 +1,303 @@
+/*
+ * Tablero NS Plantas, traído de IndicadoresFirplak (app/styles/billing.css + app/styles/ns-plantas.css + tokens de globals.css).
+ * Todo va dentro de .ns-embed para no chocar con Tailwind ni con otras pantallas de Manufactura.
+ */
+
+@keyframes ns-skeleton-pulse { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@keyframes ns-spin { to { transform: rotate(360deg); } }
+@keyframes ns-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ns-slide-in-right { from { transform: translateX(100%); } to { transform: none; } }
+
+.ns-embed {
+  /* Tokens de marca (IndicadoresFirplak: docs/manual-identidad-web.md) */
+  --navy-900: #1F2B37;
+  --navy-700: #324354;
+  --navy-50: #EEF1F4;
+  --sage-800: #46555A;
+  --sage-700: #5A6B6D;
+  --sage-500: #7B8E90;
+  --sage-50: #EFF2F2;
+  --gray-100: #F4F6F8;
+  --gray-200: #E3E7EB;
+  --gray-600: #5F6B73;
+  --white: #FFFFFF;
+  --success: #3D6E55;
+  --warning: #8A6420;
+  --danger: #9E4335;
+  --color-surface: var(--white);
+  --color-surface-muted: var(--gray-100);
+  --color-text: var(--navy-700);
+  --color-text-strong: var(--navy-900);
+  --color-text-muted: var(--gray-600);
+  --color-accent: var(--sage-500);
+  --color-accent-text: var(--sage-700);
+  --color-border: var(--gray-200);
+  --color-border-control: var(--sage-500);
+  --color-focus: var(--sage-700);
+  --color-overlay: rgb(31 43 55 / .45);
+  --text-h1: clamp(1.875rem, 1.4rem + 2vw, 3rem);
+  --text-h2: clamp(1.0625rem, 1rem + .35vw, 1.25rem);
+  --text-kpi: clamp(1.5rem, 1.2rem + 1vw, 2rem);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px rgb(50 67 84 / .06);
+  --shadow-lg: 0 16px 48px rgb(50 67 84 / .14);
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --control-height: 44px;
+
+  color: var(--color-text);
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  font-size: .9375rem;
+  gap: var(--space-5);
+  line-height: 1.5;
+  width: 100%;
+
+  @media (min-width: 1024px) { --control-height: 40px; }
+
+  h1, h2, p { margin: 0; }
+  :focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+  /* ── Encabezado y selector Resumen / Detalle ── */
+  .billing-heading-row { display: flex; flex-direction: column; gap: var(--space-4); }
+  .billing-eyebrow, .billing-panel-kicker { color: var(--color-text-muted); display: block; font-size: .75rem; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; }
+  .billing-eyebrow span { color: var(--color-accent); padding: 0 var(--space-1); }
+  .billing-heading-row h1 { color: var(--color-text); font-size: var(--text-h1); font-weight: 300; letter-spacing: -.02em; line-height: 1.15; margin: var(--space-2) 0; }
+  .billing-heading-row p { color: var(--color-text-muted); max-width: 68ch; }
+  .ns-view-switch { align-self: flex-start; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-pill); display: inline-flex; flex: none; gap: 2px; padding: 3px; }
+  .ns-view-switch button { background: transparent; border: 0; border-radius: var(--radius-pill); color: var(--color-text-muted); font-size: .8125rem; font-weight: 600; min-height: 36px; padding: 0 var(--space-4); }
+  .ns-view-switch button:hover { color: var(--color-text); }
+  .ns-view-switch button.active { background: var(--navy-700); color: var(--white); }
+
+  /* ── Botones ── */
+  .billing-secondary-button { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border-control); border-radius: var(--radius-sm); color: var(--color-text); display: inline-flex; font-size: .875rem; font-weight: 500; gap: var(--space-2); justify-content: center; min-height: var(--control-height); padding: 0 var(--space-4); transition: background var(--duration-fast) var(--ease-out); white-space: nowrap; }
+  .billing-secondary-button:hover:not(:disabled) { background: var(--navy-50); }
+  .billing-secondary-button.small { font-size: .8125rem; min-height: 40px; padding: 0 var(--space-3); }
+  .billing-secondary-button:disabled { opacity: .45; }
+  .billing-table-actions { align-items: center; display: flex; gap: var(--space-2); }
+
+  /* ── Barra de filtros ── */
+  .billing-filterbar { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); margin: 0; padding: var(--space-3); }
+  .billing-filterbar select { appearance: none; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%235A6B6D' stroke-width='2'%3E%3Cpath d='m2 4.5 4 4 4-4'/%3E%3C/svg%3E") no-repeat right center; border: 0; color: var(--color-text); cursor: pointer; flex: 1; font-size: .875rem; font-weight: 600; min-width: 0; outline: 0; padding: 0 var(--space-5) 0 var(--space-1); }
+  .billing-reset-button { background: transparent; border: 0; color: var(--color-accent-text); font-size: .875rem; font-weight: 500; min-height: var(--control-height); padding: 0 var(--space-2); white-space: nowrap; }
+  .billing-reset-button:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .ns-filterbar { align-items: center; display: grid; gap: var(--space-3); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ns-filterbar > label { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border-control); border-radius: var(--radius-sm); display: flex; gap: var(--space-2); min-height: var(--control-height); min-width: 0; padding: 0 var(--space-3); transition: border-color var(--duration-fast) var(--ease-out); }
+  .ns-filterbar > label:focus-within { border-color: var(--color-focus); outline: 2px solid var(--color-focus); outline-offset: 1px; }
+  .ns-filterbar > label svg { color: var(--color-accent-text); flex: none; }
+  .ns-filterbar > label span { color: var(--color-text-muted); font-size: .8125rem; white-space: nowrap; }
+  .ns-filterbar .ns-filter-search { grid-column: 1 / -1; }
+  .ns-filterbar .ns-filter-search input { background: transparent; border: 0; color: var(--color-text); flex: 1; font-size: .875rem; min-width: 0; outline: 0; }
+  .ns-filterbar .ns-filter-search input::placeholder { color: var(--color-text-muted); }
+  .ns-filterbar .billing-reset-button { grid-column: 1 / -1; justify-self: end; }
+  .ns-filterbar .billing-reset-button:disabled { color: var(--color-text-muted); cursor: default; opacity: .6; text-decoration: none; }
+
+  /* ── Alerta ── */
+  .billing-alert { align-items: center; background: rgb(158 67 53 / .08); border: 1px solid rgb(158 67 53 / .25); border-radius: var(--radius-sm); color: var(--danger); display: flex; flex-wrap: wrap; font-size: .875rem; gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+  .billing-alert svg { flex: none; }
+  .billing-alert span { flex: 1; min-width: 200px; }
+  .billing-alert button { background: transparent; border: 0; color: var(--danger); font-weight: 600; min-height: 36px; padding: 0 var(--space-2); }
+  .billing-alert button:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+  /* ── Tarjetas: NS general + una por planta. Clic = filtrar la planta (otro clic la quita). ── */
+  .ns-kpi-strip { display: grid; gap: var(--space-3); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ns-kpi-card { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); color: var(--color-text); cursor: pointer; display: flex; flex-direction: column; font: inherit; gap: var(--space-2); min-height: 112px; min-width: 0; padding: var(--space-4); text-align: left; transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+  .ns-kpi-card:hover { border-color: var(--color-border-control); box-shadow: 0 6px 18px rgb(50 67 84 / .08); }
+  .ns-kpi-card.selected { border-color: var(--navy-700); box-shadow: inset 0 0 0 1px var(--navy-700); }
+  .ns-kpi-card.general { background: var(--sage-50); grid-column: 1 / -1; }
+  .ns-kpi-card.skeleton { cursor: default; }
+  .ns-kpi-card.skeleton .billing-skeleton { display: block; height: 100%; min-height: 72px; }
+  .ns-kpi-head { align-items: center; display: flex; gap: var(--space-2); justify-content: space-between; min-width: 0; }
+  .ns-kpi-head strong { font-size: .8125rem; font-weight: 700; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+  .ns-kpi-target { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-pill); font-size: .75rem; font-weight: 600; padding: 1px 10px; white-space: nowrap; }
+  .ns-kpi-body { align-items: baseline; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .ns-kpi-value { font-size: 1.75rem; font-variant-numeric: tabular-nums; font-weight: 700; line-height: 1.1; }
+  .ns-kpi-card.general .ns-kpi-value { font-size: 2.25rem; }
+  .ns-kpi-detail { color: var(--color-text-muted); font-size: .8125rem; }
+  .ns-kpi-state { align-items: center; display: inline-flex; font-size: .75rem; font-weight: 600; gap: var(--space-1); margin-top: auto; }
+  .ns-kpi-value.success, .ns-kpi-state.success { color: var(--success); }
+  .ns-kpi-value.warning, .ns-kpi-state.warning { color: var(--warning); }
+  .ns-kpi-value.danger, .ns-kpi-state.danger { color: var(--danger); }
+  .ns-kpi-value.neutral, .ns-kpi-state.neutral { color: var(--color-text-muted); }
+
+  /* ── Paneles y gráficas ── */
+  .billing-panel { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-sm); min-width: 0; padding: var(--space-5) var(--space-4); }
+  .billing-panel-heading, .billing-table-heading { align-items: flex-start; display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); justify-content: space-between; }
+  .billing-panel h2, .billing-table-heading h2 { color: var(--color-text); font-size: var(--text-h2); font-weight: 500; line-height: 1.3; margin-top: 6px; }
+  .billing-table-heading p { color: var(--color-text-muted); font-size: .8125rem; margin-top: var(--space-1); }
+  .ns-panel-note { color: var(--color-text-muted); font-size: .8125rem; margin-top: var(--space-1); }
+  .ns-muted { color: var(--color-text-muted); }
+  .ns-two-column-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+  .ns-main-chart .billing-panel-heading > button { flex: none; }
+
+  .billing-chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-top: var(--space-4); }
+  .billing-chart-legend span { align-items: center; color: var(--color-text-muted); display: flex; font-size: .8125rem; gap: var(--space-2); }
+  .billing-chart-legend i { border-radius: 3px; height: 10px; width: 10px; }
+  .billing-chart-legend .ns-legend-solid { border-radius: 0; border-top: 2px solid var(--navy-700); height: 0; width: 20px; }
+  .billing-chart-legend .ns-legend-target { border-radius: 0; border-top: 2px dashed var(--success); height: 0; width: 20px; }
+  .billing-chart-legend .ns-legend-bar { background: var(--navy-700); border-radius: 2px; height: 10px; width: 10px; }
+  .billing-chart-legend .ns-legend-bar.success { background: var(--success); }
+  .billing-chart-legend .ns-legend-bar.warning { background: var(--warning); }
+  .billing-chart-legend .ns-legend-bar.danger { background: var(--danger); }
+
+  .billing-chart, .billing-chart-skeleton { height: 220px; margin-top: var(--space-3); width: 100%; }
+  .billing-chart.ns-bar-chart { height: 320px; }
+  .ns-bar-chart .recharts-bar-rectangle { cursor: pointer; }
+  .billing-chart-skeleton { align-items: flex-end; display: flex; gap: var(--space-2); }
+  .billing-chart-skeleton span { animation: ns-skeleton-pulse 1.4s ease-in-out infinite; background: linear-gradient(90deg, var(--gray-100) 25%, var(--white) 50%, var(--gray-100) 75%); background-size: 200% 100%; border-radius: 6px; flex: 1; }
+  .billing-chart-skeleton span:nth-child(1) { height: 45%; }
+  .billing-chart-skeleton span:nth-child(2) { height: 75%; }
+  .billing-chart-skeleton span:nth-child(3) { height: 58%; }
+
+  .ns-chart-tooltip { display: flex; flex-direction: column; gap: var(--space-1); min-width: 200px; padding: var(--space-3); }
+  .ns-chart-tooltip strong { color: var(--color-text); font-weight: 600; margin-bottom: var(--space-1); }
+  .ns-chart-tooltip div { display: flex; gap: var(--space-4); justify-content: space-between; }
+  .ns-chart-tooltip span { color: var(--color-text-muted); }
+  .ns-chart-tooltip b { color: var(--color-text); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .ns-chart-tooltip small { color: var(--color-text-muted); font-size: .75rem; margin-top: var(--space-1); }
+
+  /* ── Incumplidas por razón ── */
+  .billing-zone-list { margin-top: var(--space-5); }
+  .billing-zone-row + .billing-zone-row { margin-top: var(--space-4); }
+  .billing-zone-label { display: flex; font-size: .875rem; gap: var(--space-3); justify-content: space-between; }
+  .billing-zone-label span { color: var(--color-text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .billing-zone-label strong { color: var(--color-text); font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+  .billing-progress { background: var(--gray-100); border-radius: var(--radius-pill); height: 8px; margin: var(--space-2) 0 var(--space-1); overflow: hidden; }
+  .billing-progress span { background: var(--navy-700); border-radius: inherit; display: block; height: 100%; }
+  .billing-zone-row small { color: var(--color-text-muted); font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .billing-zone-skeleton { display: flex; flex-direction: column; gap: var(--space-5); padding-top: var(--space-5); }
+  .billing-zone-skeleton span { animation: ns-skeleton-pulse 1.4s ease-in-out infinite; background: linear-gradient(90deg, var(--gray-100) 25%, var(--white) 50%, var(--gray-100) 75%); background-size: 200% 100%; border-radius: var(--radius-sm); height: 40px; }
+  .ns-reason-missing .billing-progress span { background: var(--sage-500); }
+  .ns-reason-missing .billing-zone-label span { font-style: italic; }
+  .billing-empty { color: var(--color-text-muted); font-size: .875rem; padding: var(--space-5) 0; }
+
+  /* ── Estados de cumplimiento ── */
+  .ns-status { align-items: center; border-radius: var(--radius-pill); display: inline-flex; font-size: .75rem; font-weight: 600; gap: var(--space-1); padding: 2px 10px; white-space: nowrap; }
+  .ns-status.success { background: rgb(61 110 85 / .08); color: var(--success); }
+  .ns-status.warning { background: rgb(138 100 32 / .08); color: var(--warning); }
+  .ns-status.danger { background: rgb(158 67 53 / .08); color: var(--danger); }
+  .ns-status.neutral { background: var(--sage-50); color: var(--sage-800); }
+
+  /* ── Tablas ── */
+  .ns-table-panel { overflow: hidden; padding: var(--space-5) 0 0; }
+  .billing-table-heading { padding: 0 var(--space-4); }
+  .billing-table-scroll { margin-top: var(--space-4); overflow-x: auto; overscroll-behavior-x: contain; }
+  .billing-data-table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; min-width: 960px; width: 100%; }
+  .billing-data-table th { background: var(--color-surface-muted); border-bottom: 1px solid var(--color-border); color: var(--color-text); font-size: .75rem; font-weight: 600; letter-spacing: .06em; padding: var(--space-3); text-align: left; text-transform: uppercase; white-space: nowrap; }
+  .billing-data-table td { background: var(--color-surface); border-bottom: 1px solid var(--color-border); color: var(--color-text); font-size: .875rem; height: 48px; padding: var(--space-2) var(--space-3); transition: background var(--duration-fast) var(--ease-out); white-space: nowrap; }
+  .billing-data-table th:first-child, .billing-data-table td:first-child { left: 0; padding-left: var(--space-4); position: sticky; z-index: 1; }
+  .billing-data-table th:last-child, .billing-data-table td:last-child { padding-right: var(--space-4); }
+  .billing-data-table td[colspan] { position: static; }
+  .billing-data-table tbody tr { cursor: pointer; }
+  .billing-data-table tbody tr:hover td { background: var(--navy-50); }
+  .billing-data-table tbody tr:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+  .billing-data-table td small { color: var(--color-text-muted); display: block; font-size: .75rem; margin-top: 2px; }
+  .billing-data-table .align-right { text-align: right; }
+  .billing-data-table .number-cell { color: var(--color-text); font-weight: 600; }
+  .billing-docnum { color: var(--color-text); font-weight: 600; }
+  .billing-group-cell { display: block; font-weight: 500; }
+  .billing-date-cell { font-weight: 600; }
+  .billing-row-chevron { color: var(--color-accent); }
+  .ns-plant-table tbody tr.selected td { background: var(--sage-50); }
+  .ns-plant-table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--navy-700); }
+
+  .billing-data-table td.billing-table-state { color: var(--color-text-muted); height: auto; padding: var(--space-7) var(--space-4); text-align: center; white-space: normal; }
+  .billing-table-state svg { color: var(--color-accent); margin: 0 auto; }
+  .billing-table-state strong { color: var(--color-text); display: block; font-size: .9375rem; font-weight: 600; margin: var(--space-2) 0 var(--space-1); }
+  .billing-table-state span { display: block; }
+
+  .billing-table-footer { align-items: center; color: var(--color-text-muted); display: flex; flex-wrap: wrap; font-size: .8125rem; gap: var(--space-3); justify-content: space-between; padding: var(--space-3) var(--space-4) var(--space-4); }
+  .billing-table-footer div { align-items: center; display: flex; gap: var(--space-2); }
+  .billing-table-footer button { align-items: center; background: var(--color-surface); border: 1px solid var(--color-border-control); border-radius: var(--radius-sm); color: var(--color-text); display: flex; height: var(--control-height); justify-content: center; width: var(--control-height); }
+  .billing-table-footer button:hover:not(:disabled) { background: var(--navy-50); }
+  .billing-table-footer button:disabled { opacity: .45; }
+  .billing-table-footer strong { align-items: center; background: var(--navy-700); border-radius: var(--radius-sm); color: var(--white); display: flex; font-weight: 600; height: var(--control-height); justify-content: center; min-width: var(--control-height); padding: 0 var(--space-2); }
+
+  /* ── Skeletons ── */
+  .billing-skeleton { animation: ns-skeleton-pulse 1.4s ease-in-out infinite; background: linear-gradient(90deg, var(--gray-100) 25%, var(--white) 50%, var(--gray-100) 75%); background-size: 200% 100%; border-radius: 6px; display: block; }
+  .billing-data-table .billing-skeleton-row td { padding: 14px var(--space-4); }
+  .billing-skeleton-row-fill { height: 12px; width: 100%; }
+  .billing-spin { animation: ns-spin 1s linear infinite; }
+
+  .billing-footer { color: var(--color-text-muted); display: flex; flex-direction: column; font-size: .8125rem; gap: var(--space-1); padding-top: var(--space-2); }
+
+  /* ── Panel lateral de detalle de la orden ── */
+  .billing-drawer-backdrop { animation: ns-fade-in var(--duration-base) var(--ease-out); background: var(--color-overlay); border: 0; cursor: default; inset: 0; position: fixed; z-index: 90; }
+  .billing-detail-drawer { animation: ns-slide-in-right var(--duration-slow) var(--ease-out); background: var(--color-surface); box-shadow: var(--shadow-lg); height: 100vh; height: 100dvh; overflow-y: auto; padding: var(--space-5); position: fixed; right: 0; top: 0; width: 100%; z-index: 91; }
+  .billing-drawer-header { align-items: flex-start; display: flex; gap: var(--space-4); justify-content: space-between; }
+  .billing-drawer-header h2 { color: var(--color-text); font-size: 1.75rem; font-weight: 300; line-height: 1.2; margin-top: 6px; overflow-wrap: anywhere; }
+  .billing-drawer-header > button { align-items: center; background: var(--color-surface-muted); border: 0; border-radius: var(--radius-sm); color: var(--color-text); display: flex; flex: none; height: 44px; justify-content: center; width: 44px; }
+  .billing-drawer-header > button:hover { background: var(--gray-200); }
+  .ns-drawer-status { align-items: center; color: var(--color-text-muted); display: flex; font-size: .875rem; gap: var(--space-3); margin: var(--space-5) 0 var(--space-4); }
+  .billing-drawer-total { background: var(--color-surface-muted); border-radius: var(--radius-md); margin: var(--space-5) 0; padding: var(--space-5); }
+  .billing-drawer-total span, .billing-drawer-total small { color: var(--color-text-muted); display: block; font-size: .8125rem; }
+  .billing-drawer-total strong { color: var(--color-text); display: block; font-size: var(--text-kpi); font-variant-numeric: tabular-nums; font-weight: 500; margin: 6px 0; }
+  .billing-detail-list { margin: 0; }
+  .billing-detail-list div { border-bottom: 1px solid var(--color-border); display: flex; gap: var(--space-4); justify-content: space-between; padding: 14px 0; }
+  .billing-detail-list dt { color: var(--color-text-muted); font-size: .8125rem; }
+  .billing-detail-list dd { color: var(--color-text); font-size: .875rem; font-weight: 600; margin: 0; text-align: right; }
+
+  /* ── Responsive ── */
+  @media (min-width: 640px) {
+    .billing-heading-row { align-items: flex-end; flex-direction: row; justify-content: space-between; }
+    .billing-panel { padding: var(--space-5); }
+    .ns-table-panel { padding: var(--space-5) 0 0; }
+    .billing-table-heading { padding: 0 var(--space-5); }
+    .billing-data-table th:first-child, .billing-data-table td:first-child { padding-left: var(--space-5); }
+    .billing-data-table th:last-child, .billing-data-table td:last-child { padding-right: var(--space-5); }
+    .billing-table-footer { padding: var(--space-3) var(--space-5) var(--space-4); }
+    .billing-chart, .billing-chart-skeleton { height: 280px; }
+    .billing-footer { flex-direction: row; justify-content: space-between; }
+    .billing-detail-drawer { max-width: 560px; padding: var(--space-6); width: 70%; }
+  }
+
+  @media (min-width: 1024px) {
+    .billing-chart, .billing-chart-skeleton { height: 300px; }
+    .billing-detail-drawer { width: 480px; }
+  }
+
+  /* Componentes que se adaptan al ancho del contenido, no de la pantalla */
+  @container (max-width: 480px) {
+    .ns-kpi-card { min-height: 96px; padding: var(--space-3); }
+    .ns-kpi-value { font-size: 1.5rem; }
+    .ns-kpi-card.general .ns-kpi-value { font-size: 1.875rem; }
+    .ns-kpi-head strong { font-size: .75rem; }
+    .billing-chart.ns-bar-chart { height: 260px; }
+  }
+
+  @container (min-width: 640px) {
+    .ns-filterbar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .ns-filterbar.detail { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .ns-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  @container (min-width: 960px) {
+    .ns-two-column-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @container (min-width: 1040px) {
+    .ns-filterbar { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; }
+    .ns-filterbar .billing-reset-button { grid-column: auto; }
+    .ns-filterbar.detail { grid-template-columns: repeat(5, minmax(0, 1fr)) minmax(220px, 1.4fr) auto; }
+    .ns-filterbar.detail .ns-filter-search { grid-column: auto; }
+    .ns-kpi-strip { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .ns-kpi-card.general { grid-column: span 2; }
+    .billing-chart.ns-bar-chart { height: 380px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  }
+}
