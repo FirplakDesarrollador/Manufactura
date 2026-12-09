@@ -166,12 +166,18 @@ export default function DashboardModule({ plantaMuebles }: DashboardModuleProps)
                         </div>
                     ) : (
                         <div className="h-full flex flex-col">
+                            {process.env.NEXT_PUBLIC_POWERBI_MUEBLES ? (
                             <iframe 
-                                src="https://app.powerbi.com/view?r=eyJrIjoiYTUyODMwMmMtODZkYi00OTZhLThjNTktN2E4OGZkNzA1ZjI0IiwidCI6ImZhMWRlMDRmLTQ3ODAtNGQ4My1hOTQyLTkzYzdhZThkZWU5ZCIsImMiOjR9" 
+                                src={process.env.NEXT_PUBLIC_POWERBI_MUEBLES}
                                 className="w-full h-[calc(100vh-140px)] border-0"
                                 title="Power BI Manufacture Report"
                                 allowFullScreen
                             />
+                            ) : (
+                                <div className="flex h-[calc(100vh-140px)] items-center justify-center text-sm text-gray-500 p-4 text-center">
+                                    Configura NEXT_PUBLIC_POWERBI_MUEBLES para ver el tablero.
+                                </div>
+                            )}
                         </div>
                     )}
                 </div>

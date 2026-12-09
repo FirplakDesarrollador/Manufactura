@@ -64,7 +64,7 @@ export async function GET() {
         const cloudflareBaseUrl = process.env.SEMAFORO_API_URL 
             ? process.env.SEMAFORO_API_URL.replace(/\/semaforo\/?$/, '')
             : "https://bags-julie-vegetarian-ohio.trycloudflare.com";
-        const cloudflareApiKey = process.env.SEMAFORO_API_KEY || 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX3R5cGUiOiJ1c2VyIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNjQyNzY3Njg3LCJleHBpcmVkX3VwIjoxNjQyNzY4NzAxfQ.6eYkakHhU6IvM_Nqd7c6hdAhY79iDoG2RUp9Hi9-2us';
+        const cloudflareApiKey = process.env.SEMAFORO_API_KEY || '';
 
         let fibraExtraMap = new Map<string, any>();
 
@@ -74,7 +74,7 @@ export async function GET() {
             const sapUrl = process.env.SAP_API_URL || 'https://200.7.96.194:50000/b1s/v1/Login';
             const sapDb = process.env.SAP_COMPANY_DB || 'Firplak_SA';
             const sapUser = process.env.SAP_USERNAME || 'manager';
-            const sapPass = process.env.SAP_PASSWORD || '2023Fir#.*';
+            const sapPass = process.env.SAP_PASSWORD;
 
             const loginUrl = sapUrl.endsWith('/Login') ? sapUrl : `${sapUrl.replace(/\/$/, '')}/Login`;
             const loginRes = await fetch(loginUrl, {

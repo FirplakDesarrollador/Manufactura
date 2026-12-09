@@ -3,7 +3,7 @@ const fs = require('fs');
 
 const config = {
     user: 'sa',
-    password: 'Firplak_Sap2012#',
+    password: process.env.SAP_DB_PASSWORD,
     server: 'itplakinfo',
     options: { encrypt: false, trustServerCertificate: true }
 };
