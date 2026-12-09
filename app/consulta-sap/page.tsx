@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import { imprimirOrdenes } from '@/lib/imprimirOrdenes'
 import { Boxes, FileSpreadsheet, Download, RefreshCw, Copy, Check, PackageSearch, Search, Loader2, Printer, Calendar, AlertTriangle, Camera, ArrowLeftRight } from 'lucide-react'
 import LiberacionMueblesView from '@/components/liberacion-muebles/LiberacionMueblesView'
+import SolicitudTrasladoView from '@/components/sap/SolicitudTrasladoView'
 
 interface ComponentItem {
     id: number;
@@ -3059,17 +3060,8 @@ export default function ConsultaSAPPage() {
                     <LiberacionMueblesView />
                 </main>
             ) : subHeaderTab === 'solicitud-traslados-pedidos' ? (
-                <main className="flex-1 max-w-[1700px] w-full mx-auto p-4 flex items-center justify-center font-sans">
-                    <div className="bg-white rounded-2xl border border-[#e2ded5] shadow-sm p-8 max-w-xl w-full text-center flex flex-col items-center gap-4">
-                        <div className="w-14 h-14 rounded-full bg-[#deb841]/20 text-[#7a5f0e] flex items-center justify-center">
-                            <ArrowLeftRight size={28} />
-                        </div>
-                        <div>
-                            <span className="inline-block px-3 py-1 rounded-full bg-[#deb841]/20 border border-[#deb841] text-[#7a5f0e] text-[11px] font-black uppercase tracking-wider">En construcción</span>
-                            <h2 className="text-xl font-black text-[#324354] mt-3">Solicitud de Traslados y Pedidos</h2>
-                            <p className="text-sm text-slate-500 mt-1">Desde aquí se podrán crear en SAP las solicitudes de traslado de materiales y los pedidos. Este módulo se desarrollará más adelante.</p>
-                        </div>
-                    </div>
+                <main className="flex-1 max-w-[1700px] w-full mx-auto p-2 md:p-3 font-sans">
+                    <SolicitudTrasladoView />
                 </main>
             ) : null}
         </div>
