@@ -131,10 +131,11 @@
   .ns-kpi-head { align-items: center; display: flex; gap: var(--space-2); justify-content: space-between; min-width: 0; }
   .ns-kpi-head strong { font-size: 10px; font-weight: 800; letter-spacing: .02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
   .ns-kpi-target { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-pill); color: var(--color-text); font-size: 9px; font-weight: 700; padding: 0 6px; white-space: nowrap; }
-  .ns-kpi-body { align-items: baseline; display: flex; gap: var(--space-2); justify-content: space-between; min-width: 0; }
+  .ns-kpi-body { align-items: center; display: flex; gap: var(--space-2); justify-content: space-between; min-width: 0; }
   .ns-kpi-value { flex: none; font-size: 1.125rem; font-variant-numeric: tabular-nums; font-weight: 800; line-height: 1.25; }
   .ns-kpi-card.general .ns-kpi-value { font-size: 1.5rem; }
-  .ns-kpi-detail { color: var(--color-text-muted); font-size: 10px; min-width: 0; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+  /* Hasta 2 renglones a la altura del valor (el recuadro no crece) */
+  .ns-kpi-detail { -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--color-text-muted); display: -webkit-box; font-size: 10px; line-height: 1.15; min-width: 0; overflow: hidden; text-align: right; }
   .ns-kpi-state { align-items: center; display: inline-flex; flex: none; font-size: 9px; font-weight: 700; gap: var(--space-1); }
   .ns-kpi-value.success, .ns-kpi-state.success { color: var(--success); }
   .ns-kpi-value.warning, .ns-kpi-state.warning { color: var(--warning); }
@@ -149,7 +150,15 @@
   .ns-panel-note { color: var(--color-text-muted); font-size: .8125rem; margin-top: var(--space-1); }
   .ns-muted { color: var(--color-text-muted); }
   .ns-two-column-grid { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
-  .ns-main-chart .billing-panel-heading > button { flex: none; }
+  .ns-main-chart { padding: 12px 16px 10px; }
+  .ns-chart-head { align-items: center; display: flex; flex-wrap: wrap; gap: 4px var(--space-4); }
+  .ns-chart-head h2 { color: var(--color-text); font-size: 14px; font-weight: 800; line-height: 1.3; margin: 0; white-space: nowrap; }
+  .ns-chart-hint { color: var(--color-text-muted); font-size: 10px; }
+  .ns-chart-head .billing-chart-legend { gap: var(--space-3); margin: 0; }
+  .ns-chart-head .billing-chart-legend span { font-size: 10px; gap: 5px; }
+  .ns-chart-head .billing-chart-legend i { height: 8px; width: 8px; }
+  .ns-chart-head .billing-chart-legend .ns-legend-target { height: 0; width: 16px; }
+  .ns-chart-head > button { flex: none; font-size: 11px; font-weight: 600; margin-left: auto; min-height: 28px; padding: 0 var(--space-3); }
 
   .billing-chart-legend { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-top: var(--space-4); }
   .billing-chart-legend span { align-items: center; color: var(--color-text-muted); display: flex; font-size: .8125rem; gap: var(--space-2); }
@@ -162,7 +171,7 @@
   .billing-chart-legend .ns-legend-bar.danger { background: var(--danger); }
 
   .billing-chart, .billing-chart-skeleton { height: 220px; margin-top: var(--space-3); width: 100%; }
-  .billing-chart.ns-bar-chart { height: 320px; }
+  .billing-chart.ns-bar-chart { height: max(200px, calc(100dvh - 350px)); margin-top: var(--space-2); }
   .ns-bar-chart .recharts-bar-rectangle { cursor: pointer; }
   .billing-chart-skeleton { align-items: flex-end; display: flex; gap: var(--space-2); }
   .billing-chart-skeleton span { animation: ns-skeleton-pulse 1.4s ease-in-out infinite; background: linear-gradient(90deg, var(--gray-100) 25%, var(--white) 50%, var(--gray-100) 75%); background-size: 200% 100%; border-radius: 6px; flex: 1; }
@@ -279,7 +288,6 @@
 
   /* Componentes que se adaptan al ancho del contenido, no de la pantalla */
   @container (max-width: 480px) {
-    .billing-chart.ns-bar-chart { height: 260px; }
   }
 
   @container (min-width: 640px) {
@@ -299,7 +307,6 @@
     .ns-filterbar.detail .ns-filter-search { grid-column: auto; }
     .ns-kpi-strip { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
     .ns-kpi-card.general { grid-column: span 2; }
-    .billing-chart.ns-bar-chart { height: 380px; }
   }
 
   @media (prefers-reduced-motion: reduce) {
