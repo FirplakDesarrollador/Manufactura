@@ -358,10 +358,13 @@ function NsPlantasBoard({ mode, onModeChange }: { mode: ViewMode; onModeChange: 
     {!isDetailView && <>
 
     <section className="billing-panel ns-main-chart">
-      <div className="billing-panel-heading"><div><span className="billing-panel-kicker">{filters.plant === all ? "TODAS LAS PLANTAS" : `PLANTA ${filters.plant.toUpperCase()}`}</span><h2>{chartTitle}</h2><p className="ns-panel-note">{byMonth ? "Haz clic en un mes para ver sus días." : "Haz clic en un día para filtrarlo; otro clic lo quita."}</p></div>
-        {!byMonth && <button type="button" className="billing-secondary-button small" onClick={() => setFilters((current) => ({ ...current, month: all, day: all }))}><ArrowLeft size={15} /> Ver todo {filters.year}</button>}
+      {/* Un solo renglón: título (con la planta si hay filtro), ayuda, leyenda y "Ver todo"; así la gráfica cabe a zoom 100 % */}
+      <div className="ns-chart-head">
+        <h2>{chartTitle}{filters.plant !== all ? ` · ${filters.plant}` : ""}</h2>
+        <span className="ns-chart-hint">{byMonth ? "Clic en un mes para ver sus días" : "Clic en un día para filtrarlo; otro clic lo quita"}</span>
+        <div className="billing-chart-legend"><span><i className="ns-legend-bar success" /> Cumple</span><span><i className="ns-legend-bar warning" /> Cerca (≤ 5 pts)</span><span><i className="ns-legend-bar danger" /> Bajo la meta</span><span><i className="ns-legend-target" /> Meta {target === null ? "" : formatPercent(target)}</span></div>
+        {!byMonth && <button type="button" className="billing-secondary-button small" onClick={() => setFilters((current) => ({ ...current, month: all, day: all }))}><ArrowLeft size={13} /> Ver todo {filters.year}</button>}
       </div>
-      <div className="billing-chart-legend"><span><i className="ns-legend-bar success" /> Cumple</span><span><i className="ns-legend-bar warning" /> Cerca (hasta 5 puntos abajo)</span><span><i className="ns-legend-bar danger" /> Bajo la meta</span><span><i className="ns-legend-target" /> Meta {target === null ? "" : formatPercent(target)}</span></div>
       {loading && !chartData.length ? <div className="billing-chart-skeleton"><span /><span /><span /></div> : chartData.length ? <div className="billing-chart ns-bar-chart" role="img" aria-label={chartTitle}><ResponsiveContainer width="100%" height="100%"><BarChart data={chartData} margin={{ top: 24, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid vertical={false} stroke={chartColors.grid} />
         <XAxis dataKey="label" axisLine={false} tickLine={false} interval={byMonth ? 0 : "preserveStartEnd"} minTickGap={4} tick={{ fill: chartColors.axis, fontSize: 12 }} />
