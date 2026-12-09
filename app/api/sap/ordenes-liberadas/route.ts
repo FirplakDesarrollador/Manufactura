@@ -63,7 +63,7 @@ export async function GET() {
 
         const cloudflareBaseUrl = process.env.SEMAFORO_API_URL 
             ? process.env.SEMAFORO_API_URL.replace(/\/semaforo\/?$/, '')
-            : "https://telecommunications-effectively-configured-experience.trycloudflare.com";
+            : "https://tigers-plaza-trans-pgp.trycloudflare.com";
         const cloudflareApiKey = process.env.SEMAFORO_API_KEY || 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX3R5cGUiOiJ1c2VyIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNjQyNzY3Njg3LCJleHBpcmVkX3VwIjoxNjQyNzY4NzAxfQ.6eYkakHhU6IvM_Nqd7c6hdAhY79iDoG2RUp9Hi9-2us';
 
         let fibraExtraMap = new Map<string, any>();
