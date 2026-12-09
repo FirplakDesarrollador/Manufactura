@@ -137,9 +137,11 @@ function ServiceCard({ title, totals, target, selected, general, onClick, detail
   const value = totals?.serviceLevel ?? null;
   const tone = toneFor(value, target);
   return <button type="button" className={`ns-kpi-card ${general ? "general" : ""} ${selected ? "selected" : ""}`} aria-pressed={selected} onClick={onClick}>
-    <span className="ns-kpi-head"><strong>{title}</strong>{general && target !== null && <span className="ns-kpi-target">Meta {formatPercent(target)}</span>}</span>
+    {/* Fila 1: nombre + meta o estado; fila 2: valor y dato en la misma línea (estándar del tablero, sin tercera línea) */}
+    <span className="ns-kpi-head"><strong title={title}>{title}</strong>
+      <span className={`ns-kpi-state ${tone}`} title={toneLabels[tone]}>{tone === "success" ? <CheckCircle2 size={12} /> : tone === "neutral" ? <Clock size={12} /> : <TriangleAlert size={12} />}{general && target !== null ? <span className="ns-kpi-target">Meta {formatPercent(target)}</span> : <span className="ns-sr">{toneLabels[tone]}</span>}</span>
+    </span>
     <span className="ns-kpi-body"><span className={`ns-kpi-value ${tone}`}>{formatRate(value)}</span><span className="ns-kpi-detail">{detail ?? (totals?.measured ? `${formatNumber(totals.onTime)} de ${formatNumber(totals.measured)} a tiempo` : "Sin órdenes medidas")}</span></span>
-    <span className={`ns-kpi-state ${tone}`}>{tone === "success" ? <CheckCircle2 size={13} /> : tone === "neutral" ? <Clock size={13} /> : <TriangleAlert size={13} />}{toneLabels[tone]}</span>
   </button>;
 }
 
@@ -328,7 +330,8 @@ function NsPlantasBoard({ mode, onModeChange }: { mode: ViewMode; onModeChange: 
   </aside></>;
 
   return <div className="ns-embed">
-    <form className={`billing-filterbar ns-filterbar ${isDetailView ? "detail" : ""}`} onSubmit={(event) => event.preventDefault()}>
+    <section className="ns-top">
+    <form className={`ns-filterbar ${isDetailView ? "detail" : ""}`} onSubmit={(event) => event.preventDefault()}>
       <label><CalendarDays size={15} /><span>Año</span><select value={filters.year} onChange={(event) => setFilter("year", event.target.value)}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
       <label><span>Mes</span><select value={filters.month} onChange={(event) => setFilter("month", event.target.value)}><option value={all}>Todos los meses</option>{months.map((month) => <option key={month} value={String(month)}>{formatMonthName(month)}</option>)}</select></label>
       <label><span>Día</span><select value={filters.day} onChange={(event) => setFilter("day", event.target.value)}><option value={all}>Todos los días</option>{days.map((day) => <option key={day} value={String(day)}>{day}</option>)}</select></label>
@@ -342,15 +345,17 @@ function NsPlantasBoard({ mode, onModeChange }: { mode: ViewMode; onModeChange: 
       </div>
     </form>
 
-    {error && <div className="billing-alert"><Database size={16} /><span>{error}</span><button onClick={() => void loadData(1)}>Reintentar</button></div>}
-
-    {!isDetailView && <>
-    <div className="ns-kpi-strip" aria-label="Nivel de servicio general y por planta" aria-busy={loading}>
+    {!isDetailView && <div className="ns-kpi-strip" aria-label="Nivel de servicio general y por planta" aria-busy={loading}>
       {loading && !cardsSummary ? Array.from({ length: 5 }, (_, index) => <div key={index} className={`ns-kpi-card skeleton ${index === 0 ? "general" : ""}`}><span className="billing-skeleton" /></div>) : <>
         <ServiceCard general title={`NS general · ${periodLabel}`} totals={generalTotals} target={target} selected={filters.plant === all} onClick={() => setFilter("plant", all)} detail={generalDetail} />
         {plants.map((name) => <ServiceCard key={name} title={name} totals={cardsSummary?.plants.find((plant) => plant.name === name) ?? null} target={target} selected={filters.plant === name} onClick={() => togglePlant(name)} />)}
       </>}
-    </div>
+    </div>}
+    </section>
+
+    {error && <div className="billing-alert"><Database size={16} /><span>{error}</span><button onClick={() => void loadData(1)}>Reintentar</button></div>}
+
+    {!isDetailView && <>
 
     <section className="billing-panel ns-main-chart">
       <div className="billing-panel-heading"><div><span className="billing-panel-kicker">{filters.plant === all ? "TODAS LAS PLANTAS" : `PLANTA ${filters.plant.toUpperCase()}`}</span><h2>{chartTitle}</h2><p className="ns-panel-note">{byMonth ? "Haz clic en un mes para ver sus días." : "Haz clic en un día para filtrarlo; otro clic lo quita."}</p></div>
