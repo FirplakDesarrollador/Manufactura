@@ -16,7 +16,7 @@ process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 
 const config = {
     user: 'sa',
-    password: 'Firplak_Sap2012#',
+    password: process.env.SAP_DB_PASSWORD,
     server: 'itplakinfo',
     database: 'Firplak_SA',
     options: { encrypt: false, trustServerCertificate: true },

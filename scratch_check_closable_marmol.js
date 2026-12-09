@@ -49,7 +49,7 @@ async function run() {
         const sapUrl = process.env.SAP_API_URL || 'https://200.7.96.194:50000/b1s/v1/Login';
         const sapDb = process.env.SAP_COMPANY_DB || 'Firplak_SA';
         const sapUser = process.env.SAP_USERNAME || 'manager';
-        const sapPass = process.env.SAP_PASSWORD || '2023Fir#.*';
+        const sapPass = process.env.SAP_PASSWORD;
 
         const loginUrl = sapUrl.endsWith('/Login') ? sapUrl : `${sapUrl.replace(/\/$/, '')}/Login`;
         const loginRes = await fetch(loginUrl, {

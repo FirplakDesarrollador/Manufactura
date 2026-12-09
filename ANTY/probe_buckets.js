@@ -2,7 +2,7 @@ const https = require('https');
 
 const buckets = ['repuestos', 'repuestos_mantenimiento', 'fotos', 'imagenes', 'parts', 'inventory', 'assets'];
 const filename = '418.jpeg'; // From my previous database check
-const baseUrl = 'https://vuiuorjzonpyobpelyld.supabase.co/storage/v1/object/public';
+const baseUrl = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public`;
 
 async function probeBuckets() {
     for (const bucket of buckets) {

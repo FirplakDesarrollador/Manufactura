@@ -6,7 +6,7 @@ async function main() {
     const loginRes = await fetch(sapUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ CompanyDB: 'Firplak_SA', Password: '2023Fir#.*', UserName: 'manager' })
+        body: JSON.stringify({ CompanyDB: 'Firplak_SA', Password: process.env.SAP_PASSWORD, UserName: 'manager' })
     });
     const { SessionId } = await loginRes.json();
     const baseUrl = sapUrl.replace('/Login', '');
