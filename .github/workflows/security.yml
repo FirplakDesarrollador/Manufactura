@@ -2,7 +2,7 @@ name: security
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
     branches: [main]
 
@@ -10,6 +10,28 @@ permissions:
   contents: read
 
 jobs:
+  source-branch:
+    name: source-branch
+    runs-on: ubuntu-latest
+    steps:
+      - name: Solo se fusiona a main desde dev
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "main" ]; then
+            echo "Esta regla no aplica (evento: ${EVENT_NAME}, base: ${BASE_REF:-n/a})."
+            exit 0
+          fi
+          if [ "$HEAD_REF" != "dev" ]; then
+            echo "Solo se puede fusionar a main desde la rama dev"
+            echo "Esta solicitud viene de '${HEAD_REF}'."
+            exit 1
+          fi
+          echo "La solicitud hacia main viene de dev."
+
   npm-audit:
     name: npm-audit
     runs-on: ubuntu-latest
