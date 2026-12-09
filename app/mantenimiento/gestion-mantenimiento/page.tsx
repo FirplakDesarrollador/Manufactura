@@ -2199,6 +2199,26 @@ export default function GestionMantenimientoPage() {
     }
   }, [loading]);
 
+  // Pestaña que se deja abierta (PC) o celular que vuelve de segundo plano: al regresar se recargan los datos
+  // si pasó más de un minuto, para que todos los equipos vean lo mismo sin tener que actualizar a mano
+  const fetchDataRef = useRef(fetchData);
+  fetchDataRef.current = fetchData;
+  useEffect(() => {
+    if (loading) return;
+    let ultimaCarga = Date.now();
+    const alVolver = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - ultimaCarga < 60_000) return;
+      ultimaCarga = Date.now();
+      fetchDataRef.current();
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', alVolver);
+    return () => {
+      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', alVolver);
+    };
+  }, [loading]);
+
   // 3. Process Supabase Data & Planner Scheduling Algorithm
   const processSupabaseData = (preventivosRaw: any[], tecnicosRaw: any[], ordenesRaw: any[], maquinasRaw?: any[]) => {
     const machinesList = maquinasRaw && maquinasRaw.length > 0 ? maquinasRaw : maquinasCatalogo;
@@ -2242,13 +2262,9 @@ export default function GestionMantenimientoPage() {
     // Carga para la asignación sugerida (total y parte NP / PR), con las mismas reglas del generador
     const cargaAsig: CargaPorTecnico = {};
 
-    let localTasks: MaintenanceTask[] = [];
-    const localTasksStr = localStorage.getItem('techflow_v2_tasks');
-    if (localTasksStr) {
-      try {
-        localTasks = JSON.parse(localTasksStr);
-      } catch (e) {}
-    }
+    // Con datos de Supabase NO se mezcla la copia guardada en el navegador: cada equipo (PC, celular) tenía su propia
+    // fecha, técnico y estado para los planes sin orden, y el planificador mostraba cifras distintas en cada uno
+    const localTasks: MaintenanceTask[] = [];
 
     const newTasks: MaintenanceTask[] = [];
 
@@ -2352,7 +2368,8 @@ export default function GestionMantenimientoPage() {
       const finalStatus = matchingOrden?.estado || matchingLocal?.status || 'Pendiente';
       const sepNota = separarNotaSistema(matchingOrden, matchingLocal?.observations || '');
       const finalObs = sepNota.obs;
-      const finalApertura = matchingOrden?.fecha_apertura || matchingLocal?.fechaApertura || (finalCandidate !== 9999 ? getLocalDatetimeString() : null);
+      // Sin orden no hay fecha real: la columna (Atrasadas / Hoy / Próximas) sale del contador del plan, igual en todo equipo
+      const finalApertura = matchingOrden?.fecha_apertura || matchingLocal?.fechaApertura || null;
       const finalCierre = matchingOrden?.fecha_cierre || matchingLocal?.fechaCierre || null;
 
       const nomenclaturaCalculated = computeNomenclatura(finalPlanta, tipoIntervencion, tiempoMinutos, p.codigo || title, frecuencia, ejecutorPlan);
