@@ -339,6 +339,8 @@ interface CorrectiveRecord {
   /** Tiempo asignado (minutos, mantenimiento_ordenes.duracion_estimada_min) y tiempo real al cerrar (tiempo_ejecucion_min) */
   duracion_estimada_min?: number | null;
   tiempo_ejecucion_min?: number | null;
+  /** Quién reportó el correctivo / la tarjeta TPM (mantenimiento_ordenes.reportado_por o tarjeta.detectada_por) */
+  reportado_por?: string | null;
 }
 
 type TabType = 'planificador' | 'novedades' | 'repuestos' | 'pedidos' | 'tecnico' | 'total_tareas' | 'preventivo' | 'correctivo' | 'historial' | 'configuracion' | 'indicadores' | 'maquinas' | 'turnos';
@@ -403,6 +405,8 @@ export default function GestionMantenimientoPage() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [userEmail, setUserEmail] = useState<string>('');
+  // Nombre del usuario (tabla usuarios): queda como "Reportado por" en correctivos y TPM
+  const [nombreUsuario, setNombreUsuario] = useState<string>('');
   // Cerrar una orden PREV sin ejecutar (No ejecutada / Cancelada), 07/12/2026: solo Planificador (editar)
   const [cerrarSinEjecutar, setCerrarSinEjecutar] = useState<false | 'No ejecutada' | 'Cancelada'>(false);
   const [cerrarCorrSinEjecutar, setCerrarCorrSinEjecutar] = useState<false | 'No ejecutada' | 'Cancelada'>(false);
@@ -1127,7 +1131,8 @@ export default function GestionMantenimientoPage() {
         }
         setUserEmail(session.user.email || '');
         // Pestañas permitidas (Configuración → Usuarios → Gestor de Mantenimiento). Sin ninguna marcada: todas.
-        const { data: u } = await supabase.from('usuarios').select('rol, permisos').ilike('correo', session.user.email || '').maybeSingle();
+        const { data: u } = await supabase.from('usuarios').select('rol, permisos, nombre').ilike('correo', session.user.email || '').maybeSingle();
+        if (u?.nombre) setNombreUsuario(String(u.nombre).trim());
         const rol = String(u?.rol || '').toLowerCase();
         const gm = (u?.permisos as Record<string, unknown> | null)?.gestor_mantenimiento;
         const MAPA: Record<string, TabType[]> = {
@@ -1437,6 +1442,9 @@ export default function GestionMantenimientoPage() {
   };
 
   // Fetch Correctivo Records from Supabase (mantenimiento_ordenes + tarjetas_falla_anomalia)
+  // Tarjetas viejas guardaban el reportante solo en comentarios: "Reportado por: Nombre (correo)"
+  const reportanteDeComentario = (c?: string | null) => { const m = String(c || '').match(/Reportado por(?: empleado)?:\s*([^(\n]+)/i); return m ? m[1].trim() : null; };
+
   const fetchCorrectivoRecords = async () => {
     try {
       // 1. Query Correctivos and TPM Cards from mantenimiento_ordenes
@@ -1523,7 +1531,8 @@ export default function GestionMantenimientoPage() {
             fotos: fotosArr,
             fotos_solucion: fotosSolucionArr,
             duracion_estimada_min: d.duracion_estimada_min ?? null,
-            tiempo_ejecucion_min: d.tiempo_ejecucion_min ?? null
+            tiempo_ejecucion_min: d.tiempo_ejecucion_min ?? null,
+            reportado_por: d.reportado_por || reportanteDeComentario(d.comentarios_ejecucion) || null
           });
         });
       }
@@ -1567,9 +1576,11 @@ export default function GestionMantenimientoPage() {
               fecha_cierre: d.fecha_cierre || null,
               accion_tomada: d.accion_inmediata || d.accion_correctiva || '',
               fotos: fotosArr,
-              fotos_solucion: fotosSolucionArr
+              fotos_solucion: fotosSolucionArr,
+              reportado_por: d.detectada_por || null
             });
           } else {
+            if (!existing.reportado_por && d.detectada_por) existing.reportado_por = d.detectada_por;
             const techInDb = d.tecnico_asignado || d.responsable_tecnico;
             if (techInDb && techInDb !== 'Sin asignar' && (!existing.tecnico_asignado || existing.tecnico_asignado === 'Sin asignar')) {
               existing.tecnico_asignado = techInDb;
@@ -1590,7 +1601,8 @@ export default function GestionMantenimientoPage() {
             if (Array.isArray(parsed)) {
               parsed.forEach((t: any) => {
                 if (t && t.codigo && isCleanConsecutiveCode(t.codigo)) {
-                  if (!recordsMap.has(t.codigo)) {
+                  // Tarjeta que solo existe en el navegador: no se muestra (la base manda; evitaba ensayos fantasma)
+                  if (!recordsMap.has(t.codigo) && false) {
                     recordsMap.set(t.codigo, {
                       id: t.id || Date.now(),
                       codigo: t.codigo,
@@ -1644,9 +1656,9 @@ export default function GestionMantenimientoPage() {
                     accion_tomada: current.accion_tomada || c.accion_tomada || '',
                     fotos_solucion: vacio(current.fotos_solucion) ? (c.fotos_solucion || []) : current.fotos_solucion
                   });
-                } else if (c && c.codigo) {
-                  recordsMap.set(c.codigo, c);
                 }
+                // Lo que solo está en el navegador ya no se agrega: eran ensayos que cada equipo veía distinto
+                // (p. ej. CORR-7278 / TFA-2026-000147, inexistentes en la base)
               });
             }
           } catch (e) {}
@@ -1767,11 +1779,8 @@ export default function GestionMantenimientoPage() {
       sinEjecutar.forEach(c => recordsMap.delete(c));
       const dbRecords = Array.from(recordsMap.values());
       const combined = [...dbRecords];
-      initialMocks.forEach(m => {
-        if (!recordsMap.has(m.codigo) && !sinEjecutar.has(m.codigo)) {
-          combined.push(m);
-        }
-      });
+      // Los registros de demostración (TPM-0101…CORR-0103) ya no se agregan: salían como trabajo real de los técnicos
+      void initialMocks;
 
       // Sort combined descending by date (newest first)
       combined.sort((a, b) => {
@@ -2343,7 +2352,10 @@ export default function GestionMantenimientoPage() {
       // Copia local del navegador: solo del MISMO plan (por título se cruzaban planes distintos con el mismo nombre)
       const matchingLocal = localTasks.find(t => t.id === id);
       // La orden más reciente DEL PLAN (vienen de la más nueva a la más vieja); por título solo si no hay ninguna ligada
-      const matchingOrden = ordenesRaw.find(o => o.id_plan_preventivo === id && o.estado !== 'No ejecutada' && o.estado !== 'Cancelada') || ordenesRaw.find(o => !o.id_plan_preventivo && o.titulo === title);
+      // Las cerradas sin ejecutar (No ejecutada / Cancelada) no cuentan en ninguno de los dos cruces: por título la
+      // orden vieja cancelada (PREV-297) seguía saliendo como tarea del técnico
+      const vigente = (o: any) => o.estado !== 'No ejecutada' && o.estado !== 'Cancelada';
+      const matchingOrden = ordenesRaw.find(o => o.id_plan_preventivo === id && vigente(o)) || ordenesRaw.find(o => !o.id_plan_preventivo && o.titulo === title && vigente(o));
 
       const wasAdelantada = matchingOrden ? !!matchingOrden.adelantada : (matchingLocal ? !!matchingLocal.adelantada : false);
       // Plan inactivo: nunca queda pendiente ni suma carga
@@ -3448,7 +3460,8 @@ export default function GestionMantenimientoPage() {
       fecha_limite: newCorrectivoForm.fecha_limite.trim() ? newCorrectivoForm.fecha_limite.trim() : null,
       accion_tomada: newCorrectivoForm.accion_tomada.trim(),
       fotos: newCorrectivoForm.fotos || [],
-      duracion_estimada_min: minutosAsignados
+      duracion_estimada_min: minutosAsignados,
+      reportado_por: nombreUsuario || userEmail || null
     };
 
     setCorrectiveRecords([newRecord, ...correctiveRecords]);
@@ -3482,6 +3495,7 @@ export default function GestionMantenimientoPage() {
         duracion_estimada_min: minutosAsignados,
         sintoma_falla: newRecord.sintoma,
         accion_realizada: newRecord.accion_tomada || undefined,
+        reportado_por: newRecord.reportado_por,
         fotos_antes: newRecord.fotos || []
       }]);
 
@@ -3499,6 +3513,7 @@ export default function GestionMantenimientoPage() {
         responsable: newRecord.tecnico_asignado,
         estado: 'abierta',
         accion_correctiva: newRecord.accion_tomada,
+        detectada_por: newRecord.reportado_por,
         fotos: newRecord.fotos
       }]);
 
@@ -5922,7 +5937,7 @@ export default function GestionMantenimientoPage() {
       tipo_tarjeta: 'roja',
       maquina: '',
       planta: 'Mármol Sintético',
-      detectada_por: defaultUser || 'Hector José Chinchilla Trigos',
+      detectada_por: nombreUsuario || defaultUser || '',
       descripcion_que: '',
       prioridad: 'Alta',
       accion_inmediata: '',
@@ -6553,6 +6568,24 @@ export default function GestionMantenimientoPage() {
     return { category: 'hoy', dateLabel: 'Hoy', dateStatus: 'today', rawTimestamp: today.getTime() };
   };
 
+  // Prioridad manual en Mis Tareas (09/12/2026): el técnico ordena las tarjetas de una columna arrastrándolas.
+  // Se guarda en mantenimiento_ordenes.orden_prioridad (igual en todos los equipos). Clave: o:<id> preventivo, c:<codigo> correctivo
+  const [prioridadMT, setPrioridadMT] = useState<Record<string, number>>({});
+  const cargarPrioridadMT = async () => {
+    const { data, error } = await supabase.from('mantenimiento_ordenes').select('id, codigo, orden_prioridad')
+      .not('orden_prioridad', 'is', null)
+      .not('estado', 'in', '("Completado","Resuelta","No ejecutada","Cancelada")');
+    if (error) return; // columna aún no creada: se ordena por fecha como antes
+    const m: Record<string, number> = {};
+    (data || []).forEach((o: any) => { m[`o:${o.id}`] = o.orden_prioridad; if (o.codigo) m[`c:${o.codigo}`] = o.orden_prioridad; });
+    setPrioridadMT(m);
+  };
+  useEffect(() => { if (currentPortalTech) void cargarPrioridadMT(); }, [currentPortalTech?.id]);
+  const clavePrioridadMT = (it: { type: string; data: any }): string | null => {
+    if (it.type === 'preventivo') return it.data?.ordenId ? `o:${it.data.ordenId}` : null;
+    return it.data?.codigo ? `c:${it.data.codigo}` : null;
+  };
+
   // Planner Board Columns Categorization: Atrasadas, Hoy, Próximas, Completadas
   const plannerColumns = useMemo(() => {
     type EnrichedPortalItem = {
@@ -6676,13 +6709,17 @@ export default function GestionMantenimientoPage() {
       });
     });
 
+    // Primero la prioridad que puso el técnico (arrastrando); sin prioridad, por fecha. En Próximas, dentro de cada día.
+    const prio = (it: EnrichedPortalItem) => { const k = clavePrioridadMT(it); return k && prioridadMT[k] != null ? prioridadMT[k] : Number.MAX_SAFE_INTEGER; };
+    const dia = (ts: number) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+    const porPrioridad = (a: EnrichedPortalItem, b: EnrichedPortalItem) => prio(a) - prio(b) || a.rawTimestamp - b.rawTimestamp;
     return {
-      atrasadas: atrasadas.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
-      hoy: hoy.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
-      proximas: proximas.sort((a, b) => a.rawTimestamp - b.rawTimestamp),
+      atrasadas: atrasadas.sort(porPrioridad),
+      hoy: hoy.sort(porPrioridad),
+      proximas: proximas.sort((a, b) => dia(a.rawTimestamp) - dia(b.rawTimestamp) || porPrioridad(a, b)),
       completadas: completadas.sort((a, b) => b.rawTimestamp - a.rawTimestamp),
     };
-  }, [currentPortalTech, filteredPortalTechCorrectivos, filteredPortalTechTasks, portalTechCompletadas]);
+  }, [currentPortalTech, filteredPortalTechCorrectivos, filteredPortalTechTasks, portalTechCompletadas, prioridadMT]);
 
   // Individual Planner Metrics & Analytics for the active technician
   const plannerStats = useMemo(() => {
@@ -6757,6 +6794,31 @@ export default function GestionMantenimientoPage() {
     if (!item || !fecha || fecha === isoDiaMT(item.rawTimestamp)) return;
     await cambiarFechaCierrePlanificador(item.type, item.data, fecha);
   };
+  // Lista a la que pertenece una tarjeta para priorizar: Atrasadas, Hoy, o un día de Próximas
+  const listaMT = (it: ItemMisTareas) => it.category === 'proximas' ? `p:${isoDiaMT(it.rawTimestamp)}` : it.category;
+  const [sobreTarjetaMT, setSobreTarjetaMT] = useState<string | null>(null);
+  // Soltar una tarjeta sobre otra de la MISMA lista: queda justo antes de ella; la lista se renumera 1..n en la base
+  const reordenarMT = async (arrastrada: ItemMisTareas, destino: ItemMisTareas) => {
+    setArrastreMT(null); setDiaSobreMT(null); setSobreTarjetaMT(null);
+    if (arrastrada.id === destino.id) return;
+    const todas = destino.category === 'atrasadas' ? plannerColumns.atrasadas : destino.category === 'hoy' ? plannerColumns.hoy : plannerColumns.proximas;
+    const lista = todas.filter(i => listaMT(i) === listaMT(destino) && i.id !== arrastrada.id);
+    lista.splice(lista.findIndex(i => i.id === destino.id), 0, arrastrada);
+    const cambios: { tipo: string; data: any; n: number }[] = [];
+    const nuevo = { ...prioridadMT };
+    lista.forEach((it, i) => { const k = clavePrioridadMT(it); if (!k) return; nuevo[k] = i + 1; cambios.push({ tipo: it.type, data: it.data, n: i + 1 }); });
+    setPrioridadMT(nuevo);
+    const res = await Promise.all(cambios.map(c => c.tipo === 'preventivo'
+      ? supabase.from('mantenimiento_ordenes').update({ orden_prioridad: c.n }).eq('id', c.data.ordenId)
+      : supabase.from('mantenimiento_ordenes').update({ orden_prioridad: c.n }).eq('codigo', c.data.codigo)));
+    const err = res.find(r => r.error)?.error;
+    if (err) {
+      alert(/orden_prioridad/i.test(err.message)
+        ? 'Falta crear la columna de prioridad en la base: ejecute el SQL mant_orden_prioridad.sql.'
+        : `No se guardó el nuevo orden: ${err.message}`);
+      void cargarPrioridadMT();
+    }
+  };
   const zonaDiaMT = (iso: string) => ({
     onDragOver: (e: React.DragEvent) => { if (!arrastreMT) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (diaSobreMT !== iso) setDiaSobreMT(iso); },
     onDrop: (e: React.DragEvent) => { e.preventDefault(); e.stopPropagation(); void moverFechaMT(arrastreMT, iso); },
@@ -6799,13 +6861,24 @@ export default function GestionMantenimientoPage() {
         key={item.id}
         draggable
         onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.id); setTimeout(() => setArrastreMT(item), 0); }}
-        onDragEnd={() => { setArrastreMT(null); setDiaSobreMT(null); }}
+        onDragEnd={() => { setArrastreMT(null); setDiaSobreMT(null); setSobreTarjetaMT(null); }}
+        // Sobre otra tarjeta de la misma lista = priorizar; de otra lista sigue al día (cambia la fecha)
+        onDragOver={e => {
+          if (!arrastreMT || item.category === 'completadas' || listaMT(arrastreMT) !== listaMT(item)) return;
+          e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move';
+          if (sobreTarjetaMT !== item.id) setSobreTarjetaMT(item.id);
+        }}
+        onDragLeave={() => { if (sobreTarjetaMT === item.id) setSobreTarjetaMT(null); }}
+        onDrop={e => {
+          if (!arrastreMT || item.category === 'completadas' || listaMT(arrastreMT) !== listaMT(item)) return;
+          e.preventDefault(); e.stopPropagation(); void reordenarMT(arrastreMT, item);
+        }}
         onClick={() => {
           if (item.type === 'correctivo') handleOpenCorrectivoDetail(item.data as CorrectiveRecord);
           else handleOpenPreventivoExecution(item.data as MaintenanceTask);
         }}
-        className={`bg-white rounded-xl p-2.5 border border-[#e2ded5] shadow-2xs hover:shadow-md ${bordeHover} transition-all flex flex-col gap-1.5 group relative cursor-grab active:cursor-grabbing select-none ${arrastreMT?.id === item.id ? 'opacity-40' : ''}`}
-        title="Clic para abrir el detalle o cerrar la orden · arrastre para llevarla a otro día"
+        className={`bg-white rounded-xl p-2.5 border border-[#e2ded5] shadow-2xs hover:shadow-md ${bordeHover} transition-all flex flex-col gap-1.5 group relative cursor-grab active:cursor-grabbing select-none ${arrastreMT?.id === item.id ? 'opacity-40' : ''} ${sobreTarjetaMT === item.id && arrastreMT?.id !== item.id ? 'border-t-4 border-t-[#324354] -mt-0.5' : ''}`}
+        title="Clic para abrir el detalle · arrastre sobre otra tarjeta de la misma columna para priorizarla, o a otro día para cambiar la fecha"
       >
         {/* Arriba: orden PREV, código del plan, fecha (clic = calendario) y duración */}
         <div className="flex items-center justify-between gap-1">
@@ -11296,6 +11369,15 @@ export default function GestionMantenimientoPage() {
                 </div>
               </div>
 
+              {/* Quién reportó (09/12/2026) */}
+              <div className="flex items-center gap-2">
+                <User className="w-4 h-4 text-[#324354]" />
+                <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Reportado por:</span>
+                <span className={`text-sm ${viewingCorrectivo.reportado_por ? 'font-bold text-[#324354]' : 'italic text-gray-400'}`}>
+                  {viewingCorrectivo.reportado_por || 'No registrado'}
+                </span>
+              </div>
+
               <div>
                 <span className="text-xs font-bold text-[#324354] uppercase tracking-wider block mb-1">
                   Síntoma / Falla Detectada:
@@ -11814,8 +11896,9 @@ export default function GestionMantenimientoPage() {
                           setCerrarSinEjecutar(false);
                           setExecutingPreventivo(null);
                           setExecutingPreventivoForm(null);
-                          void cargarOrdenesPlanAbiertas();
-                          void fetchHistoryRecords(true);
+                          // Recarga completa: las órdenes viejas sin plan (p. ej. PREV-297) vienen en las tareas del plan
+                          // y solo cargarOrdenesPlanAbiertas las dejaba en pantalla como Pendiente
+                          void fetchData();
                         }}
                       />
                     )}
