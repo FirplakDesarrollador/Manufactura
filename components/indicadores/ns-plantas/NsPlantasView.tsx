@@ -328,13 +328,6 @@ function NsPlantasBoard({ mode, onModeChange }: { mode: ViewMode; onModeChange: 
   </aside></>;
 
   return <div className="ns-embed">
-    <div className="billing-heading-row"><div><div className="billing-eyebrow">TABLERO DE CONTROL <span>·</span> MANUFACTURA</div><h1>{isDetailView ? "Detalle de órdenes de fabricación" : "Nivel de servicio de plantas"}</h1><p>{isDetailView ? "Consulta cada orden con su fecha ideal de entrega, su cierre y la razón de retraso." : "Órdenes de fabricación cerradas a tiempo frente a su fecha ideal de entrega. Solo cuentan las órdenes cuya fecha ideal ya pasó."}</p></div>
-      <div className="ns-view-switch" role="group" aria-label="Vista del nivel de servicio">
-        <button type="button" className={!isDetailView ? "active" : ""} aria-pressed={!isDetailView} onClick={() => onModeChange("overview")}>Resumen</button>
-        <button type="button" className={isDetailView ? "active" : ""} aria-pressed={isDetailView} onClick={() => onModeChange("detail")}>Detalle de órdenes</button>
-      </div>
-    </div>
-
     <form className={`billing-filterbar ns-filterbar ${isDetailView ? "detail" : ""}`} onSubmit={(event) => event.preventDefault()}>
       <label><CalendarDays size={15} /><span>Año</span><select value={filters.year} onChange={(event) => setFilter("year", event.target.value)}>{years.map((year) => <option key={year} value={year}>{year}</option>)}</select></label>
       <label><span>Mes</span><select value={filters.month} onChange={(event) => setFilter("month", event.target.value)}><option value={all}>Todos los meses</option>{months.map((month) => <option key={month} value={String(month)}>{formatMonthName(month)}</option>)}</select></label>
@@ -343,6 +336,10 @@ function NsPlantasBoard({ mode, onModeChange }: { mode: ViewMode; onModeChange: 
       {isDetailView && <label><span>Cumplimiento</span><select value={filters.compliance} onChange={(event) => setFilter("compliance", event.target.value)}><option value={all}>Todas las órdenes</option>{(Object.keys(complianceLabels) as NsPlantsCompliance[]).map((value) => <option key={value} value={value}>{complianceLabels[value]}</option>)}</select></label>}
       {isDetailView && <label className="ns-filter-search"><Search size={15} /><input type="search" value={filters.search} onChange={(event) => setFilter("search", event.target.value)} placeholder="Buscar orden o artículo..." aria-label="Buscar orden o artículo" enterKeyHint="search" /></label>}
       <button className="billing-reset-button" type="button" onClick={resetFilters} disabled={!isDirty}>Limpiar</button>
+      <div className="ns-view-switch" role="group" aria-label="Vista del nivel de servicio">
+        <button type="button" className={!isDetailView ? "active" : ""} aria-pressed={!isDetailView} onClick={() => onModeChange("overview")}>Resumen</button>
+        <button type="button" className={isDetailView ? "active" : ""} aria-pressed={isDetailView} onClick={() => onModeChange("detail")}>Detalle de órdenes</button>
+      </div>
     </form>
 
     {error && <div className="billing-alert"><Database size={16} /><span>{error}</span><button onClick={() => void loadData(1)}>Reintentar</button></div>}
