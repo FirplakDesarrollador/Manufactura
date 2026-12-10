@@ -321,8 +321,8 @@ export default function ResumenDiarioMantenimiento() {
                     {['Orden', 'Tipo', 'Técnico', 'Título', 'Máquina', 'Planta', 'Estado', 'Horas'].map(h => <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>)}
                   </tr></thead>
                   <tbody>
-                    {actual.noCumplidas.map(o => (
-                      <tr key={o.codigo} className="border-b border-slate-100">
+                    {actual.noCumplidas.map((o, i) => (
+                      <tr key={`${o.codigo}-${i}`} className="border-b border-slate-100">
                         <td className="px-2 py-1.5 font-black text-[#324354] whitespace-nowrap">{o.codigo}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap">{o.tipo}{o.prioridad && o.tipo !== 'Preventivo' ? <span className="text-slate-400"> · {o.prioridad}</span> : null}</td>
                         <td className="px-2 py-1.5 whitespace-nowrap font-bold">{o.tecnico}</td>

@@ -28,7 +28,9 @@ const ahoraLocal = () => {
     return d.toISOString().slice(0, 19).replace('T', ' ')
 }
 
-export default function CerrarSinEjecutarModal({ orden, ordenMasNueva, userEmail, onCerrar, onHecho, tipoInicial = 'No ejecutada', correctivo = false }: {
+export default function CerrarSinEjecutarModal({ orden, ordenMasNueva, userEmail, onCerrar, onHecho, tipoInicial = 'No ejecutada', correctivo = false, tarjeta }: {
+    /** Tarjeta TPM que solo existe en tarjetas_falla_anomalia (sin orden): al cerrarla se crea su orden ya cerrada */
+    tarjeta?: { maquina?: string; planta?: string; prioridad?: string; tecnico?: string; reportado_por?: string | null; fecha_reporte?: string | null }
     /** id de mantenimiento_ordenes; sin id (correctivos) se busca por código */
     orden: { id: number | null; codigo: string | null; titulo: string }
     correctivo?: boolean
@@ -70,14 +72,34 @@ export default function CerrarSinEjecutarModal({ orden, ordenMasNueva, userEmail
             cerrado_sin_ejecutar_por: userEmail || null,
             updated_at: new Date().toISOString(),
         }).eq(orden.id != null ? 'id' : 'codigo', orden.id != null ? orden.id : (orden.codigo || '')).select('id')
+        // Tarjeta TPM sin orden de trabajo (p. ej. TFA-2026-000157): se crea la orden ya cerrada, así queda en el
+        // historial con el motivo y deja de salir en el Planificador y en Mis Tareas
+        let filas = data
+        let err = e
+        if (!err && !filas?.length && correctivo && orden.id == null && orden.codigo && tarjeta) {
+            const fechaRep = String(tarjeta.fecha_reporte || '').slice(0, 10)
+            const r = await supabase.from('mantenimiento_ordenes').insert([{
+                origen: 'TARJETA_TPM', tipo_orden: 'CORRECTIVO', codigo: orden.codigo,
+                titulo: `[Tarjeta TPM] ${orden.titulo}`, sintoma_falla: orden.titulo,
+                maquina: tarjeta.maquina || 'Equipo General', planta: tarjeta.planta || null,
+                tecnico_nombre: tarjeta.tecnico || 'Sin asignar', turno: 'General', prioridad: tarjeta.prioridad || 'Alta',
+                fecha_programada: /^\d{4}-\d{2}-\d{2}$/.test(fechaRep) ? fechaRep : ahoraLocal().slice(0, 10),
+                duracion_estimada_min: 30, reportado_por: tarjeta.reportado_por || null,
+                estado: tipo, fecha_cierre: ahoraLocal(), motivo_no_ejecucion: texto,
+                cerrado_sin_ejecutar_por: userEmail || null,
+            }]).select('id')
+            filas = r.data
+            err = r.error
+        }
         setGuardando(false)
-        if (e) {
-            setError(/motivo_no_ejecucion|reemplazada_por|cerrado_sin_ejecutar_por|schema cache/i.test(e.message)
+        const e2 = err
+        if (e2) {
+            setError(/motivo_no_ejecucion|reemplazada_por|cerrado_sin_ejecutar_por|schema cache/i.test(e2.message)
                 ? 'Falta ejecutar mant_ordenes_no_ejecutadas.sql en Supabase.'
-                : /check constraint|violates/i.test(e.message) ? `La base no acepta el estado "${tipo}" (restricción de valores en estado): ${e.message}` : e.message)
+                : /check constraint|violates/i.test(e2.message) ? `La base no acepta el estado "${tipo}" (restricción de valores en estado): ${e2.message}` : e2.message)
             return
         }
-        if (!data?.length) { setError(orden.id == null ? 'Esta orden aún no está guardada en Órdenes de trabajo: guarde el correctivo primero y vuelva a intentarlo.' : 'La base no dejó cerrar la orden (permiso de edición en mantenimiento_ordenes).'); return }
+        if (!filas?.length) { setError(orden.id == null ? 'Esta orden aún no está guardada en Órdenes de trabajo: guarde el correctivo primero y vuelva a intentarlo.' : 'La base no dejó cerrar la orden (permiso de edición en mantenimiento_ordenes).'); return }
         onHecho()
     }
 

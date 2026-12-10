@@ -22,6 +22,7 @@ import {
   Wrench,
   Building2,
   Eye,
+  Shuffle,
 } from 'lucide-react';
 import InputNumero from '@/components/ui/InputNumero'
 
@@ -133,6 +134,8 @@ interface PlannerTecnicosColumnasProps {
   soloLectura?: boolean;
   /** Órdenes PREV cerradas en los últimos 30 días (todas las personas): sección "Completadas" de cada técnico, igual que Mis Tareas */
   preventivosCompletados?: MaintenanceTask[];
+  /** Botón "Repartir" del pool: reparte ya las órdenes sin técnico entre los técnicos con turno y capacidad libre */
+  onRepartirPendientes?: () => Promise<void> | void;
 }
 
 export type TaskTimeCategory = 'atrasadas' | 'hoy' | 'proximas' | 'completadas';
@@ -189,7 +192,9 @@ export default function PlannerTecnicosColumnas({
   onCambiarFechaCierre,
   soloLectura = false,
   preventivosCompletados = [],
+  onRepartirPendientes,
 }: PlannerTecnicosColumnasProps) {
+  const [repartiendo, setRepartiendo] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   // Tablero: flechas para pasar de técnico en técnico (la barra de desplazamiento de abajo queda lejos en pantallas bajas)
   const tableroRef = React.useRef<HTMLDivElement>(null);
@@ -896,9 +901,21 @@ export default function PlannerTecnicosColumnas({
                   </span>
                 </div>
               </div>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-500 text-white shadow-2xs flex-shrink-0">
-                {unassignedData.totalCount}
-              </span>
+              <div className="flex items-center gap-1 flex-shrink-0">
+                {/* Repartir ya (10/12/2026): lo mismo que hace el generador a las 5:00 a. m. */}
+                {!soloLectura && onRepartirPendientes && (
+                  <button type="button" disabled={repartiendo}
+                    onClick={async () => { setRepartiendo(true); try { await onRepartirPendientes(); } finally { setRepartiendo(false); } }}
+                    className="h-6 px-2 rounded-lg bg-[#324354] hover:bg-[#25323f] text-white text-[10px] font-bold flex items-center gap-1 shadow-2xs disabled:opacity-60 cursor-pointer"
+                    title="Repartir las órdenes sin técnico entre los técnicos con turno y horas libres (mismas reglas del generador de las 5:00 a. m.)">
+                    <Shuffle className={`w-3 h-3 ${repartiendo ? 'animate-spin' : ''}`} />
+                    {repartiendo ? 'Repartiendo…' : 'Repartir'}
+                  </button>
+                )}
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-500 text-white shadow-2xs">
+                  {unassignedData.totalCount}
+                </span>
+              </div>
             </div>
 
             <div className="bg-white/90 rounded-xl p-1.5 border border-amber-200/70 shadow-2xs flex flex-col gap-1 mt-0.5">
