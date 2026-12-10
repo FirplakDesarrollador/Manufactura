@@ -11,7 +11,7 @@ import BasicInfoStep from "@/components/wizard/BasicInfoStep";
 import CycleTimeStep from "@/components/wizard/CycleTimeStep";
 import QualityStep from "@/components/wizard/QualityStep";
 import HDTStep from "@/components/wizard/HDTStep";
-import WastesStep from "@/components/wizard/WastesStep";
+import WastesStep, { desperdiciosSinJustificar } from "@/components/wizard/WastesStep";
 import SignatureStep from "@/components/wizard/SignatureStep";
 import SummaryStep from "@/components/wizard/SummaryStep";
 import { useRouter } from "next/navigation";
@@ -115,6 +115,11 @@ export default function NuevaEvaluacion() {
         if (currentStep === 4) {
             if (!evaluacionActual?.comentarioGeneral || evaluacionActual.comentarioGeneral.trim() === "") {
                 toast.error("Las observaciones son un campo obligatorio para todas las personas.");
+                return;
+            }
+            const faltan = desperdiciosSinJustificar(evaluacionActual.desperdicios, evaluacionActual.comentarioGeneral);
+            if (faltan.length > 0) {
+                toast.error(`Justifique por qué seleccionó: ${faltan.join(", ")} (escriba después de los dos puntos).`);
                 return;
             }
         }
