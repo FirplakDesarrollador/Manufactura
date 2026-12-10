@@ -338,8 +338,9 @@ export default function SaldosYDestruccionesPage() {
             alert('Por favor selecciona el SKU de SAP')
             return
         }
-        if (!saldosProduct) {
-            alert(usaSku ? 'Este SKU no tiene referencia tradicional: selecciona la referencia para los indicadores' : 'Por favor selecciona un producto')
+        // Con SKU elegido la referencia tradicional es opcional (si el SKU no tiene, se usa el costo de SAP)
+        if (!saldosProduct && !skuElegido) {
+            alert('Por favor selecciona un producto')
             return
         }
         if (!selectedDefect) {
@@ -360,8 +361,8 @@ export default function SaldosYDestruccionesPage() {
         if (editingReportId) {
             setIsUploading(true)
             const reportData = {
-                producto_id: parseInt(saldosProduct),
-                defecto: [{ 
+                producto_id: saldosProduct ? parseInt(saldosProduct) : null,
+                defecto: [{
                     ...(currentSelectedDefectObj?.id ? { id: currentSelectedDefectObj.id } : {}), 
                     defecto: `${saldosType} - ${selectedDefect}` 
                 }],
@@ -372,7 +373,7 @@ export default function SaldosYDestruccionesPage() {
             setIsUploading(false)
             if (error) {
                 console.error('Error updating:', error)
-                alert('Error al actualizar el registro')
+                alert(error.code === '23502' ? 'Falta ejecutar saldos_sku_sin_referencia.sql en Supabase (permite registrar SKU sin referencia tradicional).' : 'Error al actualizar el registro')
             } else {
                 alert('Registro actualizado exitosamente')
                 setSaldosProduct('')
@@ -430,7 +431,7 @@ export default function SaldosYDestruccionesPage() {
         const finalMolde = moldeRef || moldeInputValue.trim() || undefined
 
         const reportData = {
-            producto_id: parseInt(saldosProduct),
+            producto_id: saldosProduct ? parseInt(saldosProduct) : null,
             create_by: user?.localId,
             defecto: [{ 
                 ...(currentSelectedDefectObj?.id ? { id: currentSelectedDefectObj.id } : {}), 
@@ -447,7 +448,7 @@ export default function SaldosYDestruccionesPage() {
         
         if (error) {
             console.error('Error saving saldo/destruccion:', error)
-            alert('Error al guardar el registro')
+            alert(error.code === '23502' ? 'Falta ejecutar saldos_sku_sin_referencia.sql en Supabase (permite registrar SKU sin referencia tradicional).' : 'Error al guardar el registro')
         } else {
             alert('Registro guardado exitosamente')
             setSaldosProduct('')
@@ -839,10 +840,14 @@ export default function SaldosYDestruccionesPage() {
                                 <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2 -mt-2">Lista de SAP no disponible ({catalogoSku.error}). Se registra con la referencia tradicional.</p>
                             )}
                             {/* Referencia tradicional: sin lista de SAP, o cuando el SKU elegido no tiene una relacionada */}
-                            {(!usaSku || (skuElegido && !catalogoSku!.refPorSku.get(skuElegido.sku)) || (editandoSinSku && !saldosSku)) && (
+                            {/* Si el SKU no tiene referencia tradicional NO se pide otra: se guarda solo con el SKU y el costo de SAP */}
+                            {skuElegido && !catalogoSku!.refPorSku.get(skuElegido.sku) && (
+                                <p className="text-[11px] text-gray-500 -mt-4 font-semibold">Sin referencia tradicional: se registra con el SKU y el costo de SAP.</p>
+                            )}
+                            {(!usaSku || (editandoSinSku && !saldosSku)) && (
                                 <div className="relative z-30">
                                     <label className="block text-xs font-bold text-gray-500 mb-2 uppercase tracking-wider">
-                                        {usaSku && skuElegido ? 'Referencia tradicional (para indicadores y costo)' : 'Referencia de Producto'}
+                                        Referencia de Producto
                                     </label>
                                     <SearchableSelect
                                         name="saldos_producto"
@@ -855,7 +860,6 @@ export default function SaldosYDestruccionesPage() {
                                         }}
                                         className="w-full bg-gray-50 border border-gray-300 rounded px-4 py-3 text-[#254153] font-bold text-sm focus:border-[#254153] focus:bg-white outline-none transition-all shadow-inner"
                                     />
-                                    {usaSku && skuElegido && <p className="text-[11px] text-amber-700 mt-1 font-semibold">Este SKU no se relacionó solo con una referencia tradicional: elíjala.</p>}
                                 </div>
                             )}
                             
