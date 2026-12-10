@@ -121,7 +121,8 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
                 (o.pedido?.toLowerCase() || '').includes(search) ||
                 (o.producto_descripcion?.toLowerCase() || '').includes(search) ||
                 (o.producto_sku?.toLowerCase() || '').includes(search) ||
-                (o.molde_descripcion?.toLowerCase() || '').includes(search) ||
+                // Sin la descripción del molde: "MOLDE MESA DE TRABAJO PRO-MESON" hacía que buscar "meson" trajera mesas
+                (String((o as any).molde_sku || '').toLowerCase()).includes(search) ||
                 (o.cliente?.toLowerCase() || '').includes(search)
 
             const matchesDate = !selectedDate || (o.fecha_ideal_produccion && o.fecha_ideal_produccion.split('T')[0] === selectedDate)
@@ -146,7 +147,7 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
                 (r.numero_pedido?.toLowerCase() || '').includes(search) ||
                 (r.producto_descripcion?.toLowerCase() || '').includes(search) ||
                 (r.producto_sku?.toLowerCase() || '').includes(search) ||
-                (r.molde_descripcion?.toLowerCase() || '').includes(search)
+                (String((r as any).molde_serial || '').toLowerCase()).includes(search)
 
             // For registros, date filtering might be complex but we follow FF pattern
             return matchesSearch

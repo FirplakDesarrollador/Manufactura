@@ -131,7 +131,7 @@ async function fetchEventosMsAutomaticos(sb: SupabaseClient, costos: CostoSku[])
             .order('id', { ascending: true })
             .range(d, h));
     const base = 'id, created_at, defecto, producto:productos_defectos_ms (Referencia)';
-    const filas = await leer(`${base}, sku, costo_unitario`).catch(() => leer(base));
+    const filas = await leer(`${base}, sku, sku_descripcion, costo_unitario`).catch(() => leer(base));
     const cache = new Map<string, number | null>();
     const eventos: EventoSD[] = [];
     for (const r of filas) {
@@ -141,7 +141,8 @@ async function fetchEventosMsAutomaticos(sb: SupabaseClient, costos: CostoSku[])
             const m = texto.match(/^\s*(saldo|destrucci[oó]n)\s*-\s*(.+)$/i);
             if (!m) continue;
             const producto = Array.isArray(r.producto) ? r.producto[0] : r.producto;
-            const referencia = String(producto?.Referencia || 'Sin referencia').trim();
+            // SKU sin referencia tradicional: se muestra con la descripción de SAP
+            const referencia = String(producto?.Referencia || r.sku_descripcion || 'Sin referencia').trim();
             const guardado = r.costo_unitario != null && Number(r.costo_unitario) > 0 ? Number(r.costo_unitario) : null;
             const unitario = guardado ?? costoUnitarioReferencia(referencia, costos, cache);
             eventos.push({
