@@ -56,13 +56,8 @@ import {
 } from 'recharts';
 
 // URLs de Power BI
-const POWERBI_URL_MS =
-    process.env.NEXT_PUBLIC_POWERBI_CALIDAD_MS ||
-    'https://app.powerbi.com/view?r=eyJrIjoiN2ZkMjI1YjAtYmMyYi00ZDQxLWJjZDktZWVkZmFiMGU0NTgzIiwidCI6ImZhMWRlMDRmLTQ3ODAtNGQ4My1hOTQyLTkzYzdhZThkZWU5ZCIsImMiOjR9';
-
-const POWERBI_URL_FV =
-    process.env.NEXT_PUBLIC_POWERBI_CALIDAD_FV ||
-    'https://app.powerbi.com/view?r=eyJrIjoiM2MzYmZjNGItZThkYy00MDVmLThkNDAtMmJjMGFiNDgxZDc1IiwidCI6ImZhMWRlMDRmLTQ3ODAtNGQ4My1hOTQyLTkzYzdhZThkZWU5ZCIsImMiOjR9';
+const POWERBI_URL_MS = process.env.NEXT_PUBLIC_POWERBI_CALIDAD_MS || '';
+const POWERBI_URL_FV = process.env.NEXT_PUBLIC_POWERBI_CALIDAD_FV || '';
 
 const POWERBI_URL_MBL = process.env.NEXT_PUBLIC_POWERBI_CALIDAD_MBL || '';
 const POWERBI_URL_CEFI = process.env.NEXT_PUBLIC_POWERBI_CALIDAD_CEFI || '';

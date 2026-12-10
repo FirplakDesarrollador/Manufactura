@@ -10,7 +10,6 @@ export const SAP_BASE_URL = 'https://200.7.96.194:50000/b1s/v1';
 export const SAP_LOGIN_URL = 'https://200.7.96.194:50000/b1s/v1/Login';
 export const SAP_COMPANY_DB = 'Firplak_SA';
 export const SAP_USERNAME = 'manager';
-export const SAP_PASSWORD = '2023Fir#.*';
 
 export async function loginToSAP() {
   // Asegurarnos de que no rechace certificados auto-firmados
@@ -19,8 +18,11 @@ export async function loginToSAP() {
   const rawBase = process.env.SAP_BASE_URL ? `${process.env.SAP_BASE_URL.replace(/\/$/, '')}/Login` : null;
   const url = process.env.SAP_API_URL || rawBase || SAP_LOGIN_URL;
   const username = process.env.SAP_USERNAME || SAP_USERNAME;
-  const password = process.env.SAP_PASSWORD || SAP_PASSWORD;
+  const password = process.env.SAP_PASSWORD;
   const db = process.env.SAP_COMPANY_DB || SAP_COMPANY_DB;
+  if (!password) {
+    throw new Error('Falta SAP_PASSWORD en las variables de entorno.');
+  }
 
   const response = await fetch(url, {
     method: "POST",

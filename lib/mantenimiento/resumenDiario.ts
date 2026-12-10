@@ -37,7 +37,7 @@ export type ResumenDiario = {
   novedades: NovedadResumen[];
 };
 
-const CERRADAS = ['Completado', 'Resuelta', 'Cerrada', 'cerrada', 'Cancelada'];
+const CERRADAS = ['Completado', 'Resuelta', 'Cerrada', 'cerrada', 'Cancelada', 'No ejecutada'];
 const norm = (s: unknown) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 const sinAsignar = (n: unknown) => !n || ['sin asignar', 'por asignar', 'pendiente'].includes(norm(n));
 const horas = (min: unknown) => Math.round(((Number(min) || 0) / 60) * 10) / 10;
@@ -90,7 +90,8 @@ export async function calcularResumenDiario(supabase: SupabaseClient, fecha: str
     cierre: o.fecha_cierre ? local(o.fecha_cierre) : null, motivo: o.motivo_incompleto || null, comentario: (o.comentarios_ejecucion || '').trim() || null,
     horasProg: horas(o.duracion_estimada_min), horasEjec: horas(o.tiempo_ejecucion_min ?? o.duracion_real_min),
   });
-  const cerradaATiempo = (o: any) => CERRADAS.includes(o.estado) && o.estado !== 'Cancelada' && (!o.fecha_cierre || local(o.fecha_cierre) < hasta);
+  // No ejecutada (cerrada sin hacer) cuenta como incumplida
+  const cerradaATiempo = (o: any) => CERRADAS.includes(o.estado) && o.estado !== 'Cancelada' && o.estado !== 'No ejecutada' && (!o.fecha_cierre || local(o.fecha_cierre) < hasta);
 
   // Por técnico
   const filas = new Map<string, TecnicoResumen>();
@@ -119,7 +120,7 @@ export async function calcularResumenDiario(supabase: SupabaseClient, fecha: str
   });
   const cierres: OrdenResumen[] = [];
   let recuperadas = 0;
-  cerradasDia.filter(o => CERRADAS.includes(o.estado) && o.estado !== 'Cancelada').forEach(o => {
+  cerradasDia.filter(o => CERRADAS.includes(o.estado) && o.estado !== 'Cancelada' && o.estado !== 'No ejecutada').forEach(o => {
     const f = fila(tecnicoDe(o));
     f.cierres += 1; f.horasEjec += horas(o.tiempo_ejecucion_min ?? o.duracion_real_min);
     if (o.fecha_programada && o.fecha_programada < fecha) { f.recuperadas += 1; recuperadas += 1; }

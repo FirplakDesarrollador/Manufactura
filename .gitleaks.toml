@@ -1,0 +1,18 @@
+title = "Manufactura"
+
+[extend]
+useDefault = true
+
+# Atrapa contraseñas en literales. Las reglas por defecto no cubren
+# valores con # u otros signos (por ejemplo la clave del Service Layer).
+[[rules]]
+id = "hardcoded-password-literal"
+description = "Password assigned from a quoted literal"
+regex = '''(?i)(?:(?:password|passwd|pwd)\s*[:=]\s*(?:process\.env\.[A-Za-z0-9_]+\s*\|\|\s*)?|-Password\s+)['\"]([^'\"]{8,})['\"]'''
+secretGroup = 1
+keywords = ["password", "passwd", "pwd"]
+
+[[allowlists]]
+description = "Nombres de columnas del mapa de prioridades (key: \"disponiblePt01\"), no son credenciales"
+paths = ['''lib/prioridadesPlantas\.ts''']
+regexes = ['''disponiblePt0[18]''']

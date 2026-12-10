@@ -8,7 +8,7 @@ async function main() {
     console.log("=== INSPECCIÓN DE ÓRDENES PARA MAÑANA (2026-10-15) ===");
 
     // 1. Cloudflare API /ordenes_fibra/
-    const apiKey = 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX3R5cGUiOiJ1c2VyIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNjQyNzY3Njg3LCJleHBpcmVkX3VwIjoxNjQyNzY4NzAxfQ.6eYkakHhU6IvM_Nqd7c6hdAhY79iDoG2RUp9Hi9-2us';
+    const apiKey = process.env.SEMAFORO_API_KEY;
     let cfOrders = [];
     try {
         const resCf = await fetch('https://toner-villages-acoustic-colony.trycloudflare.com/ordenes_fibra/', {

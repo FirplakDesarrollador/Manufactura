@@ -81,7 +81,7 @@ export async function POST(req: Request) {
 
     const loginBody = {
       CompanyDB: process.env.SAP_COMPANY_DB || "Firplak_SA",
-      Password: process.env.SAP_PASSWORD || "2023Fir#.*",
+      Password: process.env.SAP_PASSWORD,
       UserName: process.env.SAP_USERNAME || "manager"
     };
 

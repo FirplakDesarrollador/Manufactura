@@ -2,7 +2,7 @@ require('dotenv').config({ path: '.env' });
 const { createClient } = require('@supabase/supabase-js');
 
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
-const apiKey = 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyX3R5cGUiOiJ1c2VyIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNjQyNzY3Njg3LCJleHBpcmVkX3VwIjoxNjQyNzY4NzAxfQ.6eYkakHhU6IvM_Nqd7c6hdAhY79iDoG2RUp9Hi9-2us';
+const apiKey = process.env.SEMAFORO_API_KEY;
 
 async function analyzeCFAndSupabase() {
     console.log("=== COMPARANDO CF Y SUPABASE ===");

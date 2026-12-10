@@ -6,6 +6,12 @@ const nextConfig: any = {
   typescript: {
     ignoreBuildErrors: true,
   },
+  // unzipper (dentro de exceljs) pide '@aws-sdk/client-s3' solo para leer ZIP desde Amazon S3, que la app no usa
+  turbopack: {
+    resolveAlias: {
+      '@aws-sdk/client-s3': './lib/moduloVacio.js',
+    },
+  },
   async rewrites() {
     return [
       {

@@ -5,7 +5,7 @@ async function main() {
     const sapUrl = 'https://200.7.96.194:50000/b1s/v1/Login';
     const sapDb = 'Firplak_SA';
     const sapUser = 'manager';
-    const sapPass = '2023Fir#.*';
+    const sapPass = process.env.SAP_PASSWORD;
 
     console.log('Conectando a SAP SL directo...');
     try {

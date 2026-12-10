@@ -273,9 +273,9 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
                                             </td>
                                             <td className="px-4 py-3 whitespace-nowrap text-center">
                                                 {part.Imagen ? (
-                                                    <a href={`https://vuiuorjzonpyobpelyld.supabase.co/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} target="_blank" rel="noopener noreferrer">
+                                                    <a href={`${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} target="_blank" rel="noopener noreferrer">
                                                         <img 
-                                                            src={`https://vuiuorjzonpyobpelyld.supabase.co/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} 
+                                                            src={`${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/Repuestos/${encodeURIComponent(part.Imagen)}`} 
                                                             alt="Repuesto"
                                                             className="w-10 h-10 object-cover rounded-lg border border-gray-200 inline-block shadow-sm hover:scale-110 transition-transform bg-white min-w-[40px] min-h-[40px]"
                                                             loading="lazy"
