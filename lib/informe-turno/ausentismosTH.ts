@@ -14,6 +14,8 @@ export interface RegistroTH { id: number; motivo: string; existente?: boolean }
 export interface CamposAusentismoTH {
     tipoIncapacidad?: string;
     codigo?: string;
+    diagnostico?: string; // descripción del código CIE-10 elegido
+    descontar?: boolean;  // "Descontar de nómina" de la app de TH (el tiempo no se remunera)
     soporte?: string;     // URL de la constancia
     hasta?: string;       // último día de la incapacidad (yyyy-mm-dd); por defecto el día del informe
     th?: RegistroTH;      // registro creado en Talento Humano
@@ -80,7 +82,8 @@ export async function enviarAusentismoTH(fila: { nombre: string; motivo: string 
         body: JSON.stringify({
             cedula, motivo, inicio: fecha, final: hasta, observaciones,
             codigo: incap ? fila.codigo?.trim() || null : null,
-            adjunto: incap ? fila.soporte || null : null
+            adjunto: incap ? fila.soporte || null : null,
+            descontar: !!fila.descontar
         })
     });
     const j = await r.json().catch(() => ({}));
@@ -112,4 +115,15 @@ export async function sincronizarAusentismosTH<T extends { nombre: string; motiv
         fallas && `${fallas} no se pudo(ieron) enviar`
     ].filter(Boolean);
     return { filas: out, resumen: partes.length ? ` Talento Humano: ${partes.join(', ')}.` : '' };
+}
+
+// Códigos de incapacidad (CIE-10) de Talento Humano que coinciden con el texto (código o descripción)
+export interface CodigoCie10 { codigo: string; descripcion: string; frecuente?: boolean }
+export async function buscarCie10(q: string): Promise<CodigoCie10[]> {
+    if (q.trim().length < 2) return [];
+    const { data: s } = await supabase.auth.getSession();
+    const r = await fetch(`/api/talento-humano/cie10?q=${encodeURIComponent(q.trim())}`, { headers: { Authorization: `Bearer ${s.session?.access_token || ''}` } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || `Talento Humano respondió ${r.status}`);
+    return j.codigos || [];
 }

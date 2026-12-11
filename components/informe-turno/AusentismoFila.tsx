@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, FileText, Loader2, Trash2, Upload, X, AlertTriangle } from 'lucide-react';
 import { ConSugerencias, campo } from './controles';
-import { CamposAusentismoTH, TIPOS_INCAPACIDAD, esIncapacidad, incapacidadCompleta, subirSoporteIncapacidad } from '@/lib/informe-turno/ausentismosTH';
+import { CamposAusentismoTH, CodigoCie10, TIPOS_INCAPACIDAD, buscarCie10, esIncapacidad, incapacidadCompleta, subirSoporteIncapacidad } from '@/lib/informe-turno/ausentismosTH';
 
 type Fila = { nombre: string; motivo: string } & CamposAusentismoTH;
 
@@ -29,9 +29,18 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
 
     return (
         <div className={`rounded-lg ${incap ? 'border border-[#e2ded5] bg-[#F6F3EE]/60 p-2' : ''}`}>
-            <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+            <div className="grid grid-cols-[1fr_1fr_auto_auto] gap-2 items-center">
                 <ConSugerencias value={fila.nombre} onChange={v => onCambio({ nombre: v, th: undefined, errorTh: undefined })} opciones={personas} placeholder="Nombre" />
                 <ConSugerencias value={fila.motivo} onChange={v => onCambio({ motivo: v, th: undefined, errorTh: undefined })} opciones={motivos} placeholder="Motivo" />
+                {/* Descontar de nómina (igual que el interruptor de la app de TH) */}
+                <button type="button" role="switch" aria-checked={!!fila.descontar} disabled={enTH} onClick={() => onCambio({ descontar: !fila.descontar })}
+                    title="Descontar de nómina: active esta opción si el tiempo no debe ser remunerado"
+                    className="flex items-center gap-1.5 px-1.5 h-[34px] rounded-lg hover:bg-slate-50 disabled:opacity-60 disabled:cursor-not-allowed">
+                    <span className={`relative w-8 h-[18px] rounded-full transition-colors ${fila.descontar ? 'bg-[#d14747]' : 'bg-slate-300'}`}>
+                        <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white shadow transition-all ${fila.descontar ? 'left-[16px]' : 'left-[2px]'}`} />
+                    </span>
+                    <span className={`text-[10px] font-black leading-tight text-left ${fila.descontar ? 'text-[#d14747]' : 'text-slate-500'}`}>Descontar<br />nómina</span>
+                </button>
                 <button type="button" onClick={onQuitar} className="w-9 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg" title="Quitar"><Trash2 className="w-4 h-4" /></button>
             </div>
 
@@ -46,7 +55,7 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
                     </div>
                     <div>
                         <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Código de incapacidad</label>
-                        <input value={fila.codigo || ''} disabled={enTH} onChange={e => onCambio({ codigo: e.target.value.toUpperCase() })} placeholder="Ej. M654" className={`${campo} font-medium uppercase`} />
+                        <BuscadorCie10 codigo={fila.codigo || ''} diagnostico={fila.diagnostico} bloqueado={enTH} onCambio={(codigo, diagnostico) => onCambio({ codigo, diagnostico })} />
                     </div>
                     <div>
                         <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Incapacitado hasta</label>
@@ -80,6 +89,54 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
                     {fila.errorTh ? <AlertTriangle className="w-3 h-3" /> : fila.th?.motivo === 'Pendiente' ? <Clock className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
                     {fila.errorTh ? `No se envió a Talento Humano: ${fila.errorTh}` : `En Talento Humano como ${fila.th!.motivo} (registro ${fila.th!.id}${fila.th!.existente ? ', ya existía' : ''})`}
                 </p>
+            )}
+        </div>
+    );
+}
+
+// Código de incapacidad: busca en los códigos CIE-10 de Talento Humano por código o descripción.
+// Si el código no aparece se puede dejar escrito a mano.
+function BuscadorCie10({ codigo, diagnostico, bloqueado, onCambio }: { codigo: string; diagnostico?: string; bloqueado: boolean; onCambio: (codigo: string, diagnostico?: string) => void }) {
+    const [texto, setTexto] = useState(codigo);
+    const [abierto, setAbierto] = useState(false);
+    const [lista, setLista] = useState<CodigoCie10[]>([]);
+    const [cargando, setCargando] = useState(false);
+    const [error, setError] = useState('');
+    useEffect(() => { setTexto(codigo); }, [codigo]);
+    useEffect(() => {
+        if (!abierto || texto.trim().length < 2 || (texto === codigo && diagnostico)) { setLista([]); return; }
+        let vivo = true;
+        setCargando(true);
+        const t = setTimeout(() => {
+            buscarCie10(texto).then(d => { if (vivo) { setLista(d); setError(''); } })
+                .catch(e => { if (vivo) setError(e?.message || 'No se pudo buscar'); })
+                .finally(() => { if (vivo) setCargando(false); });
+        }, 250);
+        return () => { vivo = false; clearTimeout(t); };
+    }, [texto, abierto, codigo, diagnostico]);
+
+    const escribir = (v: string) => { setTexto(v); setAbierto(true); onCambio(v.toUpperCase().trim(), undefined); };
+    return (
+        <div className="relative">
+            <input value={texto} disabled={bloqueado} onChange={e => escribir(e.target.value)}
+                onFocus={() => setAbierto(true)} onBlur={() => setTimeout(() => setAbierto(false), 150)}
+                onKeyDown={e => { if (e.key === 'Escape') setAbierto(false); }}
+                placeholder="Código o diagnóstico" title={diagnostico || undefined}
+                className={`${campo} font-medium pr-7`} />
+            {cargando && abierto && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400 absolute right-2 top-[11px]" />}
+            {diagnostico && <p className="text-[9.5px] font-bold text-[#3b8f50] mt-0.5 truncate" title={diagnostico}>{diagnostico}</p>}
+            {abierto && !bloqueado && (lista.length > 0 || error) && (
+                <ul className="absolute z-30 left-0 mt-1 w-[min(420px,85vw)] bg-white border border-slate-200 rounded-lg shadow-lg py-1 max-h-60 overflow-y-auto">
+                    {error && <li className="px-2.5 py-1 text-[11px] font-bold text-rose-700">{error}</li>}
+                    {lista.map(c => (
+                        <li key={`${c.codigo}-${c.frecuente ? 1 : 0}`}>
+                            <button type="button" onMouseDown={e => { e.preventDefault(); setTexto(c.codigo); onCambio(c.codigo, c.descripcion); setAbierto(false); }}
+                                className="w-full text-left px-2.5 py-1 text-[12px] leading-tight hover:bg-slate-100 flex gap-2">
+                                <b className="text-[#324354] shrink-0 w-12">{c.codigo}</b><span className="text-slate-600 flex-1">{c.descripcion || 'Sin descripción'}</span>{c.frecuente && <span className="shrink-0 self-start text-[9px] font-black uppercase text-[#3b8f50] bg-emerald-50 border border-emerald-200 rounded px-1">Lista TH</span>}
+                            </button>
+                        </li>
+                    ))}
+                </ul>
             )}
         </div>
     );
