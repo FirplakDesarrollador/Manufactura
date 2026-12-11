@@ -153,9 +153,53 @@ export default function ResumenDiarioMantenimiento() {
     return { key: f.fecha, label: fechaCorta(f.fecha), titulo: fechaLarga(f.fecha), valor: pctDia(f.datos), ok: sum('cumplidas'), n: sum('programadas'), hEjec: sum('horasEjec'), hProg: sum('horasProg') };
   });
   const t = actual?.totales;
+  // Técnicos del día (de toda la planta, sin filtrar): peor cumplimiento primero; los que descansaron, al final
+  const comentarioDe = (o: OrdenResumen) => (comentarios[o.codigo] ?? o.comentario ?? '').trim();
+  const lista = (base?.tecnicos || []).map(x => {
+    const falt = (base?.noCumplidas || []).filter(o => o.tecnico === x.nombre);
+    const cerr = (base?.cierres || []).filter(o => o.tecnico === x.nombre);
+    return { ...x, falt, cerr, sinCom: [...falt, ...cerr].filter(o => !comentarioDe(o)).length };
+  }).sort((a, b) => Number(a.descansa && !a.programadas) - Number(b.descansa && !b.programadas) || (a.pct ?? 101) - (b.pct ?? 101) || b.noCumplidas - a.noCumplidas);
+  const elegido = tecnicosSel.length === 1 ? tecnicosSel[0] : fichaTec;
+  const fe = lista.find(x => x.nombre === elegido) || (filtrando ? lista.find(x => tecnicosSel.includes(x.nombre)) : undefined) || lista[0];
+  // Clic en un técnico de la lista = filtro (gráfica, totales y ficha); otro clic en el mismo lo quita
+  const elegirTecnico = (n: string) => {
+    if (tecnicosSel.length === 1 && tecnicosSel[0] === n) { setTecnicosSel([]); return; }
+    setTecnicosSel([n]); setFichaTec(n);
+  };
 
   return (
-    <div className="flex flex-col gap-3 pb-6 animate-in fade-in duration-300">
+    <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-3 items-start pb-6 animate-in fade-in duration-300">
+      {/* Lista de técnicos: columna izquierda de todo el alto; funciona como filtro */}
+      <aside className="bg-white rounded-2xl p-2 shadow-sm border border-[#e2ded5] lg:sticky lg:top-[96px] lg:h-[calc(100dvh-104px)] flex flex-col min-h-0">
+        <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 px-2 py-1">Técnicos · de menor a mayor cumplimiento</p>
+        <button type="button" onClick={() => setTecnicosSel([])}
+          className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left text-[12px] font-black mb-0.5 ${!filtrando ? 'bg-[#324354] text-white' : 'hover:bg-[#F6F3EE] text-[#324354]'}`}>
+          <User size={13} className="shrink-0" /> Todos los técnicos
+        </button>
+        <ul className="space-y-0.5 flex-1 min-h-0 overflow-y-auto max-h-[60vh] lg:max-h-none">
+          {lista.length === 0 && <li className="px-2 py-3 text-xs font-bold text-slate-400">Sin datos del día.</li>}
+          {lista.map(x => {
+            const activo = tecnicosSel.includes(x.nombre);
+            const verFicha = !activo && !filtrando && fe?.nombre === x.nombre;
+            const descanso = x.descansa && !x.programadas;
+            return (
+              <li key={`${x.id}-${x.nombre}`}>
+                <button type="button" onClick={() => elegirTecnico(x.nombre)} title={activo ? 'Clic para ver a todos' : 'Clic para filtrar por este técnico'}
+                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${activo ? 'bg-[#324354] text-white' : verFicha ? 'bg-[#F6F3EE] text-slate-800' : 'hover:bg-[#F6F3EE] text-slate-800'}`}>
+                  {descanso ? <Moon size={12} className={`shrink-0 ${activo ? 'text-white/70' : 'text-slate-400'}`} /> : <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: colorPct(x.pct) }} />}
+                  <span className="flex-1 min-w-0 text-[12px] font-bold leading-tight line-clamp-2 break-words" title={x.nombre}>{x.nombre === 'Sin técnico' ? <span className="inline-flex items-center gap-1"><UserX size={12} /> Sin técnico</span> : x.nombre}</span>
+                  {x.sinCom > 0 && <span title={`${x.sinCom} orden(es) sin comentario`} className={`shrink-0 text-[9px] font-black px-1 rounded ${activo ? 'bg-white/20' : 'bg-amber-100 text-amber-800'}`}>💬{x.sinCom}</span>}
+                  <span className={`shrink-0 text-[11px] font-black tabular-nums ${activo ? '' : 'text-slate-500'}`}>{descanso ? 'descansó' : `${x.cumplidas}/${x.programadas}`}</span>
+                  {!descanso && <span className={`shrink-0 w-9 text-right text-[12px] font-black tabular-nums ${activo ? '' : pctColor(x.pct)}`}>{x.pct == null ? '—' : `${Math.round(x.pct)}%`}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </aside>
+
+      <div className="flex flex-col gap-3 min-w-0">
       {/* Encabezado: título, día elegido y acciones */}
       <section className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-[#e2ded5] space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
@@ -191,7 +235,7 @@ export default function ResumenDiarioMantenimiento() {
         {datosGrafica.length > 0 && (
           <div>
             <p className="text-xs sm:text-sm font-black text-slate-800">Cumplimiento por día{filtrando ? ` · ${tecnicoTxt}` : ''}</p>
-            <div className="h-[220px]">
+            <div className="h-[200px]">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={datosGrafica} margin={{ top: 22, right: 4, left: 54, bottom: 0 }} style={{ cursor: 'pointer' }}
                   onClick={(e: any) => { const d = datosGrafica[Number(e?.activeIndex)]; if (d) setSel(d.key); }}>
@@ -221,14 +265,6 @@ export default function ResumenDiarioMantenimiento() {
       )}
 
       {actual && t && (() => {
-        // Técnicos del día: peor cumplimiento primero (a quién hay que escribirle); los que descansaron, al final
-        const comentarioDe = (o: OrdenResumen) => (comentarios[o.codigo] ?? o.comentario ?? '').trim();
-        const lista = [...actual.tecnicos].map(x => {
-          const falt = actual.noCumplidas.filter(o => o.tecnico === x.nombre);
-          const cerr = actual.cierres.filter(o => o.tecnico === x.nombre);
-          return { ...x, falt, cerr, sinCom: [...falt, ...cerr].filter(o => !comentarioDe(o)).length };
-        }).sort((a, b) => Number(a.descansa && !a.programadas) - Number(b.descansa && !b.programadas) || (a.pct ?? 101) - (b.pct ?? 101) || b.noCumplidas - a.noCumplidas);
-        const fe = lista.find(x => x.nombre === fichaTec) || lista[0];
         const primerNombre = (n: string) => n.split(' ')[0];
         const textoWhatsapp = () => {
           if (!fe) return '';
@@ -286,30 +322,6 @@ export default function ResumenDiarioMantenimiento() {
                 </button>
               ))}
             </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-3 items-start">
-              {/* Lista de técnicos */}
-              <section className="bg-white rounded-2xl p-2 shadow-sm border border-[#e2ded5] lg:sticky lg:top-[100px]">
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 px-2 py-1">Técnicos · de menor a mayor cumplimiento</p>
-                <ul className="space-y-0.5 max-h-[70vh] overflow-y-auto">
-                  {lista.map(x => {
-                    const activo = fe?.nombre === x.nombre;
-                    const descanso = x.descansa && !x.programadas;
-                    return (
-                      <li key={`${x.id}-${x.nombre}`}>
-                        <button type="button" onClick={() => setFichaTec(x.nombre)}
-                          className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${activo ? 'bg-[#324354] text-white' : 'hover:bg-[#F6F3EE] text-slate-800'}`}>
-                          {descanso ? <Moon size={12} className={activo ? 'text-white/70' : 'text-slate-400'} /> : <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: colorPct(x.pct) }} />}
-                          <span className="flex-1 min-w-0 truncate text-[12px] font-bold">{x.nombre === 'Sin técnico' ? <span className="inline-flex items-center gap-1"><UserX size={12} /> Sin técnico</span> : x.nombre}</span>
-                          {x.sinCom > 0 && <span title={`${x.sinCom} orden(es) sin comentario`} className={`text-[9px] font-black px-1 rounded ${activo ? 'bg-white/20' : 'bg-amber-100 text-amber-800'}`}>💬{x.sinCom}</span>}
-                          <span className={`text-[11px] font-black tabular-nums ${activo ? '' : 'text-slate-500'}`}>{descanso ? 'descansó' : `${x.cumplidas}/${x.programadas}`}</span>
-                          {!descanso && <span className={`w-10 text-right text-[12px] font-black tabular-nums ${activo ? '' : pctColor(x.pct)}`}>{x.pct == null ? '—' : `${Math.round(x.pct)}%`}</span>}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
 
               {/* Ficha del técnico: lista para pantallazo o imagen */}
               {fe && (
@@ -377,10 +389,10 @@ export default function ResumenDiarioMantenimiento() {
                   </div>
                 </section>
               )}
-            </div>
           </>
         );
       })()}
+      </div>
     </div>
   );
 }
