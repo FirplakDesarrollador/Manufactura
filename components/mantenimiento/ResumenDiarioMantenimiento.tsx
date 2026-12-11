@@ -7,7 +7,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import type { ResumenDiario, NovedadResumen, OrdenResumen } from '@/lib/mantenimiento/resumenDiario';
-import { AlertTriangle, CheckCircle2, Clock, RefreshCw, Loader2, Info, ChevronDown, ChevronRight, CalendarDays, UserX, X, User, MessageSquare } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, RefreshCw, Loader2, CalendarDays, UserX, X, User, MessageSquare, Download, Copy, Moon, XCircle } from 'lucide-react';
+import { toPng, toBlob } from 'html-to-image';
 import SelectorMultipleExcel from '@/components/ui/SelectorMultipleExcel';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList, ReferenceLine } from 'recharts';
 
@@ -43,7 +44,10 @@ export default function ResumenDiarioMantenimiento() {
   const [sel, setSel] = useState<string | null>(null);
   const [generando, setGenerando] = useState(false);
   const [fechaGenerar, setFechaGenerar] = useState(ayerColombia());
-  const [verCierres, setVerCierres] = useState(false);
+  // Ficha del técnico elegido en la lista (lista para pantallazo / imagen)
+  const [fichaTec, setFichaTec] = useState<string | null>(null);
+  const fichaRef = React.useRef<HTMLDivElement>(null);
+  const [copiado, setCopiado] = useState<string | null>(null);
   // Filtro por técnicos (lista tipo Excel, uno, varios o todos; o clic en su fila): cambia indicadores, tendencia, novedades y listas
   const [tecnicosSel, setTecnicosSel] = useState<string[]>([]);
   const filtrando = tecnicosSel.length > 0;
@@ -91,14 +95,14 @@ export default function ResumenDiarioMantenimiento() {
 
   const base = useMemo(() => filas.find(f => f.fecha === sel)?.datos || null, [filas, sel]);
   useEffect(() => {
-    const codigos = [...new Set((base?.noCumplidas || []).map(o => o.codigo).filter(c => !c.startsWith('#')))];
+    const codigos = [...new Set([...(base?.noCumplidas || []), ...(base?.cierres || [])].map(o => o.codigo).filter(c => !c.startsWith('#')))];
     if (!codigos.length) { setComentarios({}); return; }
     let vivo = true;
     (async () => {
       const out: Record<string, string> = {};
       for (let i = 0; i < codigos.length; i += 150) {
-        const { data } = await supabase.from('mantenimiento_ordenes').select('codigo, comentarios_ejecucion').in('codigo', codigos.slice(i, i + 150));
-        (data || []).forEach((r: any) => { const c = String(r.comentarios_ejecucion || '').trim(); if (c) out[r.codigo] = c; });
+        const { data } = await supabase.from('mantenimiento_ordenes').select('codigo, comentarios_ejecucion, accion_realizada').in('codigo', codigos.slice(i, i + 150));
+        (data || []).forEach((r: any) => { const c = [r.comentarios_ejecucion, r.accion_realizada].map(x => String(x || '').trim()).filter(Boolean).filter((x, j, a) => a.indexOf(x) === j).join(' · '); if (c) out[r.codigo] = c; });
       }
       if (vivo) setComentarios(out);
     })();
@@ -216,161 +220,167 @@ export default function ResumenDiarioMantenimiento() {
         </div>
       )}
 
-      {actual && t && (
-        <>
-          <div className="flex flex-wrap items-center gap-2 px-1">
-            <h3 className="text-sm font-black text-[#324354] capitalize">{fechaLarga(actual.fecha)}</h3>
-            {tecnicosSel.map(n => (
-              <button key={n} type="button" onClick={() => alternarTecnico(n)} className="flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#324354] text-white text-[11px] font-bold" title="Quitar de la selección">
-                {n} <X size={12} />
-              </button>
-            ))}
-          </div>
-          {/* KPIs del día */}
-          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
-            <div className="bg-[#324354] text-white rounded-xl px-3 py-2">
-              <p className="text-[10px] font-black uppercase tracking-wider text-white/70">Cumplimiento</p>
-              <p className="text-2xl font-black leading-tight">{t.pct == null ? '—' : `${t.pct.toLocaleString('es-CO')} %`}</p>
-              <p className="text-[9px] text-white/70">cerradas a tiempo ÷ programadas</p>
+      {actual && t && (() => {
+        // Técnicos del día: peor cumplimiento primero (a quién hay que escribirle); los que descansaron, al final
+        const comentarioDe = (o: OrdenResumen) => (comentarios[o.codigo] ?? o.comentario ?? '').trim();
+        const lista = [...actual.tecnicos].map(x => {
+          const falt = actual.noCumplidas.filter(o => o.tecnico === x.nombre);
+          const cerr = actual.cierres.filter(o => o.tecnico === x.nombre);
+          return { ...x, falt, cerr, sinCom: [...falt, ...cerr].filter(o => !comentarioDe(o)).length };
+        }).sort((a, b) => Number(a.descansa && !a.programadas) - Number(b.descansa && !b.programadas) || (a.pct ?? 101) - (b.pct ?? 101) || b.noCumplidas - a.noCumplidas);
+        const fe = lista.find(x => x.nombre === fichaTec) || lista[0];
+        const primerNombre = (n: string) => n.split(' ')[0];
+        const textoWhatsapp = () => {
+          if (!fe) return '';
+          const l: string[] = [`Hola ${primerNombre(fe.nombre)} 👋 Resumen de mantenimiento del ${fechaLarga(actual.fecha)}:`, ''];
+          l.push(`${fe.pct == null ? '⚪' : fe.pct >= LIM_SUP ? '🟢' : fe.pct >= LIM_INF ? '🟡' : '🔴'} Cumplimiento: ${fe.pct == null ? '—' : `${fe.pct.toLocaleString('es-CO')} %`} (${fe.cumplidas} de ${fe.programadas})`);
+          l.push(`⏱ Horas: ${fe.horasEjec} de ${fe.horasProg} h`);
+          if (fe.falt.length) {
+            l.push('', `❌ Te faltó cerrar (${fe.falt.length}):`);
+            fe.falt.forEach(o => { const c = comentarioDe(o); l.push(`• ${o.codigo} ${o.titulo}${o.maquina ? ` (${o.maquina})` : ''}`, c ? `   Comentaste: "${c}"` : '   ⚠ No dejaste comentario'); });
+          }
+          if (fe.cerr.length) {
+            l.push('', `✅ Cerraste (${fe.cerr.length}):`);
+            fe.cerr.forEach(o => { const c = comentarioDe(o); l.push(`• ${o.codigo} ${o.titulo}${c ? '' : ' ⚠ sin comentario'}`); });
+          }
+          if (fe.atrasadasAcum) l.push('', `📌 Tienes ${fe.atrasadasAcum} órdenes atrasadas acumuladas.`);
+          return l.join('\n');
+        };
+        const avisar = (m: string) => { setCopiado(m); setTimeout(() => setCopiado(null), 2500); };
+        const opcionesImg = { pixelRatio: 2, backgroundColor: '#ffffff', filter: (n: HTMLElement) => !n.dataset?.sinImagen };
+        const descargar = async () => {
+          if (!fichaRef.current || !fe) return;
+          const url = await toPng(fichaRef.current, opcionesImg);
+          const a = document.createElement('a'); a.href = url; a.download = `Novedades_${fe.nombre.replace(/\s+/g, '_')}_${actual.fecha}.png`; a.click();
+        };
+        const copiarImagen = async () => {
+          if (!fichaRef.current) return;
+          try {
+            const blob = await toBlob(fichaRef.current, opcionesImg);
+            if (!blob) throw new Error('sin imagen');
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            avisar('Imagen copiada: péguela en WhatsApp con Ctrl+V');
+          } catch { void descargar(); }
+        };
+        const copiarTexto = async () => { await navigator.clipboard.writeText(textoWhatsapp()); avisar('Texto copiado para WhatsApp'); };
+        const chipCom = (o: OrdenResumen, fuerte: boolean) => {
+          const c = comentarioDe(o);
+          return c
+            ? <p className="mt-1 flex items-start gap-1.5 text-[12px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-2 py-1"><MessageSquare size={13} className="shrink-0 mt-0.5 text-sky-700" /><span>“{c}”</span></p>
+            : <p className={`mt-1 inline-flex items-center gap-1 text-[11px] font-black rounded-md px-2 py-0.5 ${fuerte ? 'bg-[#d14747] text-white' : 'bg-amber-100 text-amber-800'}`}><AlertTriangle size={12} /> SIN COMENTARIO</p>;
+        };
+        return (
+          <>
+            {/* Día elegido y totales en una línea */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[11px] font-bold text-slate-600">
+              <h3 className="text-sm font-black text-[#324354] capitalize mr-1">{fechaLarga(actual.fecha)}</h3>
+              <span>Cumplimiento <b className={pctColor(t.pct)}>{t.pct == null ? '—' : `${t.pct.toLocaleString('es-CO')} %`}</b></span>
+              <span>· {t.cumplidas} de {t.programadas} cerradas</span>
+              <span className={t.noCumplidas ? 'text-[#d14747]' : ''}>· {t.noCumplidas} sin cerrar</span>
+              <span>· {t.horasEjec} / {t.horasProg} h</span>
+              <span className="text-amber-700">· {t.atrasadasAcum} atrasadas acum.</span>
+              {!Number.isNaN(t.correctivosNuevos) && <span className="text-rose-700">· {t.correctivosNuevos} correctivos nuevos</span>}
+              {tecnicosSel.map(n => (
+                <button key={n} type="button" onClick={() => alternarTecnico(n)} className="flex items-center gap-1 h-6 px-2.5 rounded-full bg-[#324354] text-white text-[11px] font-bold" title="Quitar de la selección">
+                  {n} <X size={12} />
+                </button>
+              ))}
             </div>
-            {[
-              { l: 'Programadas', v: t.programadas, c: 'text-[#324354]' },
-              { l: 'Cumplidas', v: t.cumplidas, c: 'text-[#3b8f50]' },
-              { l: 'Sin cerrar', v: t.noCumplidas, c: t.noCumplidas ? 'text-[#d14747]' : 'text-slate-400' },
-              { l: 'Atrasadas cerradas', v: t.recuperadas, c: 'text-sky-700', ayuda: 'Órdenes de días anteriores que se cerraron este día' },
-              { l: 'Horas ejec. / prog.', v: `${t.horasEjec} / ${t.horasProg}`, c: 'text-[#324354]' },
-              { l: 'Atrasadas acumuladas', v: t.atrasadasAcum, c: 'text-amber-700', ayuda: 'Órdenes abiertas con fecha hasta este día (al momento del barrido)' },
-              { l: 'Correctivos nuevos', v: Number.isNaN(t.correctivosNuevos) ? '—' : t.correctivosNuevos, c: 'text-rose-700', ayuda: filtrando ? 'Es de toda la planta (no por técnico)' : undefined },
-            ].map(k => (
-              <div key={k.l} className="bg-white border border-[#e2ded5] rounded-xl px-3 py-2 shadow-2xs" title={k.ayuda}>
-                <p className="text-[10px] font-black uppercase tracking-wider text-slate-500">{k.l}</p>
-                <p className={`text-xl font-black leading-tight ${k.c}`}>{k.v}</p>
-              </div>
-            ))}
-          </div>
 
-          <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3">
-            {/* Novedades */}
-            <section className="bg-white rounded-2xl p-3.5 shadow-sm border border-[#e2ded5]">
-              <h4 className="text-xs sm:text-sm font-black text-slate-800 mb-2 flex items-center gap-1.5">
-                <AlertTriangle size={15} className="text-[#d14747]" /> Novedades ({actual.novedades.length})
-              </h4>
-              {actual.novedades.length === 0 ? (
-                <p className="text-xs text-slate-500 font-semibold flex items-center gap-1.5"><CheckCircle2 size={14} className="text-[#3b8f50]" /> {filtrando ? `Sin novedades de ${tecnicoTxt} este día.` : 'Sin novedades: todo lo programado se cerró.'}</p>
-              ) : (
-                <ul className="space-y-1.5 max-h-[420px] overflow-y-auto pr-1">
-                  {actual.novedades.map((n, i) => n.comentario ? (
-                    <li key={i} className="text-[11.5px] leading-snug rounded-lg px-2.5 py-1.5 border flex gap-2 bg-sky-50 border-sky-200 text-sky-950 ml-4">
-                      <MessageSquare size={13} className="shrink-0 mt-0.5 text-sky-700" />
-                      <span><strong>Comentario de {n.tecnico}</strong> <span className="text-sky-700">({n.texto})</span>: <em>“{n.comentario}”</em></span>
-                    </li>
-                  ) : (
-                    <li key={i} className={`text-[11.5px] leading-snug rounded-lg px-2.5 py-1.5 border flex gap-2 ${n.nivel === 'alta' ? 'bg-rose-50 border-rose-200 text-rose-900' : n.nivel === 'media' ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
-                      {n.nivel === 'info' ? <Info size={13} className="shrink-0 mt-0.5" /> : <AlertTriangle size={13} className="shrink-0 mt-0.5" />}
-                      <span>{n.texto}</span>
-                    </li>
-                  ))}
+            <div className="grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)] gap-3 items-start">
+              {/* Lista de técnicos */}
+              <section className="bg-white rounded-2xl p-2 shadow-sm border border-[#e2ded5] lg:sticky lg:top-[100px]">
+                <p className="text-[10px] font-black uppercase tracking-wider text-slate-500 px-2 py-1">Técnicos · de menor a mayor cumplimiento</p>
+                <ul className="space-y-0.5 max-h-[70vh] overflow-y-auto">
+                  {lista.map(x => {
+                    const activo = fe?.nombre === x.nombre;
+                    const descanso = x.descansa && !x.programadas;
+                    return (
+                      <li key={`${x.id}-${x.nombre}`}>
+                        <button type="button" onClick={() => setFichaTec(x.nombre)}
+                          className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition-colors ${activo ? 'bg-[#324354] text-white' : 'hover:bg-[#F6F3EE] text-slate-800'}`}>
+                          {descanso ? <Moon size={12} className={activo ? 'text-white/70' : 'text-slate-400'} /> : <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: colorPct(x.pct) }} />}
+                          <span className="flex-1 min-w-0 truncate text-[12px] font-bold">{x.nombre === 'Sin técnico' ? <span className="inline-flex items-center gap-1"><UserX size={12} /> Sin técnico</span> : x.nombre}</span>
+                          {x.sinCom > 0 && <span title={`${x.sinCom} orden(es) sin comentario`} className={`text-[9px] font-black px-1 rounded ${activo ? 'bg-white/20' : 'bg-amber-100 text-amber-800'}`}>💬{x.sinCom}</span>}
+                          <span className={`text-[11px] font-black tabular-nums ${activo ? '' : 'text-slate-500'}`}>{descanso ? 'descansó' : `${x.cumplidas}/${x.programadas}`}</span>
+                          {!descanso && <span className={`w-10 text-right text-[12px] font-black tabular-nums ${activo ? '' : pctColor(x.pct)}`}>{x.pct == null ? '—' : `${Math.round(x.pct)}%`}</span>}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
+              </section>
+
+              {/* Ficha del técnico: lista para pantallazo o imagen */}
+              {fe && (
+                <section ref={fichaRef} className="bg-white rounded-2xl shadow-sm border border-[#e2ded5] overflow-hidden">
+                  <div className="bg-[#324354] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-lg font-black leading-tight">{fe.nombre}</p>
+                      <p className="text-[11px] text-white/75 font-semibold capitalize">{fechaLarga(actual.fecha)}{fe.turno ? ` · Turno ${fe.turno}` : ''}{fe.descansa ? ' · Descansó' : ''}</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-3xl font-black leading-none" style={{ color: fe.pct == null ? '#cbd5e1' : fe.pct >= LIM_SUP ? '#8fd19e' : fe.pct >= LIM_INF ? '#f3d77a' : '#ff9b9b' }}>{fe.pct == null ? '—' : `${fe.pct.toLocaleString('es-CO')} %`}</p>
+                      <p className="text-[10px] text-white/75 font-bold">cumplimiento · {fe.cumplidas} de {fe.programadas}</p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 border-b border-[#e2ded5] text-center">
+                    {[
+                      { l: 'Le faltó cerrar', v: fe.falt.length, c: fe.falt.length ? 'text-[#d14747]' : 'text-slate-400' },
+                      { l: 'Cerró', v: fe.cerr.length, c: 'text-[#3b8f50]' },
+                      { l: 'Horas ejec. / prog.', v: `${fe.horasEjec} / ${fe.horasProg}`, c: 'text-[#324354]' },
+                      { l: 'Atrasadas acumuladas', v: fe.atrasadasAcum, c: fe.atrasadasAcum >= 10 ? 'text-amber-700' : 'text-slate-600' },
+                    ].map(k => (
+                      <div key={k.l} className="py-2 border-r last:border-r-0 border-[#e2ded5]">
+                        <p className={`text-xl font-black leading-tight ${k.c}`}>{k.v}</p>
+                        <p className="text-[10px] font-black uppercase text-slate-500">{k.l}</p>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="p-4 space-y-4">
+                    <div>
+                      <h4 className="text-sm font-black text-[#d14747] flex items-center gap-1.5 mb-2"><XCircle size={16} /> Le faltó cerrar ({fe.falt.length})</h4>
+                      {fe.falt.length === 0 ? <p className="text-xs font-bold text-[#3b8f50] flex items-center gap-1.5"><CheckCircle2 size={14} /> Cerró todo lo programado para el día.</p> : (
+                        <ul className="space-y-2">
+                          {fe.falt.map((o, i) => (
+                            <li key={`${o.codigo}-${i}`} className="border-l-4 border-[#d14747] bg-rose-50/50 rounded-r-lg px-3 py-2">
+                              <p className="text-[13px] font-bold text-slate-800"><span className="font-black text-[#324354]">{o.codigo}</span> · {o.titulo}</p>
+                              <p className="text-[11px] text-slate-500 font-semibold">{[o.maquina, o.planta, o.tipo, `${o.horasProg} h`].filter(Boolean).join(' · ')} · <span className={o.estado === 'Incompleto' ? 'text-amber-700' : 'text-rose-700'}>{o.estado}</span>{o.motivo ? <span className="text-amber-700"> · Motivo: {o.motivo}</span> : null}</p>
+                              {chipCom(o, true)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    <div>
+                      <h4 className="text-sm font-black text-[#3b8f50] flex items-center gap-1.5 mb-2"><CheckCircle2 size={16} /> Cerró ({fe.cerr.length})</h4>
+                      {fe.cerr.length === 0 ? <p className="text-xs font-bold text-slate-400">No cerró órdenes este día.</p> : (
+                        <ul className="space-y-2">
+                          {fe.cerr.map((o, i) => (
+                            <li key={`${o.codigo}-${i}`} className="border-l-4 border-[#59a96a] bg-emerald-50/40 rounded-r-lg px-3 py-2">
+                              <p className="text-[13px] font-bold text-slate-800"><span className="font-black text-[#324354]">{o.codigo}</span> · {o.titulo}</p>
+                              <p className="text-[11px] text-slate-500 font-semibold">{[o.maquina, o.tipo].filter(Boolean).join(' · ')}{o.cierre ? ` · cerrada ${horaDe(o.cierre)}` : ''}{o.horasEjec ? ` · ${o.horasEjec} h` : ''}{o.programada && o.programada < actual.fecha ? <span className="text-sky-700 font-bold"> · atrasada del {o.programada.split('-').reverse().slice(0, 2).join('/')}</span> : null}</p>
+                              {chipCom(o, false)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+
+                  <div data-sin-imagen="1" className="bg-[#F6F3EE] border-t border-[#e2ded5] px-4 py-2 flex flex-wrap items-center justify-end gap-2">
+                    {copiado && <span className="text-[11px] font-bold text-[#3b8f50] mr-auto">{copiado}</span>}
+                    <button type="button" onClick={copiarTexto} className="h-8 px-3 rounded-lg bg-white border border-[#e2ded5] text-[#324354] text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50"><Copy size={14} /> Copiar texto</button>
+                    <button type="button" onClick={copiarImagen} className="h-8 px-3 rounded-lg bg-white border border-[#e2ded5] text-[#324354] text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50"><Copy size={14} /> Copiar imagen</button>
+                    <button type="button" onClick={descargar} className="h-8 px-3 rounded-lg bg-[#324354] text-white text-xs font-bold flex items-center gap-1.5 hover:bg-[#25323f]"><Download size={14} /> Descargar imagen</button>
+                  </div>
+                </section>
               )}
-            </section>
-
-            {/* Por técnico */}
-            <section className="bg-white rounded-2xl p-3.5 shadow-sm border border-[#e2ded5] overflow-hidden">
-              <h4 className="text-xs sm:text-sm font-black text-slate-800 mb-2">Ejecución por técnico</h4>
-              <div className="overflow-x-auto">
-                <table className="w-full text-[11px]">
-                  <thead>
-                    <tr className="bg-[#324354] text-white">
-                      {['Técnico', 'Turno', 'Prog.', 'Cumpl.', 'Sin cerrar', 'Atras. cerradas', 'Horas ejec./prog.', 'Atrasadas acum.', '%'].map(h => (
-                        <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(base?.tecnicos || []).map(f => (
-                      <tr key={`${f.id}-${f.nombre}`} onClick={() => alternarTecnico(f.nombre)} title={tecnicosSel.includes(f.nombre) ? 'Clic para quitarlo de la selección' : 'Clic para agregarlo a la selección'}
-                        className={`border-b border-slate-100 cursor-pointer transition-colors ${tecnicosSel.includes(f.nombre) ? 'bg-[#324354]/10 ring-2 ring-inset ring-[#324354]' : filtrando ? 'opacity-50 hover:opacity-100' : f.programadas && f.cierres === 0 && !f.descansa ? 'bg-rose-50/60 hover:bg-rose-100/60' : 'hover:bg-slate-50'}`}>
-                        <td className="px-2 py-1.5 font-bold text-slate-800 whitespace-nowrap underline decoration-dotted underline-offset-2">{f.nombre === 'Sin técnico' ? <span className="flex items-center gap-1 text-amber-700"><UserX size={12} /> Sin técnico</span> : f.nombre}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap">{f.turno ? <span className={`px-1.5 rounded font-bold ${f.descansa ? 'bg-slate-200 text-slate-600' : 'bg-sky-50 text-sky-800'}`}>{f.turno}</span> : <span className="text-slate-300">—</span>}</td>
-                        <td className="px-2 py-1.5 text-right font-bold">{f.programadas || '—'}</td>
-                        <td className="px-2 py-1.5 text-right font-bold text-[#3b8f50]">{f.cumplidas || '—'}</td>
-                        <td className={`px-2 py-1.5 text-right font-bold ${f.noCumplidas ? 'text-[#d14747]' : 'text-slate-300'}`}>{f.noCumplidas || '—'}</td>
-                        <td className="px-2 py-1.5 text-right font-bold text-sky-700">{f.recuperadas || '—'}</td>
-                        <td className="px-2 py-1.5 text-right whitespace-nowrap">{f.horasEjec} / {f.horasProg}</td>
-                        <td className={`px-2 py-1.5 text-right font-bold ${f.atrasadasAcum >= 10 ? 'text-amber-700' : 'text-slate-600'}`}>{f.atrasadasAcum || '—'}</td>
-                        <td className={`px-2 py-1.5 text-right font-black ${pctColor(f.pct)}`}>{f.pct == null ? '—' : `${f.pct.toLocaleString('es-CO')} %`}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </div>
-
-          {/* Lo que no se cumplió */}
-          <section className="bg-white rounded-2xl p-3.5 shadow-sm border border-[#e2ded5]">
-            <h4 className="text-xs sm:text-sm font-black text-slate-800 mb-2 flex items-center gap-1.5">
-              <Clock size={15} className="text-[#d14747]" /> Programado para el día y sin cerrar ({actual.noCumplidas.length})
-            </h4>
-            {actual.noCumplidas.length === 0 ? (
-              <p className="text-xs text-slate-500 font-semibold">Todo lo programado se cerró a tiempo.</p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-[11px]">
-                  <thead><tr className="bg-[#F6F3EE] text-[#324354]">
-                    {['Orden', 'Tipo', 'Técnico', 'Título', 'Máquina', 'Planta', 'Estado', 'Horas'].map(h => <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>)}
-                  </tr></thead>
-                  <tbody>
-                    {actual.noCumplidas.map((o, i) => (
-                      <tr key={`${o.codigo}-${i}`} className="border-b border-slate-100">
-                        <td className="px-2 py-1.5 font-black text-[#324354] whitespace-nowrap">{o.codigo}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap">{o.tipo}{o.prioridad && o.tipo !== 'Preventivo' ? <span className="text-slate-400"> · {o.prioridad}</span> : null}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap font-bold">{o.tecnico}</td>
-                        <td className="px-2 py-1.5 min-w-[220px]">{o.titulo}{o.motivo && <span className="block text-[10px] text-amber-700">Motivo: {o.motivo}</span>}
-                          {o.comentario && <span className="mt-0.5 flex items-start gap-1 text-[10.5px] text-sky-800 bg-sky-50 border border-sky-200 rounded px-1.5 py-0.5"><MessageSquare size={11} className="shrink-0 mt-0.5" /><span><strong>Comentario del técnico:</strong> {o.comentario}</span></span>}</td>
-                        <td className="px-2 py-1.5 min-w-[140px] text-slate-600">{o.maquina}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap">{o.planta}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap"><span className={`px-1.5 rounded font-bold ${o.estado === 'Incompleto' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-800'}`}>{o.estado}</span></td>
-                        <td className="px-2 py-1.5 text-right">{o.horasProg}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          {/* Cierres del día (desplegable) */}
-          <section className="bg-white rounded-2xl p-3.5 shadow-sm border border-[#e2ded5]">
-            <button type="button" onClick={() => setVerCierres(v => !v)} className="w-full flex items-center justify-between text-xs sm:text-sm font-black text-slate-800">
-              <span className="flex items-center gap-1.5"><CheckCircle2 size={15} className="text-[#3b8f50]" /> Cierres del día ({actual.cierres.length})</span>
-              {verCierres ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-            </button>
-            {verCierres && (
-              <div className="overflow-x-auto mt-2">
-                <table className="w-full text-[11px]">
-                  <thead><tr className="bg-[#F6F3EE] text-[#324354]">
-                    {['Hora', 'Orden', 'Tipo', 'Técnico', 'Título', 'Programada', 'Horas ejec.'].map(h => <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>)}
-                  </tr></thead>
-                  <tbody>
-                    {actual.cierres.map(o => (
-                      <tr key={`${o.codigo}-${o.cierre}`} className="border-b border-slate-100">
-                        <td className="px-2 py-1.5 whitespace-nowrap">{horaDe(o.cierre)}</td>
-                        <td className="px-2 py-1.5 font-black text-[#324354] whitespace-nowrap">{o.codigo}</td>
-                        <td className="px-2 py-1.5">{o.tipo}</td>
-                        <td className="px-2 py-1.5 whitespace-nowrap font-bold">{o.tecnico}</td>
-                        <td className="px-2 py-1.5 min-w-[220px]">{o.titulo}</td>
-                        <td className={`px-2 py-1.5 whitespace-nowrap ${o.programada && o.programada < actual.fecha ? 'text-sky-700 font-bold' : ''}`}>{o.programada || '—'}{o.programada && o.programada < actual.fecha ? ' (atrasada)' : ''}</td>
-                        <td className="px-2 py-1.5 text-right">{o.horasEjec || '—'}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </>
-      )}
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }
