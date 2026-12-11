@@ -429,7 +429,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     };
 
     return (
-        <div className="max-w-[1800px] mx-auto w-full px-3 sm:px-4 py-3 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-3 print:block print:p-0 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+        <div className="max-w-[1800px] mx-auto w-full px-3 sm:px-4 py-3 grid grid-cols-1 gap-3 print:block print:p-0 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
             <div className="min-w-0 space-y-2">
                 {/* Encabezado y resumen */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3 print:border-0 print:p-0">
@@ -494,14 +494,6 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                 {aviso && (
                     <p className={`text-xs font-bold rounded-lg px-3 py-1.5 print:hidden ${aviso.ok ? 'text-emerald-800 bg-emerald-50 border border-emerald-200' : 'text-rose-800 bg-rose-50 border border-rose-200'}`}>{aviso.texto}</p>
                 )}
-                {/* Colores con que se resalta al personal (también salen al imprimir) */}
-                <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-600 print:justify-center">
-                    {MARCAS.map(m => <span key={m.id} className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-sm border" style={{ background: m.color, borderColor: m.borde }} />{m.nombre}</span>)}
-                </div>
-                {editor && !estructura && (
-                    <p className="text-[10px] text-slate-500 print:hidden">Clic en una celda para elegir persona, vacante o color · arrastre para mover · pase el mouse sobre un puesto para <b>+ agregar fila</b> o suprimir una fila vacía.</p>
-                )}
-
                 <div ref={contRef} className="w-full">
                 <div ref={tablaRef} className="bg-white rounded-2xl border border-[#e2ded5] overflow-x-auto mx-auto print:border-0 print:overflow-visible print:flex print:justify-center [zoom:var(--zoom-esquema)] print:[zoom:1] print:!w-auto"
                     style={{ ['--zoom-esquema' as string]: zoom, ...(anchoCont ? { width: anchoCont } : {}) } as React.CSSProperties}>
@@ -625,10 +617,17 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     )}
                 </div>
                 </div>
+                {/* Colores con que se resalta al personal (también salen al imprimir) */}
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-600 print:justify-center">
+                    {MARCAS.map(m => <span key={m.id} className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-sm border" style={{ background: m.color, borderColor: m.borde }} />{m.nombre}</span>)}
+                </div>
+                {editor && !estructura && (
+                    <p className="text-[10px] text-slate-500 print:hidden">Clic en una celda para elegir persona, vacante o color · arrastre para mover · pase el mouse sobre un puesto para <b>+ agregar fila</b> o suprimir una fila vacía.</p>
+                )}
             </div>
 
-            {/* Panel lateral */}
-            <aside className="space-y-3 print:hidden">
+            {/* Paneles debajo del esquema (novedades, sin ubicar, revisar y últimos cambios) */}
+            <aside className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start print:hidden">
 
                 {/* Personal con novedades */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3">
