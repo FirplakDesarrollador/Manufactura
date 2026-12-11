@@ -9,7 +9,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList, ReferenceLine } from 'recharts';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Search } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import FiltroPbi from '@/components/calidad/FiltroPbi';
 import { semanaDe } from '@/lib/sistema-produccion/cumplimiento';
@@ -26,7 +26,7 @@ const hoyCol = () => new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 1
 const sumarDia = (iso: string) => new Date(new Date(`${iso}T12:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10);
 
 type Tipo = 'Preventivo' | 'Correctivo' | 'TPM';
-type Obs = { codigo: string; titulo: string; maquina: string; fecha: string; semana: string; mes: string; anio: string; tipo: Tipo; planta: string; tecnico: string; ok: 0 | 1; estado: string; hProg: number; hEjec: number };
+type Obs = { id: number; codigo: string; titulo: string; maquina: string; fecha: string; semana: string; mes: string; anio: string; tipo: Tipo; planta: string; tecnico: string; ok: 0 | 1; estado: string; cierre: string | null; hProg: number; hEjec: number };
 type Gran = 'mes' | 'semana' | 'dia';
 
 function resumir(l: Obs[]) {
@@ -68,6 +68,10 @@ export default function IndicadoresMantenimiento() {
   const [selTec, setSelTec] = useState<string | null>(null);
   const [selCol, setSelCol] = useState<{ gran: Gran; key: string } | null>(null);
   const [granSeg, setGranSeg] = useState<'semana' | 'dia'>('semana');
+  // Detalle de órdenes: filtros sobre la tabla
+  const [detRes, setDetRes] = useState<'todas' | 'tiempo' | 'tarde' | 'abiertas'>('todas');
+  const [detEstado, setDetEstado] = useState('');
+  const [detBuscar, setDetBuscar] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -99,8 +103,8 @@ export default function IndicadoresMantenimiento() {
           const tecnico = nombreTec(o);
           if (o.id_tecnico === 20 || /^hector jose chinchilla/.test(norm(tecnico))) bolsa.add(codigo);
           return {
-            codigo, titulo: o.titulo || '', maquina: o.maquina || '', fecha: f, semana: semanaDe(f).clave, mes: f.slice(0, 7), anio: f.slice(0, 4),
-            tipo, planta: plantaSP(crudo) || crudo || 'Sin planta', tecnico, ok, estado: o.estado || '',
+            id: o.id, codigo, titulo: o.titulo || '', maquina: o.maquina || '', fecha: f, semana: semanaDe(f).clave, mes: f.slice(0, 7), anio: f.slice(0, 4),
+            tipo, planta: plantaSP(crudo) || crudo || 'Sin planta', tecnico, ok, estado: o.estado || '', cierre,
             hProg: (Number(o.duracion_estimada_min) || 0) / 60, hEjec: (Number(o.tiempo_ejecucion_min ?? o.duracion_real_min) || 0) / 60,
           };
         });
@@ -163,7 +167,20 @@ export default function IndicadoresMantenimiento() {
   const porTipo = useMemo(() => categoria('tipo', 'tipo'), [periodo, selPlanta, selTec, selCol]); // eslint-disable-line react-hooks/exhaustive-deps
   const porPlanta = useMemo(() => categoria('planta', 'planta'), [periodo, selTipo, selTec, selCol]); // eslint-disable-line react-hooks/exhaustive-deps
   const porTec = useMemo(() => categoria('tecnico', 'tec'), [periodo, selTipo, selPlanta, selCol]); // eslint-disable-line react-hooks/exhaustive-deps
-  const sinCumplir = useMemo(() => periodo.filter(o => cruce(o) && pasaCol(o) && !o.ok).sort((a, b) => b.fecha.localeCompare(a.fecha)), [periodo, selTipo, selPlanta, selTec, selCol]); // eslint-disable-line react-hooks/exhaustive-deps
+  const resultado = (o: Obs): 'tiempo' | 'tarde' | 'abiertas' => (o.ok ? 'tiempo' : CERRADAS.includes(o.estado) ? 'tarde' : 'abiertas');
+  const detalleBase = useMemo(() => periodo.filter(o => cruce(o) && pasaCol(o)).sort((a, b) => b.fecha.localeCompare(a.fecha) || a.codigo.localeCompare(b.codigo)), [periodo, selTipo, selPlanta, selTec, selCol]); // eslint-disable-line react-hooks/exhaustive-deps
+  const conteoRes = useMemo(() => {
+    const c = { todas: detalleBase.length, tiempo: 0, tarde: 0, abiertas: 0 };
+    detalleBase.forEach(o => { c[resultado(o)]++; });
+    return c;
+  }, [detalleBase]); // eslint-disable-line react-hooks/exhaustive-deps
+  const estadosOp = useMemo(() => [...new Set(detalleBase.map(o => o.estado || 'Sin estado'))].sort(), [detalleBase]);
+  const detalle = useMemo(() => {
+    const q = norm(detBuscar);
+    return detalleBase.filter(o => (detRes === 'todas' || resultado(o) === detRes) && (!detEstado || (o.estado || 'Sin estado') === detEstado)
+      && (!q || norm(`${o.codigo} ${o.titulo} ${o.maquina} ${o.tecnico} ${o.planta}`).includes(q)));
+  }, [detalleBase, detRes, detEstado, detBuscar]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fmtCierre = (c: string | null) => (c ? `${c.slice(8, 10)}/${c.slice(5, 7)} ${c.slice(11, 16)}`.trim() : '—');
 
   const chips = [
     selCol && { t: selCol.gran === 'mes' ? colsMes.find(c => c.key === selCol.key)?.titulo || selCol.key : selCol.key, q: () => setSelCol(null) },
@@ -293,30 +310,52 @@ export default function IndicadoresMantenimiento() {
         ))}
       </div>
 
-      {/* Lo que no se cumplió */}
+      {/* Detalle de órdenes con filtros sobre la tabla */}
       <div className="bg-white rounded-xl p-3 shadow-xs border border-slate-200">
-        <h3 className="text-xs sm:text-sm font-black text-slate-800 mb-1.5">Órdenes programadas sin cerrar a tiempo ({sinCumplir.length})</h3>
-        <div className="max-h-[360px] overflow-auto">
+        <div className="flex flex-wrap items-center gap-2 mb-2">
+          <h3 className="text-xs sm:text-sm font-black text-slate-800 mr-1">Detalle de órdenes programadas ({detalle.length})</h3>
+          <div className="flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+            {([['todas', 'Todas'], ['tiempo', 'Completadas a tiempo'], ['tarde', 'Cerradas tarde'], ['abiertas', 'Sin cerrar']] as const).map(([k, t]) => (
+              <button key={k} onClick={() => setDetRes(k)} className={`h-6 px-2.5 rounded-md whitespace-nowrap ${detRes === k ? 'bg-[#324354] text-white' : 'text-slate-600 hover:bg-slate-200'}`}>{t} ({conteoRes[k]})</button>
+            ))}
+          </div>
+          <select value={detEstado} onChange={e => setDetEstado(e.target.value)} className="h-7 px-2 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-[#324354]" title="Estado de la orden">
+            <option value="">Estado: todos</option>
+            {estadosOp.map(e => <option key={e} value={e}>{e}</option>)}
+          </select>
+          <div className="relative flex-1 min-w-[180px] max-w-[320px]">
+            <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input value={detBuscar} onChange={e => setDetBuscar(e.target.value)} placeholder="Buscar orden, título, máquina o técnico" className="w-full h-7 pl-7 pr-2 rounded-lg border border-slate-300 text-[11px] outline-none focus:border-[#324354]" />
+          </div>
+          {(detRes !== 'todas' || detEstado || detBuscar) && <button onClick={() => { setDetRes('todas'); setDetEstado(''); setDetBuscar(''); }} className="h-7 px-2.5 rounded-lg border border-slate-300 text-[11px] font-bold text-slate-600 hover:bg-slate-50">Limpiar</button>}
+        </div>
+        <div className="max-h-[420px] overflow-auto">
           <table className="w-full text-[11px]">
             <thead className="sticky top-0"><tr className="bg-[#324354] text-white">
-              {['Fecha', 'Orden', 'Tipo', 'Técnico', 'Planta', 'Título', 'Máquina', 'Estado'].map(h => <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>)}
+              {['Fecha', 'Orden', 'Tipo', 'Técnico', 'Planta', 'Título', 'Máquina', 'Cierre', 'H. ejec.', 'Estado'].map(h => <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>)}
             </tr></thead>
             <tbody>
-              {sinCumplir.slice(0, 400).map(o => (
-                <tr key={`${o.codigo}-${o.fecha}`} className="border-b border-slate-100">
-                  <td className="px-2 py-1 whitespace-nowrap">{o.fecha.split('-').reverse().join('/')}</td>
-                  <td className="px-2 py-1 font-black text-[#324354] whitespace-nowrap">{o.codigo}</td>
-                  <td className="px-2 py-1">{o.tipo}</td>
-                  <td className="px-2 py-1 whitespace-nowrap font-bold">{o.tecnico}</td>
-                  <td className="px-2 py-1">{o.planta}</td>
-                  <td className="px-2 py-1 min-w-[220px]">{o.titulo}</td>
-                  <td className="px-2 py-1 min-w-[140px] text-slate-600">{o.maquina}</td>
-                  <td className="px-2 py-1 whitespace-nowrap"><span className={`px-1.5 rounded font-bold ${CERRADAS.includes(o.estado) ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-800'}`}>{CERRADAS.includes(o.estado) ? 'Cerrada tarde' : o.estado}</span></td>
-                </tr>
-              ))}
+              {detalle.slice(0, 500).map(o => {
+                const r = resultado(o);
+                return (
+                  <tr key={o.id} className="border-b border-slate-100">
+                    <td className="px-2 py-1 whitespace-nowrap">{o.fecha.split('-').reverse().join('/')}</td>
+                    <td className="px-2 py-1 font-black text-[#324354] whitespace-nowrap">{o.codigo}</td>
+                    <td className="px-2 py-1">{o.tipo}</td>
+                    <td className="px-2 py-1 whitespace-nowrap font-bold">{o.tecnico}</td>
+                    <td className="px-2 py-1">{o.planta}</td>
+                    <td className="px-2 py-1 min-w-[220px]">{o.titulo}</td>
+                    <td className="px-2 py-1 min-w-[140px] text-slate-600">{o.maquina}</td>
+                    <td className="px-2 py-1 whitespace-nowrap text-slate-600">{fmtCierre(o.cierre)}</td>
+                    <td className="px-2 py-1 whitespace-nowrap text-right">{o.hEjec ? o.hEjec.toFixed(1) : '—'}</td>
+                    <td className="px-2 py-1 whitespace-nowrap"><span className={`px-1.5 rounded font-bold ${r === 'tiempo' ? 'bg-emerald-50 text-emerald-800' : r === 'tarde' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-800'}`}>{r === 'tiempo' ? `${o.estado} a tiempo` : r === 'tarde' ? 'Cerrada tarde' : o.estado || 'Sin estado'}</span></td>
+                  </tr>
+                );
+              })}
+              {!detalle.length && <tr><td colSpan={10} className="px-2 py-4 text-center text-slate-400 font-bold">Sin órdenes con estos filtros</td></tr>}
             </tbody>
           </table>
-          {sinCumplir.length > 400 && <p className="text-[10px] text-slate-400 font-bold pt-1">Se muestran las 400 más recientes. Use los filtros para ver el resto.</p>}
+          {detalle.length > 500 && <p className="text-[10px] text-slate-400 font-bold pt-1">Se muestran las 500 más recientes. Use los filtros para ver el resto.</p>}
         </div>
       </div>
     </section>

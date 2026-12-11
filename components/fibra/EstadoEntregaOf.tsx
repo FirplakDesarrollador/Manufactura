@@ -95,19 +95,48 @@ function AnalisisEntrega({ of, r, onClose }: { of: string; r: ResultadoEntrega; 
         window.addEventListener('keydown', tecla)
         return () => window.removeEventListener('keydown', tecla)
     }, [onClose])
+    // Encabezado de la OF desde SAP (producto, SKU, cantidades, pedido y cliente) para no perderse al leer solo el detalle
+    const [info, setInfo] = useState<{ descripcionProducto?: string; noProducto?: string; cantPlanificada?: number; cantCompletada?: number; nombreUN?: string; pedidoVinculado?: string; clienteNombre?: string; estado?: string; fechaFinalizacion?: string; almacen?: string } | null>(null)
+    const [errInfo, setErrInfo] = useState<string | null>(null)
+    useEffect(() => {
+        let vivo = true
+        fetch(`/api/sap/production-orders/${encodeURIComponent(of.trim())}`)
+            .then(async res => { const j = await res.json().catch(() => ({})); if (!res.ok || j.error) throw new Error(j.error || `Error ${res.status}`); return j })
+            .then(j => { if (vivo) setInfo(j) })
+            .catch(e => { if (vivo) setErrInfo(e?.message || String(e)) })
+        return () => { vivo = false }
+    }, [of])
     const vista = VISTA[r.estado]
     const filas = [...r.detalle].sort((a, b) => ESTADO_FILA[a.estado].orden - ESTADO_FILA[b.estado].orden || a.descripcion.localeCompare(b.descripcion))
     const faltan = r.detalle.filter(d => d.estado === 'faltante')
     const hora = new Date(r.calculado_at).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: 'numeric', minute: '2-digit' })
 
     return (
-        <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-5 overflow-y-auto"
+        <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3"
             onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-            <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-[#324354] shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col gap-3">
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border-2 border-[#324354] shadow-2xl w-full h-[calc(100dvh-16px)] sm:h-[calc(100dvh-24px)] flex flex-col gap-3">
                 <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                         <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">Componentes para la entrega</span>
-                        <h2 className="text-xl font-black text-[#324354] mt-2">OF {of}</h2>
+                        <h2 className="text-xl font-black text-[#324354] mt-2 flex flex-wrap items-baseline gap-x-3">OF {of}
+                            {info?.pedidoVinculado && <span className="text-sm font-bold text-slate-500">Pedido: {info.pedidoVinculado}</span>}
+                            {info?.estado && <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 self-center">{info.estado}</span>}
+                        </h2>
+                        {info ? (
+                            <div className="mt-1">
+                                <p className="text-base sm:text-lg font-black text-[#324354] uppercase leading-snug">{info.descripcionProducto || 'Sin descripción en SAP'}</p>
+                                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs font-semibold text-slate-600">
+                                    <span>SKU: <b className="text-[#324354]">{info.noProducto || '—'}</b></span>
+                                    <span className="px-2 py-0.5 rounded-md bg-[#324354] text-white font-black">Cantidad {num(info.cantPlanificada ?? null)}{info.nombreUN ? ` ${info.nombreUN}` : ''}</span>
+                                    {Number(info.cantCompletada) > 0 && <span>Completada: <b className="text-[#324354]">{num(info.cantCompletada ?? null)}</b></span>}
+                                    {info.fechaFinalizacion && <span>Vence: <b className="text-[#324354]">{info.fechaFinalizacion}</b></span>}
+                                    {info.almacen && <span>Almacén: <b className="text-[#324354]">{info.almacen}</b></span>}
+                                    {info.clienteNombre && <span className="px-2 py-0.5 rounded-full bg-[#324354]/10 text-[#324354] font-black uppercase">{info.clienteNombre}</span>}
+                                </div>
+                            </div>
+                        ) : errInfo
+                            ? <p className="text-xs font-bold text-[#d14747] mt-1">No se pudieron leer los datos de la OF en SAP: {errInfo}</p>
+                            : <p className="text-xs font-bold text-sky-700 mt-1 flex items-center gap-1.5"><Loader2 size={13} className="animate-spin" /> Cargando producto y cantidades de la OF…</p>}
                         <p className="text-[11px] text-slate-500 font-semibold mt-0.5">
                             Revisado {hora}. Se compara lo que falta por descontar de cada componente (requerido − ya consumido en SAP) contra la existencia de su bodega. No incluye mano de obra, CIF ni piezas del despiece de Muebles (CMPD09).
                         </p>
