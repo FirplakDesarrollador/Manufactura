@@ -25,6 +25,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import InputNumero from '@/components/ui/InputNumero'
+import CronogramaInventario, { type Programacion, nombreInventario } from '@/components/inventarios/CronogramaInventario'
 
 export interface ConteoItem {
     id: string
@@ -46,6 +47,8 @@ export interface ConteoItem {
     responsable: string | null
     estado: 'Pendiente' | 'Exacto' | 'Discrepancia'
     observacion?: string
+    conteoId?: number        // fila en inv_ciclico_conteos (inventario programado del cronograma)
+    sinDatoSap?: boolean      // SAP no tiene el artículo en la bodega: se muestra como error, no como 0
 }
 
 const formatoCOP = (val?: number) => {
@@ -100,7 +103,7 @@ export default function InventariosCiclicosPage() {
     const [filtroAlmacen, setFiltroAlmacen] = useState('TODOS')
     const [filtroPlanta, setFiltroPlanta] = useState('TODAS')
     const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'Pendiente' | 'Exacto' | 'Discrepancia'>('TODOS')
-    const [pestañaActiva, setPestañaActiva] = useState<'conteo' | 'historial' | 'programacion'>('conteo')
+    const [pestañaActiva, setPestañaActiva] = useState<'conteo' | 'historial' | 'programacion' | 'ejecutar'>('conteo')
 
     // Modal de registro rápido de conteo
     const [modalConteo, setModalConteo] = useState<ConteoItem | null>(null)
@@ -126,6 +129,45 @@ export default function InventariosCiclicosPage() {
     const [sapOcultarStockCero, setSapOcultarStockCero] = useState(true)
     const [sapOcultarSerieLote, setSapOcultarSerieLote] = useState(false)
     const [origenDatosSAP, setOrigenDatosSAP] = useState(false)
+    // Inventario del cronograma abierto en Conteo Activo (se guarda en inv_ciclico_conteos)
+    const [progActiva, setProgActiva] = useState<Programacion | null>(null)
+    const [cerrandoInv, setCerrandoInv] = useState(false)
+
+    const abrirInventario = async (p: Programacion) => {
+        const { data, error } = await supabase.from('inv_ciclico_conteos').select('*').eq('programacion_id', p.id).order('descripcion')
+        if (error) { toast.error(error.message); return }
+        const PLANTA: Record<string, string> = { 'MP-03': 'FV', 'MP-04': 'MBL', 'MP-05': 'FV', 'MP-10': 'MS', 'MP-12': 'CEFI', 'CN-02': 'MANUFACTURA' }
+        setItems((data || []).map((r: any): ConteoItem => {
+            const stock = r.stock_sap == null ? 0 : Number(r.stock_sap)
+            const costo = Number(r.costo_unitario || 0)
+            const conteo = r.conteo == null ? null : Number(r.conteo)
+            return {
+                id: `c${r.id}`, conteoId: r.id, sinDatoSap: r.stock_sap == null, sku: r.sku, descripcion: r.descripcion || 'Sin descripción',
+                almacen: r.bodega, planta: PLANTA[r.bodega] || r.bodega, categoria: 'C', stockTeorico: stock, conteoFisico: conteo,
+                costoUnitario: costo, precio: costo, valorTotal: stock * costo, comprometido: Number(r.comprometido || 0), disponible: stock - Number(r.comprometido || 0),
+                unidad: r.unidad || 'UN', fechaConteo: r.contado_at ? String(r.contado_at).slice(0, 10) : null, responsable: r.contado_por,
+                estado: conteo == null ? 'Pendiente' : conteo === stock && r.stock_sap != null ? 'Exacto' : 'Discrepancia', observacion: r.comentario || '',
+            }
+        }))
+        setProgActiva(p)
+        setOrigenDatosSAP(true)
+        setFiltroAlmacen('TODOS'); setFiltroPlanta('TODAS'); setFiltroEstado('TODOS'); setBusqueda('')
+        setPestañaActiva('conteo')
+    }
+    const cerrarInventario = async () => {
+        if (!progActiva) return
+        const pendientes = items.filter(i => i.conteoFisico === null).length
+        if (pendientes && !confirm(`Quedan ${pendientes} artículo(s) sin contar. ¿Cerrar el inventario de todas formas?`)) return
+        setCerrandoInv(true)
+        const { error } = await supabase.from('inv_ciclico_programacion').update({
+            estado: 'cerrado', cerrado_por: userEmail, cerrado_at: new Date().toISOString(),
+            items: items.length, exactos: items.filter(i => i.estado === 'Exacto').length,
+        }).eq('id', progActiva.id)
+        setCerrandoInv(false)
+        if (error) { toast.error(error.message); return }
+        toast.success('Inventario cerrado')
+        setProgActiva({ ...progActiva, estado: 'cerrado' })
+    }
 
     // Verificar sesión y permisos
     useEffect(() => {
@@ -263,33 +305,45 @@ export default function InventariosCiclicosPage() {
         setObservacionInput(item.observacion || '')
     }
 
-    const guardarConteo = () => {
-        if (!modalConteo) return
-        const fisico = Number(conteoInput)
+    // Guarda un conteo (desde la tabla o desde la ventana). obs undefined = conserva el comentario que ya tenía.
+    const guardarConteoDe = async (item: ConteoItem, fisico: number, obs?: string, silencioso = false): Promise<boolean> => {
         if (isNaN(fisico) || fisico < 0) {
             toast.error('Ingrese un conteo físico válido mayor o igual a cero')
-            return
+            return false
         }
-
-        const diff = fisico - modalConteo.stockTeorico
+        const diff = fisico - item.stockTeorico
         const nuevoEstado: ConteoItem['estado'] = diff === 0 ? 'Exacto' : 'Discrepancia'
+        const obsTxt = obs === undefined ? undefined : obs.trim()
 
-        setItems(prev => prev.map(it => {
-            if (it.id === modalConteo.id) {
-                return {
-                    ...it,
-                    conteoFisico: fisico,
-                    fechaConteo: new Date().toISOString().split('T')[0],
-                    responsable: userEmail || 'Supervisor de Planta',
-                    estado: nuevoEstado,
-                    observacion: observacionInput.trim() || (diff === 0 ? 'Conteo conforme' : `Diferencia de ${diff > 0 ? `+${diff}` : diff} ${it.unidad}`)
-                }
-            }
-            return it
-        }))
+        if (item.conteoId) {
+            const { error } = await supabase.from('inv_ciclico_conteos').update({
+                conteo: fisico, ...(obsTxt !== undefined ? { comentario: obsTxt || null } : {}), contado_por: userEmail || null, contado_at: new Date().toISOString(),
+            }).eq('id', item.conteoId)
+            if (error) { toast.error(`El conteo de ${item.sku} NO se guardó en la base: ${error.message}`); return false }
+        }
+        const auto = diff === 0 ? 'Conteo conforme' : `Diferencia de ${diff > 0 ? `+${diff}` : diff} ${item.unidad}`
+        setItems(prev => prev.map(it => it.id === item.id ? {
+            ...it,
+            conteoFisico: fisico,
+            fechaConteo: new Date().toISOString().split('T')[0],
+            responsable: userEmail || 'Supervisor de Planta',
+            estado: nuevoEstado,
+            observacion: obsTxt !== undefined ? (obsTxt || auto) : (it.observacion && !/^Conteo conforme$|^Diferencia de /.test(it.observacion) ? it.observacion : auto),
+        } : it))
+        if (!silencioso) toast.success(diff === 0 ? 'Conteo guardado: Exacto sin novedad' : `Conteo guardado con discrepancia (${diff > 0 ? `+${diff}` : diff} ${item.unidad})`)
+        return true
+    }
 
-        toast.success(diff === 0 ? 'Conteo guardado: Exacto sin novedad' : `Conteo guardado con discrepancia (${diff > 0 ? `+${diff}` : diff} ${modalConteo.unidad})`)
-        setModalConteo(null)
+    const guardarConteo = async () => {
+        if (!modalConteo) return
+        if (await guardarConteoDe(modalConteo, Number(conteoInput), observacionInput)) setModalConteo(null)
+    }
+
+    // Conteo escrito directo en la tabla: Enter o Tab pasa al siguiente SKU y guarda
+    const siguienteConteo = (actual: HTMLInputElement) => {
+        const todos = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-conteo]'))
+        const sig = todos[todos.indexOf(actual) + 1]
+        if (sig) { sig.focus(); sig.select() } else actual.blur()
     }
 
     if (loading) {
@@ -414,7 +468,7 @@ export default function InventariosCiclicosPage() {
                                         : 'text-[#7B8E90] hover:text-[#324354]'
                                 }`}
                             >
-                                Conteo Activo
+                                Auditoría y conteo
                             </button>
                             <button
                                 onClick={() => setPestañaActiva('historial')}
@@ -434,7 +488,17 @@ export default function InventariosCiclicosPage() {
                                         : 'text-[#7B8E90] hover:text-[#324354]'
                                 }`}
                             >
-                                Cronograma ABC
+                                Cronograma
+                            </button>
+                            <button
+                                onClick={() => setPestañaActiva('ejecutar')}
+                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
+                                    pestañaActiva === 'ejecutar'
+                                        ? 'bg-[#324354] text-white shadow-xs'
+                                        : 'text-[#7B8E90] hover:text-[#324354]'
+                                }`}
+                            >
+                                Ejecutar inventario
                             </button>
                         </div>
 
@@ -522,6 +586,20 @@ export default function InventariosCiclicosPage() {
                 </div>
 
                 {/* 3. TABLA DE CONTEOS ACTIVOS */}
+                {pestañaActiva === 'conteo' && progActiva && (
+                    <div className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center gap-3 ${progActiva.estado === 'cerrado' ? 'bg-emerald-50 border-emerald-200' : 'bg-sky-50 border-sky-200'}`}>
+                        <div className="min-w-0 mr-auto">
+                            <p className="text-[10px] font-black uppercase text-slate-500">Inventario del cronograma · {progActiva.bodega} · {String(progActiva.fecha).slice(8, 10)}/{String(progActiva.fecha).slice(5, 7)}/{String(progActiva.fecha).slice(0, 4)}</p>
+                            <p className="text-base font-black text-[#324354]">{progActiva.tipo === 'espontaneo' ? '⚡ ' : ''}{nombreInventario(progActiva)} · {metrics.contados} de {metrics.total} contados{progActiva.estado === 'cerrado' ? ' · CERRADO' : ''}</p>
+                        </div>
+                        {progActiva.estado !== 'cerrado' && (
+                            <button onClick={cerrarInventario} disabled={cerrandoInv} className="h-9 px-4 rounded-xl bg-[#324354] hover:bg-[#25323f] text-white text-xs font-black flex items-center gap-1.5 disabled:opacity-60">
+                                {cerrandoInv ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} Cerrar inventario
+                            </button>
+                        )}
+                        <button onClick={() => { setProgActiva(null); setItems([]); setOrigenDatosSAP(false) }} className="h-9 px-3 rounded-xl bg-white border border-[#e2ded5] text-[#324354] text-xs font-bold">Salir del inventario</button>
+                    </div>
+                )}
                 {pestañaActiva === 'conteo' && (
                     <div className="bg-white rounded-2xl border border-[#e2ded5] shadow-xs overflow-hidden">
                         <div className="p-4 border-b border-[#e2ded5] flex items-center justify-between">
@@ -630,7 +708,7 @@ export default function InventariosCiclicosPage() {
                                                         {item.planta}
                                                     </td>
                                                     <td className="py-3 px-3 text-right font-black text-[#324354]">
-                                                        {item.stockTeorico} <span className="text-[10px] text-slate-400 font-normal">{item.unidad}</span>
+                                                        {item.sinDatoSap ? <span className="text-[11px] font-black text-[#d14747]" title="El artículo no está en esta bodega en SAP">Sin dato SAP</span> : <>{item.stockTeorico} <span className="text-[10px] text-slate-400 font-normal">{item.unidad}</span></>}
                                                     </td>
                                                     <td className="py-3 px-2 text-right font-bold text-slate-500">
                                                         {item.comprometido || 0}
@@ -645,13 +723,25 @@ export default function InventariosCiclicosPage() {
                                                         {formatoCOP(item.valorTotal || (item.stockTeorico * unitCost))}
                                                     </td>
                                                     <td className="py-3 px-3 text-right font-black">
-                                                        {tieneConteo ? (
-                                                            <span className={diff === 0 ? 'text-[#59a96a]' : 'text-[#d14747]'}>
-                                                                {item.conteoFisico} <span className="text-[10px] font-normal">{item.unidad}</span>
-                                                            </span>
-                                                        ) : (
-                                                            <span className="text-slate-400 font-normal italic">Sin registrar</span>
-                                                        )}
+                                                        <input
+                                                            key={`${item.id}-${item.conteoFisico ?? ''}`}
+                                                            data-conteo
+                                                            type="number" inputMode="decimal" min={0} step="any"
+                                                            defaultValue={item.conteoFisico ?? ''}
+                                                            placeholder="Escribir"
+                                                            disabled={progActiva?.estado === 'cerrado'}
+                                                            title={`Conteo físico de ${item.sku} (${item.unidad}). Enter para guardar y pasar al siguiente.`}
+                                                            onFocus={e => e.currentTarget.select()}
+                                                            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); siguienteConteo(e.currentTarget) } }}
+                                                            onBlur={e => {
+                                                                const v = e.currentTarget.value.trim()
+                                                                if (v === '' || Number(v) === item.conteoFisico) return
+                                                                void guardarConteoDe(item, Number(v), undefined, true)
+                                                            }}
+                                                            className={`w-24 h-9 px-2 text-right text-sm font-black rounded-lg border-2 outline-none focus:ring-2 focus:ring-sky-200 focus:border-sky-500 placeholder:text-slate-300 placeholder:font-semibold placeholder:italic disabled:bg-slate-50 ${
+                                                                !tieneConteo ? 'border-amber-300 bg-amber-50/40' : diff === 0 ? 'border-emerald-300 text-[#59a96a] bg-white' : 'border-rose-300 text-[#d14747] bg-white'}`}
+                                                        />
+                                                        <span className="ml-1 text-[10px] font-normal text-slate-400">{item.unidad}</span>
                                                     </td>
                                                     <td className="py-3 px-3 text-right font-black">
                                                         {diff !== null ? (
@@ -696,7 +786,7 @@ export default function InventariosCiclicosPage() {
                                                             onClick={() => abrirConteoModal(item)}
                                                             className="px-3 py-1 bg-[#324354] hover:bg-[#25323f] text-white rounded-lg text-[11px] font-bold transition-all shadow-xs active:scale-95"
                                                         >
-                                                            {tieneConteo ? 'Recontar' : 'Contar'}
+                                                            {tieneConteo ? 'Comentario' : 'Contar'}
                                                         </button>
                                                     </td>
                                                 </tr>
@@ -784,40 +874,9 @@ export default function InventariosCiclicosPage() {
                     </div>
                 )}
 
-                {/* 5. CRONOGRAMA ABC */}
-                {pestañaActiva === 'programacion' && (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="bg-white p-5 rounded-2xl border border-rose-200 shadow-xs space-y-3">
-                            <div className="flex items-center justify-between">
-                                <span className="px-2.5 py-1 bg-rose-100 text-rose-700 text-xs font-black rounded-lg">CLASE A (Alta Rotación / Costo)</span>
-                                <span className="text-xs font-bold text-slate-400">Cada 15 días</span>
-                            </div>
-                            <p className="text-xs text-slate-600 leading-relaxed">
-                                Materias primas críticas: Resinas, Gelcoats, Láminas MDP, Motobombas y Herrajes principales. Requieren máxima exactitud (meta ERI &gt; 98%).
-                            </p>
-                        </div>
-
-                        <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-xs space-y-3">
-                            <div className="flex items-center justify-between">
-                                <span className="px-2.5 py-1 bg-amber-100 text-amber-700 text-xs font-black rounded-lg">CLASE B (Rotación Media)</span>
-                                <span className="text-xs font-bold text-slate-400">Mensual</span>
-                            </div>
-                            <p className="text-xs text-slate-600 leading-relaxed">
-                                Insumos de producción secundaria: Peróxidos, Masillas, Mangueras flexibles, Tubería PVC y Cintas de embalaje.
-                            </p>
-                        </div>
-
-                        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-                            <div className="flex items-center justify-between">
-                                <span className="px-2.5 py-1 bg-slate-100 text-slate-700 text-xs font-black rounded-lg">CLASE C (Baja Rotación / Menor Costo)</span>
-                                <span className="text-xs font-bold text-slate-400">Bimensual</span>
-                            </div>
-                            <p className="text-xs text-slate-600 leading-relaxed">
-                                Tornillería, Arandelas, Tapas plásticas, Calcomanías y empaques secundarios de bajo valor unitario.
-                            </p>
-                        </div>
-                    </div>
-                )}
+                {/* 5. CRONOGRAMA MENSUAL POR BODEGA */}
+                {pestañaActiva === 'programacion' && <CronogramaInventario userEmail={userEmail} onAbrir={p => void abrirInventario(p)} />}
+                {pestañaActiva === 'ejecutar' && <CronogramaInventario modo="ejecutar" userEmail={userEmail} onAbrir={p => void abrirInventario(p)} />}
             </main>
 
             {/* MODAL SAP: INFORME DE AUDITORÍA DE STOCK: CRITERIOS DE SELECCIÓN */}
