@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 
 // Crea un ausentismo en la app de Talento Humano desde el Informe de Turno (11/12/2026).
-// POST { cedula, motivo, inicio, final, observaciones?, codigo?, adjunto? }
+// POST { cedula, motivo, inicio, final, observaciones?, codigo?, adjunto?, descontar? }
 // Solo usuarios con sesión en Manufactura. Llama la función manufactura_registrar_ausentismo de la base de TH,
 // que exige la clave TH_CLAVE_AUSENTISMOS (solo en el servidor) y no duplica ausentismos de la misma persona y fechas.
 export const dynamic = 'force-dynamic';
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
         body: JSON.stringify({
             p_clave: clave, p_cedula: cedula, p_motivo: motivo, p_inicio: b.inicio, p_final: b.final,
             p_observaciones: texto(b.observaciones, 500), p_codigo: texto(b.codigo, 30), p_adjunto: adjunto,
-            p_creado_por: u.user.email ?? null, p_descontar: false
+            p_creado_por: u.user.email ?? null, p_descontar: b.descontar === true
         }),
         cache: 'no-store'
     });
