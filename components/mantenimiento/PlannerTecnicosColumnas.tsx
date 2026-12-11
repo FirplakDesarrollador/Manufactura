@@ -767,7 +767,7 @@ export default function PlannerTecnicosColumnas({
   };
 
   return (
-    <div className="flex flex-col gap-2.5 animate-in fade-in duration-300">
+    <div className="flex flex-col gap-2.5 animate-in fade-in duration-300 md:flex-1 md:min-h-0">
       
       {/* --------------------------------------------------------------------- */}
       {/* NIVEL 3 DE ENCABEZADO: búsqueda, + Correctivo, + TPM e indicadores. Fijo debajo de las pestañas */}
@@ -864,7 +864,7 @@ export default function PlannerTecnicosColumnas({
       {/* HORIZONTAL PLANNER BOARD COLUMNS (WITH COLLAPSIBLE SUBTITLE ACCORDIONS) */}
       {/* --------------------------------------------------------------------- */}
       <ArrastreCtx.Provider value={ctxArrastre}>
-      <div className="relative group/tablero">
+      <div className="relative group/tablero md:flex-1 md:min-h-0 md:flex md:flex-col">
       {/* Flechas a los lados del tablero, a media altura: siempre a la vista */}
       <button type="button" onClick={() => desplazarTablero(-1)} title="Técnicos anteriores"
         className="hidden sm:flex absolute left-1 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-[#324354]/85 hover:bg-[#324354] text-white items-center justify-center shadow-lg">
@@ -874,15 +874,15 @@ export default function PlannerTecnicosColumnas({
         className="hidden sm:flex absolute right-1 top-1/2 -translate-y-1/2 z-30 w-9 h-9 rounded-full bg-[#324354]/85 hover:bg-[#324354] text-white items-center justify-center shadow-lg">
         <ChevronRight className="w-5 h-5" />
       </button>
-      <div ref={tableroRef} className="flex gap-2.5 overflow-x-auto pb-2 pt-1 items-start select-none scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x snap-mandatory sm:snap-none">
+      <div ref={tableroRef} className="flex gap-2.5 overflow-x-auto md:overflow-y-hidden pb-2 pt-1 items-start md:items-stretch md:flex-1 md:min-h-0 select-none scrollbar-thin scrollbar-thumb-slate-300 scrollbar-track-transparent snap-x snap-mandatory sm:snap-none">
         
         {/* =================================================================== */}
         {/* COLUMN 1: PENDIENTES POR ASIGNAR (UNASSIGNED POOL) */}
         {/* =================================================================== */}
         <div
           {...zonaColumna('9999')}
-          className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col rounded-2xl border-2 border-dashed border-amber-300 overflow-hidden shadow-2xs transition-shadow ${arrastre && colSobre === '9999' ? 'ring-4 ring-amber-300/70' : ''}`}
-          style={{ height: isSubHeaderOpen ? 'calc(100dvh - 190px)' : 'calc(100dvh - 150px)' }}
+          className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col h-[var(--alto-col)] md:h-auto md:min-h-0 rounded-2xl border-2 border-dashed border-amber-300 overflow-hidden shadow-2xs transition-shadow ${arrastre && colSobre === '9999' ? 'ring-4 ring-amber-300/70' : ''}`}
+          style={{ ['--alto-col' as any]: isSubHeaderOpen ? 'calc(100dvh - 190px)' : 'calc(100dvh - 150px)' }}
         >
           
           {/* Column Header - fixed at top, cards scroll below */}
@@ -1030,10 +1030,10 @@ export default function PlannerTecnicosColumnas({
             <div
               key={tech.id}
               {...zonaColumna(String(tech.id))}
-              className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col ${palette.border} border rounded-2xl overflow-hidden shadow-2xs ${
+              className={`w-full sm:w-[320px] md:w-[calc((100%-30px)/4)] md:min-w-[280px] flex-shrink-0 snap-start snap-always flex flex-col h-[var(--alto-col)] md:h-auto md:min-h-0 ${palette.border} border rounded-2xl overflow-hidden shadow-2xs ${
                 isInactive ? 'opacity-85 hover:opacity-100 transition-opacity' : ''
               } ${arrastre && colSobre === String(tech.id) ? 'ring-4 ring-[#324354]/30' : ''}`}
-              style={{ height: isSubHeaderOpen ? 'calc(100dvh - 190px)' : 'calc(100dvh - 150px)' }}
+              style={{ ['--alto-col' as any]: isSubHeaderOpen ? 'calc(100dvh - 190px)' : 'calc(100dvh - 150px)' }}
             >
               
               {/* Column Header - fixed at top */}

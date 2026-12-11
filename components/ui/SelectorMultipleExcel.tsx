@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, Filter, X } from 'lucide-react'
+import { NINGUNO } from './FiltroColumnaExcel'
 
 export default function SelectorMultipleExcel({ opciones, seleccion, onSeleccion, todos = 'Todos', plural = 'seleccionados', icono, ancho = 'w-[230px]' }: {
     opciones: string[]
@@ -37,20 +38,21 @@ export default function SelectorMultipleExcel({ opciones, seleccion, onSeleccion
     const visibles = useMemo(() => opciones.filter(o => o.toLowerCase().includes(q.trim().toLowerCase())), [opciones, q])
     const marcado = (v: string) => !activo || seleccion.includes(v)
     const alternar = (v: string) => {
-        const base = activo ? seleccion : opciones
+        const base = activo ? seleccion.filter(x => x !== NINGUNO) : opciones
         const next = base.includes(v) ? base.filter(x => x !== v) : [...base, v]
-        onSeleccion(next.length === opciones.length ? [] : next)
+        onSeleccion(next.length === opciones.length ? [] : next.length ? next : [NINGUNO])
     }
+    const ninguno = activo && seleccion.every(x => x === NINGUNO)
     const abrir = () => {
         const r = btn.current?.getBoundingClientRect()
         if (r) setPos({ x: Math.min(r.left, window.innerWidth - 270), y: r.bottom + 4 })
         setQ(''); setAbierto(a => !a)
     }
-    const texto = !activo ? todos : seleccion.length === 1 ? seleccion[0] : `${seleccion.length} ${plural}`
+    const texto = !activo ? todos : ninguno ? 'Ninguno' : seleccion.length === 1 ? seleccion[0] : `${seleccion.length} ${plural}`
 
     return (
         <>
-            <button ref={btn} type="button" onClick={abrir} title={activo ? seleccion.join('\n') : todos}
+            <button ref={btn} type="button" onClick={abrir} title={ninguno ? 'Ninguno' : activo ? seleccion.join('\n') : todos}
                 className={`h-8 flex items-center gap-1.5 rounded-lg px-2 border text-xs font-bold ${ancho} ${activo ? 'bg-[#324354] text-white border-[#324354]' : 'bg-white text-[#324354] border-[#e2ded5] hover:bg-[#F6F3EE]'}`}>
                 {icono}
                 <span className="flex-1 min-w-0 truncate text-left">{texto}</span>
@@ -69,7 +71,8 @@ export default function SelectorMultipleExcel({ opciones, seleccion, onSeleccion
                         </button>
                     ) : (
                         <label className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer font-bold">
-                            <input type="checkbox" className="accent-[#324354]" checked={!activo} onChange={() => onSeleccion([])} /> (Seleccionar todo)
+                            <input type="checkbox" className="accent-[#324354]" checked={!activo} ref={el => { if (el) el.indeterminate = activo && !ninguno }}
+                                onChange={() => onSeleccion(activo ? [] : [NINGUNO])} /> (Seleccionar todo)
                         </label>
                     )}
                     <div className="max-h-64 overflow-y-auto">

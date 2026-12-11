@@ -131,6 +131,14 @@ Vistas que replican el tablero de control (p. ej. `/calidad/ms/indicadores`) **r
 
 ---
 
+### 2.5 Tableros de columnas a pantalla completa (sin desplazamiento de página)
+Pantallas de uso diario en PC (ej. Gestor de Mantenimiento → Mis Tareas) **no desplazan la página**: solo cada columna tiene su barra. Aprobado 2026-12-12.
+- No calcular altos a ojo (`calc(100dvh-XXXpx)`): falla según el zoom y las barras abiertas. Usar flex con alto real desde `md`:
+  contenedor raíz `md:h-dvh md:overflow-hidden md:pb-0` → `main` `md:min-h-0 md:pb-3` → envoltorios `md:flex-1 md:min-h-0` → grilla `md:grid md:grid-cols-4 md:items-stretch md:flex-1 md:min-h-0 md:overflow-hidden` → columnas `md:h-full md:min-h-0` con la lista `flex-1 min-h-0 overflow-y-auto`.
+- En celular se conserva el alto calculado y el desplazamiento lateral de una columna por pantalla.
+- Contenedores generales con adornos absolutos que sobresalen (ej. `.mtto-app::after`, `bottom:-15%`) usan `overflow: clip`, **nunca** `overflow-x: hidden`: hidden crea un segundo desplazamiento vertical y alarga la página.
+- Referencia: `app/mantenimiento/gestion-mantenimiento/page.tsx` (Mis Tareas) y `app/mantenimiento/mtto-globals.css`.
+
 ## 3. Ventanas emergentes (pop-ups / modales)
 
 ```tsx
@@ -331,3 +339,4 @@ Referencia: `components/calidad/CalidadGeneralIFI.tsx` (Tablero de Control → C
 - 2026-11-16 · Banner: margen izquierdo `pl-2` en toda la app para alinear el ≡ con la columna de íconos del menú de módulos recogido (Control de Piso FV y MS). Control de Piso MS pasa al `Header` estándar y al mismo menú lateral de FV (íconos iguales en procesos comunes).
 - 2026-11-26 · Tarjetas de los menús de módulos (§6.1) pasan de cuadradas a `aspect-[4/3]` (mismo ancho, 25 % menos de alto) en Inicio, Control de piso, Calidad, Sistema de Producción, Mantenimiento y Nueva OPT, para que todas las filas se vean completas.
 - 2026-12-02 · Círculo de notificaciones en pestañas (§2.3) y flechas laterales en tableros de columnas (Gestor de Mantenimiento).
+- 2026-12-12 · Tableros de columnas a pantalla completa sin desplazamiento de página (§2.5); `.mtto-app` con `overflow: clip`.

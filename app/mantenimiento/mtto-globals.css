@@ -20,7 +20,9 @@
   color: var(--text-primary);
   min-height: 100vh;
   position: relative;
-  overflow-x: hidden;
+  /* clip (no hidden): hidden convertía este contenedor en un segundo desplazamiento vertical y el adorno de
+     abajo (::after, bottom -15%) dejaba ~150 px de espacio vacío al final de cada pantalla (12/12/2026) */
+  overflow: clip;
   display: flex;
   flex-direction: column;
 }
