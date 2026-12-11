@@ -25,7 +25,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import InputNumero from '@/components/ui/InputNumero'
-import CronogramaInventario, { type Programacion, nombreInventario } from '@/components/inventarios/CronogramaInventario'
+import CronogramaInventario, { type Programacion, nombreInventario, ConfiguracionInventario } from '@/components/inventarios/CronogramaInventario'
 
 export interface ConteoItem {
     id: string
@@ -103,7 +103,7 @@ export default function InventariosCiclicosPage() {
     const [filtroAlmacen, setFiltroAlmacen] = useState('TODOS')
     const [filtroPlanta, setFiltroPlanta] = useState('TODAS')
     const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'Pendiente' | 'Exacto' | 'Discrepancia'>('TODOS')
-    const [pestañaActiva, setPestañaActiva] = useState<'conteo' | 'historial' | 'programacion' | 'ejecutar'>('conteo')
+    const [pestañaActiva, setPestañaActiva] = useState<'conteo' | 'historial' | 'programacion' | 'ejecutar' | 'configuracion'>('conteo')
 
     // Modal de registro rápido de conteo
     const [modalConteo, setModalConteo] = useState<ConteoItem | null>(null)
@@ -339,6 +339,57 @@ export default function InventariosCiclicosPage() {
         if (await guardarConteoDe(modalConteo, Number(conteoInput), observacionInput)) setModalConteo(null)
     }
 
+    // Excel con la tabla tal como se ve (filtros aplicados): stock SAP, conteo físico y diferencias en cantidad y valor
+    const exportarExcel = async () => {
+        if (!itemsFiltrados.length) { toast.error('No hay artículos para exportar.'); return }
+        const XLSX = await import('xlsx')
+        const filas = itemsFiltrados.map(it => {
+            const costo = it.costoUnitario || it.precio || 0
+            const contado = it.conteoFisico !== null && it.conteoFisico !== undefined
+            const dif = contado ? (it.conteoFisico as number) - it.stockTeorico : null
+            return {
+                'Cat.': it.categoria, 'SKU': it.sku, 'Descripción': it.descripcion, 'Almacén': it.almacen, 'Planta': it.planta, 'Unidad': it.unidad,
+                'Stock teórico SAP': it.sinDatoSap ? 'Sin dato SAP' : it.stockTeorico,
+                'Comprometido': it.comprometido ?? 0, 'Disponible': it.disponible ?? (it.stockTeorico - (it.comprometido || 0)),
+                'Costo unitario': costo, 'Valor stock': it.valorTotal ?? it.stockTeorico * costo,
+                'Conteo físico': contado ? it.conteoFisico : '',
+                'Dif. cantidad': dif ?? '', 'Dif. valor': dif === null ? '' : dif * costo,
+                'Estado': it.estado, 'Contado por': it.responsable || '', 'Fecha conteo': it.fechaConteo || '', 'Comentario': it.observacion || '',
+            }
+        })
+        const hoja = XLSX.utils.json_to_sheet(filas)
+        hoja['!cols'] = [4, 24, 48, 8, 8, 6, 12, 12, 10, 12, 14, 12, 12, 14, 12, 26, 12, 40].map(w => ({ wch: w }))
+        const contados = itemsFiltrados.filter(i => i.conteoFisico !== null && i.conteoFisico !== undefined)
+        const exactos = contados.filter(i => i.estado === 'Exacto').length
+        const difValor = contados.reduce((a, i) => a + ((i.conteoFisico as number) - i.stockTeorico) * (i.costoUnitario || i.precio || 0), 0)
+        const resumen = XLSX.utils.aoa_to_sheet([
+            ['Inventario', progActiva ? `${nombreInventario(progActiva)} (${progActiva.tipo === 'espontaneo' ? 'espontáneo' : 'cíclico'})` : 'Auditoría de stock SAP'],
+            ['Bodega', progActiva?.bodega || [...new Set(itemsFiltrados.map(i => i.almacen))].join(', ')],
+            ['Fecha', progActiva ? String(progActiva.fecha).slice(0, 10) : new Date().toISOString().slice(0, 10)],
+            ['Estado', progActiva ? progActiva.estado : ''],
+            ['Exportado por', userEmail || ''],
+            ['Exportado el', new Date().toLocaleString('es-CO')],
+            [],
+            ['SKU en la lista', itemsFiltrados.length],
+            ['Contados', contados.length],
+            ['Pendientes', itemsFiltrados.length - contados.length],
+            ['Exactos', exactos],
+            ['Con diferencia', contados.length - exactos],
+            ['Exactitud (ERI)', contados.length ? `${((exactos / contados.length) * 100).toFixed(1)} %` : '—'],
+            ['Diferencia neta en valor', Math.round(difValor)],
+        ])
+        resumen['!cols'] = [{ wch: 26 }, { wch: 44 }]
+        const libro = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(libro, hoja, 'Conteo')
+        XLSX.utils.book_append_sheet(libro, resumen, 'Resumen')
+        const limpio = (t: string) => t.replace(/[^\w\-]+/g, '_').replace(/_+/g, '_').slice(0, 40)
+        const nombre = progActiva
+            ? `Conteo_${progActiva.bodega}_${limpio(nombreInventario(progActiva))}_${String(progActiva.fecha).slice(0, 10)}.xlsx`
+            : `Auditoria_conteo_${new Date().toISOString().slice(0, 10)}.xlsx`
+        XLSX.writeFile(libro, nombre)
+        toast.success(`Excel descargado: ${itemsFiltrados.length} artículos.`)
+    }
+
     // Conteo escrito directo en la tabla: Enter o Tab pasa al siguiente SKU y guarda
     const siguienteConteo = (actual: HTMLInputElement) => {
         const todos = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-conteo]'))
@@ -500,6 +551,16 @@ export default function InventariosCiclicosPage() {
                             >
                                 Ejecutar inventario
                             </button>
+                            <button
+                                onClick={() => setPestañaActiva('configuracion')}
+                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
+                                    pestañaActiva === 'configuracion'
+                                        ? 'bg-[#324354] text-white shadow-xs'
+                                        : 'text-[#7B8E90] hover:text-[#324354]'
+                                }`}
+                            >
+                                Configuración
+                            </button>
                         </div>
 
                         {/* Botones de acción: Criterios SAP + Exportar Excel */}
@@ -518,7 +579,7 @@ export default function InventariosCiclicosPage() {
                             </button>
 
                             <button
-                                onClick={() => toast.info('Exportando reporte de conteo cíclico...')}
+                                onClick={() => void exportarExcel()}
                                 className="px-3.5 py-2 bg-[#F6F3EE] hover:bg-[#e2ded5] text-[#324354] rounded-xl text-xs font-bold transition-colors flex items-center gap-2 border border-[#e2ded5]"
                             >
                                 <Download size={15} />
@@ -876,6 +937,7 @@ export default function InventariosCiclicosPage() {
 
                 {/* 5. CRONOGRAMA MENSUAL POR BODEGA */}
                 {pestañaActiva === 'programacion' && <CronogramaInventario userEmail={userEmail} onAbrir={p => void abrirInventario(p)} />}
+                {pestañaActiva === 'configuracion' && <ConfiguracionInventario />}
                 {pestañaActiva === 'ejecutar' && <CronogramaInventario modo="ejecutar" userEmail={userEmail} onAbrir={p => void abrirInventario(p)} />}
             </main>
 

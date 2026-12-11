@@ -19,7 +19,12 @@ export const BODEGAS_CRONOGRAMA = [
     { codigo: 'CN-02', nombre: 'Almacén Manufactura' },
 ]
 
-export type Grupo = { id: number; bodega: string; nombre: string; prefijos: string[]; activo: boolean; articulos?: number }
+export type Grupo = { id: number; bodega: string; nombre: string; prefijos: string[]; activo: boolean; articulos?: number; frecuencia_mes?: number | null }
+export const FRECUENCIAS = [
+    { v: 1, t: '1 vez al mes' }, { v: 2, t: 'Quincenal (2 al mes)' }, { v: 4, t: 'Semanal (4 al mes)' },
+    { v: 8, t: '2 por semana' }, { v: 13, t: '3 por semana' }, { v: 26, t: 'Diario (lun–sáb)' },
+]
+const textoFrec = (n?: number | null) => FRECUENCIAS.find(x => x.v === (n || 1))?.t || `${n} al mes`
 export type Programacion = {
     id: number; bodega: string; fecha: string; grupo_id: number | null; nota: string | null; estado: 'programado' | 'en_curso' | 'cerrado'
     iniciado_por: string | null; cerrado_at: string | null; items: number | null; exactos: number | null
@@ -59,7 +64,7 @@ export default function CronogramaInventario({ userEmail, onAbrir, modo = 'crono
     const [iniciar, setIniciar] = useState<Programacion | null>(null)
     const [bajarExcel, setBajarExcel] = useState(true)
     const [paso, setPaso] = useState('')
-    const [verGrupos, setVerGrupos] = useState(false)
+    const [generando, setGenerando] = useState(false)
     const [nuevo, setNuevo] = useState<{ bodega: string; fecha: string } | null>(null)
     const [historial, setHistorial] = useState<Programacion[]>([])
     const [fBodega, setFBodega] = useState('')
@@ -137,6 +142,39 @@ export default function CronogramaInventario({ userEmail, onAbrir, modo = 'crono
         toast.success(`Cronograma de ${MESES[mesIdx]} confirmado para ${bodega}`); void cargar()
     }
 
+    // Genera el cronograma del mes según la frecuencia de cada grupo: divide los días hábiles (lun–sáb, desde hoy)
+    // en tantos tramos como veces al mes y pone el grupo en el día con menos carga de cada tramo.
+    // No mueve ni borra lo ya programado: si el grupo ya está en un tramo, ese tramo se respeta.
+    const generarMes = async () => {
+        const total = new Date(y, mesIdx + 1, 0).getDate()
+        const dias: string[] = []
+        for (let d = 1; d <= total; d++) { const f = iso(y, mesIdx, d); if (new Date(y, mesIdx, d).getDay() !== 0 && f >= hoy) dias.push(f) }
+        if (!dias.length) { toast.error('No quedan días hábiles en este mes.'); return }
+        if (!grupos.length) { toast.error(`${bodega} no tiene grupos: créelos en la pestaña Configuración.`); return }
+        const carga = new Map<string, number>(); prog.forEach(p => { const k = String(p.fecha).slice(0, 10); carga.set(k, (carga.get(k) || 0) + 1) })
+        const nuevos: { bodega: string; fecha: string; grupo_id: number; creado_por: string; nota: string }[] = []
+        const L = dias.length
+        ;[...grupos].sort((a, b) => (b.frecuencia_mes || 1) - (a.frecuencia_mes || 1)).forEach(g => {
+            const n = Math.min(g.frecuencia_mes || 1, L)
+            const yaEn = new Set(prog.filter(p => p.grupo_id === g.id && (p.tipo || 'ciclico') === 'ciclico').map(p => String(p.fecha).slice(0, 10)))
+            for (let k = 0; k < n; k++) {
+                const tramo = dias.slice(Math.floor((k * L) / n), Math.max(Math.floor(((k + 1) * L) / n), Math.floor((k * L) / n) + 1))
+                if (tramo.some(f => yaEn.has(f))) continue
+                const medio = (tramo.length - 1) / 2
+                const elegido = [...tramo].sort((a, b) => (carga.get(a) || 0) - (carga.get(b) || 0) || Math.abs(tramo.indexOf(a) - medio) - Math.abs(tramo.indexOf(b) - medio))[0]
+                carga.set(elegido, (carga.get(elegido) || 0) + 1); yaEn.add(elegido)
+                nuevos.push({ bodega, fecha: elegido, grupo_id: g.id, creado_por: userEmail, nota: 'Generado por frecuencia' })
+            }
+        })
+        if (!nuevos.length) { toast.success('El mes ya tiene todos los grupos según su frecuencia.'); return }
+        if (!confirm(`Se programarán ${nuevos.length} inventarios en ${bodega} para ${MESES[mesIdx]} (lun–sáb${hoy.slice(0, 7) === mes ? ', desde hoy' : ''}) según la frecuencia de cada grupo. Lo ya programado no cambia. ¿Continuar?`)) return
+        setGenerando(true)
+        const { error: e } = await supabase.from('inv_ciclico_programacion').insert(nuevos)
+        setGenerando(false)
+        if (e) { toast.error(faltaTabla(e.message) ? AVISO_SQL : e.message); return }
+        toast.success(`${nuevos.length} inventarios agregados al cronograma. Revíselo y confírmelo.`); void cargar()
+    }
+
     // Ejecutar: arma la lista (artículos del grupo + los de SAP que empiezan por sus prefijos), congela el stock de SAP y abre el conteo
     const ejecutar = async (p: Programacion, excel: boolean) => {
         setEjecutando(p.id)
@@ -155,7 +193,7 @@ export default function CronogramaInventario({ userEmail, onAbrir, modo = 'crono
             }
             const yaEstan = new Set(arts.map(a => String(a.sku).trim().toUpperCase()))
             ;(p.skus || []).forEach(k => { const c = String(k).trim().toUpperCase(); if (c && !yaEstan.has(c)) { yaEstan.add(c); arts.push({ sku: c, descripcion: null, unidad: null }) } })
-            if (!arts.length && !prefijos.length) throw new Error('El inventario no tiene SKU: agregue artículos o prefijos al grupo en "Grupos y artículos".')
+            if (!arts.length && !prefijos.length) throw new Error('El inventario no tiene SKU: agregue artículos o prefijos al grupo en la pestaña Configuración.')
 
             const llamarSap = async (cuerpo: any) => {
                 const res = await fetch('/api/sap/auditoria-stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) })
@@ -285,7 +323,7 @@ export default function CronogramaInventario({ userEmail, onAbrir, modo = 'crono
                         <button onClick={() => moverMes(-1)} className="h-8 w-8 rounded-lg border border-[#e2ded5] flex items-center justify-center hover:bg-[#F6F3EE]"><ChevronLeft size={16} /></button>
                         <span className="text-sm font-black text-[#324354] capitalize w-36 text-center">{MESES[mesIdx]} {y}</span>
                         <button onClick={() => moverMes(1)} className="h-8 w-8 rounded-lg border border-[#e2ded5] flex items-center justify-center hover:bg-[#F6F3EE]"><ChevronRight size={16} /></button>
-                        <button onClick={() => setVerGrupos(true)} className="h-8 px-3 rounded-lg border border-[#e2ded5] bg-white text-[#324354] text-xs font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]"><Boxes size={14} /> Grupos y artículos</button>
+                        {<button onClick={() => void generarMes()} disabled={generando} title="Reparte en el mes cada grupo según su frecuencia (pestaña Configuración), sin tocar lo ya programado" className="h-8 px-3 rounded-lg border border-[#324354] bg-white text-[#324354] text-xs font-black flex items-center gap-1.5 hover:bg-[#F6F3EE] disabled:opacity-60">{generando ? <Loader2 size={14} className="animate-spin" /> : <Boxes size={14} />} Generar cronograma del mes</button>}
                         {confirmado
                             ? <span className="h-8 px-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold flex items-center gap-1.5" title={`Confirmado por ${confirmado.confirmado_por || '—'}`}><CheckCircle2 size={14} /> Confirmado {new Date(confirmado.confirmado_at).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })}</span>
                             : <button onClick={confirmarMes} className="h-8 px-3 rounded-lg bg-[#deb841] hover:bg-[#c9a532] text-[#324354] text-xs font-black flex items-center gap-1.5"><CalendarCheck2 size={14} /> Confirmar cronograma del mes</button>}
@@ -340,6 +378,17 @@ export default function CronogramaInventario({ userEmail, onAbrir, modo = 'crono
                         })}
                     </div>
                 </div>
+                {grupos.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span className="font-black text-slate-500">Cumplimiento de frecuencia en {MESES[mesIdx]}:</span>
+                        {grupos.map(g => {
+                            const n = prog.filter(p => p.grupo_id === g.id && (p.tipo || 'ciclico') === 'ciclico').length
+                            const meta = g.frecuencia_mes || 1
+                            const ok = n >= meta
+                            return <span key={g.id} title={textoFrec(meta)} className={`px-2 py-0.5 rounded-md border font-bold ${ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : n === 0 ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-800'}`}>{g.nombre} {n}/{meta}</span>
+                        })}
+                    </div>
+                )}
                 <p className="text-[10px] font-semibold text-slate-400">+ en un día para programar un grupo o un inventario espontáneo (⚡, borde punteado) · clic en un inventario programado para iniciarlo · en curso o cerrado: abre el conteo. Verde: cerrado con exactitud ≥ 95 %; ámbar: con diferencias; rojo: programado y sin hacer.</p>
             </section>}
 
@@ -383,15 +432,35 @@ export default function CronogramaInventario({ userEmail, onAbrir, modo = 'crono
                     </div>
                 )
             })()}
-            {verGrupos && <GruposArticulos bodega={bodega} grupos={grupos} onClose={() => { setVerGrupos(false); void cargar() }} />}
         </div>
     )
 }
 
 // Ventana: grupos de la bodega y sus artículos (agregar, quitar, prefijos e importar desde el Excel del formato de conteo)
-function GruposArticulos({ bodega, grupos, onClose }: { bodega: string; grupos: Grupo[]; onClose: () => void }) {
+// Pestaña Configuración: grupos de conteo por bodega, sus artículos, su frecuencia y la cobertura contra SAP
+export function ConfiguracionInventario() {
+    const [bodega, setBodega] = useState('MP-10')
+    return (
+        <div className="space-y-3">
+            <section className="bg-white rounded-2xl border border-[#e2ded5] shadow-xs p-3 flex flex-wrap items-center gap-2">
+                <span className="text-sm font-black text-[#324354] mr-2">Configuración de grupos</span>
+                {BODEGAS_CRONOGRAMA.map(b => (
+                    <button key={b.codigo} onClick={() => setBodega(b.codigo)} title={b.nombre}
+                        className={`h-8 px-3 rounded-lg text-xs font-black ${bodega === b.codigo ? 'bg-[#324354] text-white' : 'bg-[#F6F3EE] text-[#324354] hover:bg-[#e2ded5]'}`}>
+                        {b.codigo} <span className="font-semibold opacity-75 hidden xl:inline">· {b.nombre}</span>
+                    </button>
+                ))}
+            </section>
+            <GruposArticulos key={bodega} bodega={bodega} grupos={[]} embebido onClose={() => {}} />
+        </div>
+    )
+}
+
+function GruposArticulos({ bodega, grupos, onClose, embebido = false }: { bodega: string; grupos: Grupo[]; onClose: () => void; embebido?: boolean }) {
     const [lista, setLista] = useState<Grupo[]>(grupos)
     const [sel, setSel] = useState<number | null>(grupos[0]?.id ?? null)
+    const [sinGrupo, setSinGrupo] = useState<{ sku: string; descripcion: string; unidad: string; stock: number }[] | null>(null)
+    const [revisando, setRevisando] = useState(false)
     const [arts, setArts] = useState<Articulo[]>([])
     const [buscar, setBuscar] = useState('')
     const [nuevoGrupo, setNuevoGrupo] = useState('')
@@ -414,7 +483,42 @@ function GruposArticulos({ bodega, grupos, onClose }: { bodega: string; grupos: 
         supabase.from('inv_ciclico_articulos').select('*').eq('grupo_id', sel).order('descripcion').then(({ data }) => setArts((data || []) as Articulo[]))
     }, [sel])
     useEffect(() => { setPrefijosTxt((g?.prefijos || []).join(', ')) }, [g?.id]) // eslint-disable-line react-hooks/exhaustive-deps
-    useEffect(() => { const t = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', t); return () => window.removeEventListener('keydown', t) }, [onClose])
+    useEffect(() => { if (embebido) return; const t = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', t); return () => window.removeEventListener('keydown', t) }, [onClose, embebido])
+    useEffect(() => { void cargarGrupos().then(() => {}) }, [bodega]) // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (sel === null && lista.length) setSel(lista[0].id) }, [lista]) // eslint-disable-line react-hooks/exhaustive-deps
+
+    const guardarFrecuencia = async (n: number) => {
+        if (!g) return
+        const { error } = await supabase.from('inv_ciclico_grupos').update({ frecuencia_mes: n }).eq('id', g.id)
+        if (error) { toast.error(/frecuencia_mes/i.test(error.message) ? 'Falta la columna de frecuencia: ejecute inventario_ciclico_frecuencia.sql en Supabase.' : error.message); return }
+        toast.success(`${g.nombre}: ${textoFrec(n).toLowerCase()}`); void cargarGrupos()
+    }
+    // Cobertura: artículos con stock en SAP en la bodega que no están en ningún grupo (ni por prefijo) => no se contarían nunca
+    const revisarCobertura = async () => {
+        setRevisando(true)
+        try {
+            const [res, { data: arts }] = await Promise.all([
+                fetch('/api/sap/auditoria-stock', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ almacenes: [bodega], ocultarStockCero: true, grupoArticulos: 'TODOS' }) }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })),
+                supabase.from('inv_ciclico_articulos').select('sku, grupo_id').eq('bodega', bodega),
+            ])
+            if (!res.ok || res.data.error) throw new Error(res.data.error || 'SAP no respondió')
+            const activos = new Set(lista.map(x => x.id))
+            const enGrupo = new Set((arts || []).filter((a: any) => activos.has(a.grupo_id)).map((a: any) => String(a.sku).trim().toUpperCase()))
+            const prefijos = lista.flatMap(x => x.prefijos || []).map(p => p.toUpperCase())
+            const faltan = (res.data.items || []).filter((i: any) => { const k = String(i.sku).trim().toUpperCase(); return !enGrupo.has(k) && !prefijos.some(p => k.startsWith(p)) })
+                .map((i: any) => ({ sku: String(i.sku).trim().toUpperCase(), descripcion: i.descripcion, unidad: i.unidad, stock: Number(i.stockTeorico) }))
+            setSinGrupo(faltan)
+            toast[faltan.length ? 'warning' : 'success'](faltan.length ? `${faltan.length} artículos con stock en ${bodega} no están en ningún grupo.` : `Todo lo que tiene stock en ${bodega} está en algún grupo.`)
+        } catch (e: any) { toast.error(e?.message || String(e)) } finally { setRevisando(false) }
+    }
+    const agregarSinGrupo = async (items: { sku: string; descripcion: string; unidad: string }[]) => {
+        if (!sel || !g) { toast.error('Elija primero el grupo al que los quiere agregar.'); return }
+        const { error } = await supabase.from('inv_ciclico_articulos').upsert(items.map(i => ({ bodega, grupo_id: sel, sku: i.sku, descripcion: i.descripcion, unidad: i.unidad })), { onConflict: 'grupo_id,sku', ignoreDuplicates: true })
+        if (error) { toast.error(error.message); return }
+        const k = new Set(items.map(i => i.sku)); setSinGrupo(p => (p || []).filter(x => !k.has(x.sku)))
+        toast.success(`${items.length} artículo(s) agregados a ${g.nombre}.`)
+        const { data } = await supabase.from('inv_ciclico_articulos').select('*').eq('grupo_id', sel).order('descripcion'); setArts((data || []) as Articulo[]); void cargarGrupos()
+    }
 
     const crearGrupo = async () => {
         const nombre = nuevoGrupo.trim(); if (!nombre) return
@@ -477,28 +581,49 @@ function GruposArticulos({ bodega, grupos, onClose }: { bodega: string; grupos: 
 
     const visibles = arts.filter(a => !buscar || `${a.sku} ${a.descripcion || ''}`.toLowerCase().includes(buscar.toLowerCase()))
     return (
-        <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
-            <div className="bg-white rounded-2xl p-4 border-2 border-[#324354] shadow-2xl w-full max-w-6xl h-[calc(100dvh-24px)] flex flex-col gap-3">
+        <div className={embebido ? '' : 'fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-3'} onMouseDown={e => { if (!embebido && e.target === e.currentTarget) onClose() }}>
+            <div className={embebido ? 'bg-white rounded-2xl p-3 border border-[#e2ded5] shadow-xs w-full h-[calc(100dvh-170px)] min-h-[560px] flex flex-col gap-3' : 'bg-white rounded-2xl p-4 border-2 border-[#324354] shadow-2xl w-full max-w-6xl h-[calc(100dvh-24px)] flex flex-col gap-3'}>
                 <div className="flex items-start justify-between gap-3">
                     <div>
                         <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">Grupos y artículos</span>
                         <h2 className="text-xl font-black text-[#324354] mt-2">{bodega} · {BODEGAS_CRONOGRAMA.find(b => b.codigo === bodega)?.nombre}</h2>
-                        <p className="text-[11px] text-slate-500 font-semibold">Cada grupo es lo que se cuenta en un día del cronograma. Entran sus artículos y, si tiene prefijos, todo lo de SAP en la bodega cuyo código empiece así.</p>
+                        <p className="text-[11px] text-slate-500 font-semibold">Cada grupo es lo que se cuenta en un día del cronograma. Entran sus artículos y, si tiene prefijos, todo lo de SAP en la bodega cuyo código empiece así. Toda materia prima debe estar en un grupo que se cuente al menos 1 vez al mes.</p>
                     </div>
                     <div className="flex items-center gap-2">
                         <label className="h-8 px-3 rounded-lg bg-white border border-[#e2ded5] text-[#324354] text-xs font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE] cursor-pointer" title="Excel con columnas Código, Descripción, Proceso y Unid.Medida (como la hoja Formato del cronograma)">
                             {importando ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} Importar Excel
                             <input type="file" accept=".xlsx,.xls" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void importar(f); e.target.value = '' }} />
                         </label>
-                        <button onClick={onClose} className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+                        <button onClick={() => void revisarCobertura()} disabled={revisando} title="Busca en SAP los artículos con stock en la bodega que no están en ningún grupo" className="h-8 px-3 rounded-lg bg-[#deb841] hover:bg-[#c9a532] text-[#324354] text-xs font-black flex items-center gap-1.5 disabled:opacity-60">
+                            {revisando ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />} Revisar cobertura con SAP
+                        </button>
+                        {!embebido && <button onClick={onClose} className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><X size={18} /></button>}
                     </div>
                 </div>
+                {sinGrupo && sinGrupo.length > 0 && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 p-2 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2 text-[12px] font-bold text-amber-900">
+                            <AlertTriangle size={14} /> {sinGrupo.length} artículos con stock en {bodega} no están en ningún grupo: no se contarían nunca.
+                            <span className="font-semibold">Elija un grupo a la izquierda y agréguelos{g ? ` a "${g.nombre}"` : ''}.</span>
+                            <button onClick={() => void agregarSinGrupo(sinGrupo)} disabled={!g} className="ml-auto h-7 px-2.5 rounded-lg bg-[#324354] text-white text-[11px] font-black disabled:opacity-50">Agregar todos{g ? ` a ${g.nombre}` : ''}</button>
+                            <button onClick={() => setSinGrupo(null)} className="h-7 w-7 flex items-center justify-center rounded-lg hover:bg-amber-100"><X size={14} /></button>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto rounded-lg bg-white border border-amber-200">
+                            <table className="w-full text-[11px]"><tbody className="divide-y divide-slate-100">
+                                {sinGrupo.map(x => (
+                                    <tr key={x.sku}><td className="px-2 py-1 font-mono font-bold whitespace-nowrap">{x.sku}</td><td className="px-2 py-1 font-semibold">{x.descripcion}</td><td className="px-2 py-1 text-right whitespace-nowrap">{x.stock} {x.unidad}</td>
+                                        <td className="px-2 py-1 text-right"><button onClick={() => void agregarSinGrupo([x])} disabled={!g} className="text-[#324354] font-black underline disabled:opacity-40">Agregar</button></td></tr>
+                                ))}
+                            </tbody></table>
+                        </div>
+                    </div>
+                )}
                 <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)] gap-3">
                     <div className="flex flex-col min-h-0 border border-[#e2ded5] rounded-xl p-2">
                         <ul className="flex-1 overflow-y-auto space-y-0.5">
                             {lista.map(x => (
                                 <li key={x.id}><button onClick={() => setSel(x.id)} className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left text-[12px] font-bold ${sel === x.id ? 'bg-[#324354] text-white' : 'hover:bg-[#F6F3EE] text-slate-800'}`}>
-                                    <span className="leading-tight">{x.nombre}</span><span className="text-[11px] opacity-75 shrink-0">{x.articulos}{x.prefijos?.length ? ' + pref.' : ''}</span>
+                                    <span className="leading-tight">{x.nombre}<span className="block text-[10px] font-semibold opacity-70">{textoFrec(x.frecuencia_mes)}</span></span><span className="text-[11px] opacity-75 shrink-0">{x.articulos}{x.prefijos?.length ? ' + pref.' : ''}</span>
                                 </button></li>
                             ))}
                             {!lista.length && <li className="text-xs font-bold text-slate-400 p-2">Sin grupos. Cree uno o importe el Excel.</li>}
@@ -513,6 +638,13 @@ function GruposArticulos({ bodega, grupos, onClose }: { bodega: string; grupos: 
                             <div className="flex flex-wrap items-center gap-2">
                                 <h3 className="text-base font-black text-[#324354] mr-auto">{g.nombre} <span className="text-xs text-slate-500">({arts.length} artículos)</span></h3>
                                 <button onClick={borrarGrupo} className="h-8 px-2.5 rounded-lg border border-rose-200 text-rose-700 text-xs font-bold flex items-center gap-1 hover:bg-rose-50"><Trash2 size={13} /> Quitar grupo</button>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-bold text-slate-600">Frecuencia de conteo:</span>
+                                <select value={g.frecuencia_mes || 1} onChange={e => void guardarFrecuencia(Number(e.target.value))} className="h-8 px-2 rounded-lg border border-slate-300 font-bold text-[#324354] bg-white">
+                                    {FRECUENCIAS.map(x => <option key={x.v} value={x.v}>{x.t}</option>)}
+                                </select>
+                                <span className="text-slate-400 font-semibold">Mínimo 1 vez al mes; los de alta rotación o valor, más seguido.</span>
                             </div>
                             <div className="flex flex-wrap items-center gap-2 text-xs">
                                 <span className="font-bold text-slate-600">Prefijos de código:</span>
