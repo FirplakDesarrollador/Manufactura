@@ -457,6 +457,8 @@ export default function GestionMantenimientoPage() {
   const [historyPageSize, setHistoryPageSize] = useState<number>(30);
   const [historySummaryFilter, setHistorySummaryFilter] = useState<'ayer' | 'hoy'>('hoy');
   const isFetchingHistoryRef = useRef(false);
+  // Evita crear el mismo correctivo dos veces con doble clic en Guardar (CORR-43 quedó duplicado, 10/12/2026)
+  const creandoCorrectivoRef = useRef(false);
   // Historial y correctivos leen las mismas tablas al mismo tiempo: comparten la descarga que esté en curso
   // (al terminar se borra, así un refresco posterior trae datos nuevos)
   const consultasEnCurso = useRef<Record<string, Promise<any>>>({});
@@ -3445,6 +3447,9 @@ export default function GestionMantenimientoPage() {
     const minutosAsignados = minutosValidos(nuevoCorrMin);
     if (!minutosAsignados) { setFaltaTiempoNuevoCorr(true); return; }
     setFaltaTiempoNuevoCorr(false);
+    if (creandoCorrectivoRef.current) return;
+    creandoCorrectivoRef.current = true;
+    setTimeout(() => { creandoCorrectivoRef.current = false; }, 3000);
 
     const generatedCode = await getNextConsecutiveCode('CORR');
     const newRecord: CorrectiveRecord = {
@@ -3822,11 +3827,15 @@ export default function GestionMantenimientoPage() {
 
     try {
       // 2. Update or Insert in mantenimiento_ordenes
-      const { data: existingOrd } = await supabase
+      // limit(1) y no maybeSingle(): con códigos repetidos maybeSingle() falla, se tomaba como "no existe" y cada
+      // guardado insertaba OTRA copia (CORR-43 llegó a 7 filas, 10/12/2026). Si la consulta falla, no se inserta.
+      const { data: filasOrd, error: errOrd } = await supabase
         .from('mantenimiento_ordenes')
         .select('id')
         .eq('codigo', viewingCorrectivo.codigo)
-        .maybeSingle();
+        .limit(1);
+      if (errOrd) throw new Error(errOrd.message);
+      const existingOrd = filasOrd?.[0] || null;
 
       if (existingOrd) {
         await supabase
@@ -4231,11 +4240,15 @@ export default function GestionMantenimientoPage() {
         const techIdToSave = !isUnassigned && newTechId !== undefined && newTechId !== null ? newTechId : null;
 
         // 1. Update or Insert in mantenimiento_ordenes
-        const { data: existingOrd } = await supabase
+        // limit(1) y no maybeSingle(): con códigos repetidos maybeSingle() falla, se tomaba como "no existe" y cada
+        // guardado insertaba OTRA copia (CORR-43 llegó a 7 filas, 10/12/2026). Si la consulta falla, no se inserta.
+        const { data: filasOrd, error: errOrd } = await supabase
           .from('mantenimiento_ordenes')
           .select('id')
           .eq('codigo', found.codigo)
-          .maybeSingle();
+          .limit(1);
+        if (errOrd) throw new Error(errOrd.message);
+        const existingOrd = filasOrd?.[0] || null;
 
         if (existingOrd) {
           await supabase
@@ -4399,7 +4412,10 @@ export default function GestionMantenimientoPage() {
       } else if (record.id) {
         query = query.eq('id', record.id);
       }
-      const { data: existingOrd } = await query.maybeSingle();
+      // limit(1): con códigos repetidos maybeSingle() fallaba y se insertaba otra copia (10/12/2026)
+      const { data: filasOrd, error: errOrd } = await query.limit(1);
+      if (errOrd) throw new Error(errOrd.message);
+      const existingOrd = filasOrd?.[0] || null;
 
       if (existingOrd) {
         await supabase
@@ -6292,6 +6308,22 @@ export default function GestionMantenimientoPage() {
     return { planificador, misTareas };
   }, [tasksActivas, ordenesPlanAbiertas]);
 
+  // Botón "Repartir" del pool (10/12/2026): reparte ya las órdenes preventivas sin técnico entre los técnicos con
+  // turno y horas libres, con las reglas del generador de las 5:00 a. m. (lib/mantenimiento/generarPreventivos.ts, paso 10)
+  const repartirPendientes = async () => {
+    try {
+      const r = await fetch('/api/mantenimiento/repartir-pendientes', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.success) { alert(`No se pudo repartir: ${j.error || r.statusText}`); return; }
+      await fetchData();
+      alert(j.reasignadas > 0
+        ? `Se repartieron ${j.reasignadas} orden(es) entre los técnicos con horas libres.`
+        : 'Ningún técnico tiene horas libres para las órdenes pendientes: siguen en el pool.');
+    } catch (e: any) {
+      alert(`No se pudo repartir: ${e?.message || e}`);
+    }
+  };
+
   // Reasignar desde el Planificador: si la tarjeta es una orden, se cambia el técnico DE ESA ORDEN (no se crea otra)
   const handleReasignarTarea = async (task: MaintenanceTask, techId: number) => {
     if (!task.ordenId) { handleAssignTask(task.id, techId); return; }
@@ -7072,6 +7104,7 @@ export default function GestionMantenimientoPage() {
               tasks={tareasConOrdenes.planificador}
               correctiveRecords={correctiveRecords}
               preventivosCompletados={preventivosCompletadosTodos}
+              onRepartirPendientes={puedeEditarPlanificador ? repartirPendientes : undefined}
               isSubHeaderOpen={isSubHeaderOpen}
               onUpdateTaskTech={(task, newTechId) => handleReasignarTarea(task as unknown as MaintenanceTask, newTechId)}
               onUpdateCorrectivoTech={(corrId, newTechName, newTechId) => handleAssignTechToCorrectivo(corrId, newTechName, newTechId)}
@@ -7107,6 +7140,7 @@ export default function GestionMantenimientoPage() {
               tasks={tareasConOrdenes.planificador}
               correctiveRecords={correctiveRecords}
               preventivosCompletados={preventivosCompletadosTodos}
+              onRepartirPendientes={puedeEditarPlanificador ? repartirPendientes : undefined}
               isSubHeaderOpen={isSubHeaderOpen}
               soloLectura
               onUpdateTaskTech={() => {}}
@@ -11477,6 +11511,7 @@ export default function GestionMantenimientoPage() {
                         tipoInicial={cerrarCorrSinEjecutar}
                         correctivo
                         orden={{ id: null, codigo: viewingCorrectivo.codigo, titulo: viewingCorrectivo.sintoma || viewingCorrectivo.maquina || 'Correctivo' }}
+                        tarjeta={{ maquina: viewingCorrectivo.maquina, planta: obtenerCodigoPlanta(viewingCorrectivo.planta, plantasNomenclatura) || viewingCorrectivo.planta, prioridad: viewingCorrectivo.prioridad, tecnico: viewingCorrectivo.tecnico_asignado, reportado_por: viewingCorrectivo.reportado_por, fecha_reporte: viewingCorrectivo.fecha_reporte }}
                         userEmail={userEmail}
                         onCerrar={() => setCerrarCorrSinEjecutar(false)}
                         onHecho={() => {

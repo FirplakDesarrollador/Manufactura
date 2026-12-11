@@ -24,7 +24,9 @@ export async function loginToSAP() {
     throw new Error('Falta SAP_PASSWORD en las variables de entorno.');
   }
 
+  // Sin límite, un inicio de sesión trabado en SAP dejaba la pantalla cargando varios minutos
   const response = await fetch(url, {
+    signal: AbortSignal.timeout(45_000),
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -69,14 +71,23 @@ export async function loginToSAP() {
 // Iniciar sesión en el Service Layer cuesta un viaje completo a SAP en cada consulta. La sesión se guarda en
 // memoria del servidor y se reutiliza hasta 5 minutos antes de que SAP la venza (SessionTimeout, normalmente 30).
 // Si SAP responde 401 (sesión vencida o cerrada), se inicia sesión de nuevo y se repite la consulta una vez.
+// Un solo inicio de sesión a la vez: SAP falla ("Get access token error, invalid_client") o se queda colgado varios
+// minutos cuando le llegan varios Login al mismo tiempo, y eso pasaba al abrir una pantalla que consulta SAP en paralelo
+// sin sesión guardada. Las consultas que llegan mientras se inicia sesión esperan ese mismo inicio.
 let sesionCache: { cookieHeader: string; vence: number } | null = null
+let loginEnCurso: Promise<{ cookieHeader: string; vence: number }> | null = null
 
 export async function sesionSAP(forzar = false) {
   if (!forzar && sesionCache && Date.now() < sesionCache.vence) return sesionCache
-  const login = await loginToSAP()
-  const minutos = Math.max(1, Math.min((login.data.SessionTimeout || 30) - 5, 25))
-  sesionCache = { cookieHeader: login.cookieHeader, vence: Date.now() + minutos * 60_000 }
-  return sesionCache
+  if (!loginEnCurso) {
+    loginEnCurso = (async () => {
+      const login = await loginToSAP()
+      const minutos = Math.max(1, Math.min((login.data.SessionTimeout || 30) - 5, 25))
+      sesionCache = { cookieHeader: login.cookieHeader, vence: Date.now() + minutos * 60_000 }
+      return sesionCache
+    })().finally(() => { loginEnCurso = null })
+  }
+  return loginEnCurso
 }
 
 export async function fetchSAP(url: string, init: RequestInit = {}) {

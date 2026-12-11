@@ -173,6 +173,49 @@ async function consultarStockAlmacen(baseUrl: string, cookieHeader: string, whs:
     return filas;
 }
 
+// Plan B (10/12/2026): si el usuario de SAP no tiene permiso para ejecutar consultas guardadas
+// (SQLQueries/List responde 403 / -6006 "not permitted"), se lee el mismo stock con OData de solo lectura:
+// $crossjoin de Items con su ItemWarehouseInfoCollection filtrado por bodega. Devuelve las mismas columnas.
+const sinPermisoSql = (m: string) => /\b403\b|-6006|not permitted|permission/i.test(m);
+const q = (v: string) => `'${String(v).replace(/'/g, "''")}'`;
+
+async function consultarStockCrossjoin(baseUrl: string, cookieHeader: string, whs: string, f: FiltrosSql, extra = '') {
+    const filtro = [
+        'Items/ItemCode eq Items/ItemWarehouseInfoCollection/ItemCode',
+        `Items/ItemWarehouseInfoCollection/WarehouseCode eq ${q(whs)}`,
+        f.incluirCero ? '' : 'Items/ItemWarehouseInfoCollection/InStock gt 0',
+        f.codDesde ? `Items/ItemCode ge ${q(f.codDesde)}` : '',
+        f.codHasta ? `Items/ItemCode le ${q(f.codHasta)}` : '',
+        f.grupo !== null ? `Items/ItemsGroupCode eq ${f.grupo}` : '',
+        extra,
+    ].filter(Boolean).join(' and ');
+    const base = `${baseUrl}/$crossjoin(Items,Items/ItemWarehouseInfoCollection)?$expand=Items($select=ItemCode,ItemName,ItemsGroupCode,SalesUnit,InventoryUOM),Items/ItemWarehouseInfoCollection($select=WarehouseCode,InStock,Committed,Ordered,StandardAveragePrice)&$filter=${encodeURIComponent(filtro)}&$orderby=Items/ItemCode`;
+    const filas: any[] = [];
+    const vistos = new Set<string>();
+    for (let page = 0; page < MAX_PAGES_POR_ALMACEN; page++) {
+        const res = await fetch(`${base}&$skip=${page * PAGE_SIZE}`, {
+            headers: { 'Cookie': cookieHeader, 'Prefer': `odata.maxpagesize=${PAGE_SIZE}` }, cache: 'no-store'
+        });
+        if (!res.ok) throw new Error(`Error consultando stock del almacén ${whs} en SAP (lectura OData, página ${page + 1}): ${res.status} ${await res.text()}`);
+        const data = await res.json();
+        const value: any[] = Array.isArray(data.value) ? data.value : [];
+        let nuevos = 0;
+        for (const r of value) {
+            const it = r['Items'] || {}; const w = r['Items/ItemWarehouseInfoCollection'] || {};
+            const key = `${it.ItemCode}__${w.WarehouseCode}`;
+            if (vistos.has(key)) continue;
+            vistos.add(key); nuevos++;
+            filas.push({
+                item_code: it.ItemCode, item_name: it.ItemName, whs_code: w.WarehouseCode, in_stock: w.InStock,
+                committed: w.Committed, ordered: w.Ordered, costo_unitario: w.StandardAveragePrice,
+                grupo_codigo: it.ItemsGroupCode, unidad: it.SalesUnit || it.InventoryUOM,
+            });
+        }
+        if (value.length < PAGE_SIZE || nuevos === 0) break;
+    }
+    return filas;
+}
+
 export async function POST(req: Request) {
     try {
         const body = await req.json();
@@ -181,8 +224,30 @@ export async function POST(req: Request) {
             codigoHasta,
             grupoArticulos,
             almacenes = [],
-            ocultarStockCero = true
+            ocultarStockCero = true,
+            skus
         } = body;
+        // Solo los SKU pedidos (cronograma de inventario): incluye stock cero y no tiene tope de 8.000 filas.
+        // Un SKU que no vuelve es porque no existe en esa bodega (el cronograma lo marca "Sin dato SAP").
+        const skusLista: string[] = Array.isArray(skus) ? Array.from(new Set(skus.map((x: any) => String(x || '').trim().toUpperCase()).filter(Boolean))) : [];
+        if (skusLista.length) {
+            const whsLista: string[] = (Array.isArray(almacenes) ? almacenes : [almacenes]).map((x: any) => String(x || '').trim().toUpperCase()).filter(Boolean);
+            if (whsLista.length !== 1 || skusLista.length > 2000) return NextResponse.json({ error: 'Con "skus" se consulta una sola bodega y hasta 2.000 artículos.' }, { status: 400 });
+            process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+            const login = await loginToSAP();
+            const base = process.env.SAP_API_URL?.replace('/Login', '') || 'https://200.7.96.194:50000/b1s/v1';
+            const filtrosSku: FiltrosSql = { incluirCero: true, codDesde: '', codHasta: '', grupo: null };
+            const filas: any[] = [];
+            for (let i = 0; i < skusLista.length; i += 20) {
+                const o = skusLista.slice(i, i + 20).map(k => `Items/ItemCode eq ${q(k)}`).join(' or ');
+                filas.push(...await consultarStockCrossjoin(base, login.cookieHeader, whsLista[0], filtrosSku, `(${o})`));
+            }
+            const items = filas.map(r => {
+                const st = Number(r.in_stock || 0), cu = Number(r.costo_unitario || 0), co = Number(r.committed || 0), pe = Number(r.ordered || 0);
+                return { sku: String(r.item_code).trim(), descripcion: r.item_name, almacen: whsLista[0], stockTeorico: st, costoUnitario: cu, valorTotal: st * cu, comprometido: co, pedido: pe, disponible: st - co + pe, unidad: r.unidad || 'UN' };
+            });
+            return NextResponse.json({ items, total: items.length, truncado: false });
+        }
 
         const almacenesLista: string[] = Array.from(new Set(
             (Array.isArray(almacenes) ? almacenes : []).map((w: any) => String(w).trim().toUpperCase()).filter(Boolean)
@@ -219,12 +284,20 @@ export async function POST(req: Request) {
         const cookieHeader = loginData.cookieHeader;
 
         // Garantizar que la consulta guardada existe en SAP con el texto vigente
-        await asegurarQueryStock(baseUrl, cookieHeader);
-
-        // Consultar stock por almacén directamente en SAP (almacén, stock, rango de códigos y grupo se filtran en SQL)
-        const porAlmacen = await Promise.all(
-            almacenesLista.map(whs => consultarStockAlmacen(baseUrl, cookieHeader, whs, filtros))
-        );
+        // Consultar stock por almacén directamente en SAP (almacén, stock, rango de códigos y grupo se filtran en SQL).
+        // Si el usuario de SAP no puede ejecutar la consulta guardada, se usa la lectura OData (plan B).
+        let porAlmacen: any[][];
+        try {
+            await asegurarQueryStock(baseUrl, cookieHeader);
+            porAlmacen = await Promise.all(
+                almacenesLista.map(whs => consultarStockAlmacen(baseUrl, cookieHeader, whs, filtros))
+            );
+        } catch (e: any) {
+            if (!sinPermisoSql(String(e?.message || e))) throw e;
+            console.warn('[auditoria-stock] Sin permiso para SQLQueries; se usa lectura OData:', String(e?.message || e).slice(0, 200));
+            porAlmacen = [];
+            for (const whs of almacenesLista) porAlmacen.push(await consultarStockCrossjoin(baseUrl, cookieHeader, whs, filtros));
+        }
         const rawStockRows = porAlmacen.flat();
 
         const resultados: any[] = [];

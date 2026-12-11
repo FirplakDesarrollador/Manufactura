@@ -1,6 +1,7 @@
 'use client'
 
 import { createClient } from '@/lib/supabase/client'
+import { avisarMovimientoRepuesto } from '@/lib/mantenimiento/avisoRepuesto'
 import { useEffect, useState, useMemo } from 'react'
 import InputNumero from '@/components/ui/InputNumero'
 import FiltroColumnaExcel, { type Orden } from '@/components/ui/FiltroColumnaExcel'
@@ -164,11 +165,13 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
         const stock = Number(localStocks[p.Modified] ?? p['Stock actual'] ?? 0)
         const { error } = await supabase.from('mantenimiento_repuestos').delete().eq('Modified', id)
         if (error) { alert(/row-level security|permission/i.test(error.message) ? 'No tiene permiso para eliminar repuestos: ejecute mantenimiento_repuestos_eliminar.sql en Supabase.' : `No se pudo eliminar: ${error.message}`); return }
-        await supabase.from('mantenimiento_repuestos_movimientos').insert({
+        const movElim = {
             repuesto_id: id, descripcion: p.Descripcion, maquina: p.Maquina || null, sku: p['Sku/Modelo'] || null,
             stock_anterior: stock, stock_nuevo: 0, tipo: 'ajuste', referencia: 'Repuesto eliminado del inventario',
             usuario_nombre: usuario.nombre, usuario_email: usuario.email,
-        })
+        }
+        await supabase.from('mantenimiento_repuestos_movimientos').insert(movElim)
+        avisarMovimientoRepuesto(movElim)
         await supabase.from('mantenimiento_repuestos_maquinas').delete().eq('repuesto_id', id)
         setParts(prev => prev.filter(x => Number(x.Modified) !== id))
         setAsignaciones(prev => { const m = new Map(prev); m.delete(id); return m })
@@ -320,11 +323,13 @@ export default function UnifiedInventoryTable({ externalPlantFilter, onClearPlan
             // Histórico de movimientos (insumo para control de inventario y consumos)
             if (mov) {
                 const p = parts.find(x => x.Modified === modified)
-                const { error: em } = await supabase.from('mantenimiento_repuestos_movimientos').insert({
+                const movimiento = {
                     repuesto_id: modified, descripcion: p?.Descripcion || null, maquina: p?.Maquina || null, sku: p?.['Sku/Modelo'] || null,
                     stock_anterior: mov.anterior, stock_nuevo: Number(newStock), tipo: mov.tipo, referencia: mov.referencia || null,
                     usuario_nombre: usuario.nombre, usuario_email: usuario.email,
-                })
+                }
+                const { error: em } = await supabase.from('mantenimiento_repuestos_movimientos').insert(movimiento)
+                avisarMovimientoRepuesto(movimiento)
                 if (em) {
                     console.error('Movimiento no registrado:', em)
                     alert(/relation|schema cache/i.test(em.message)
