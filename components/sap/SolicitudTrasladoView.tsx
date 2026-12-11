@@ -33,10 +33,18 @@ const fechaTexto = (iso: string) => iso.split('-').reverse().join('/')
 
 async function api(ruta: string, init: RequestInit = {}) {
     const { data } = await supabase.auth.getSession()
-    const r = await fetch(`/api/sap/solicitud-traslado${ruta}`, {
-        ...init,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}`, ...(init.headers || {}) },
-    })
+    // Las consultas no esperan indefinidamente (crear la solicitud sí espera: cortarla no detiene a SAP)
+    const consulta = !init.method || init.method === 'GET'
+    let r: Response
+    try {
+        r = await fetch(`/api/sap/solicitud-traslado${ruta}`, {
+            ...init,
+            ...(consulta ? { signal: AbortSignal.timeout(130_000) } : {}),
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${data.session?.access_token ?? ''}`, ...(init.headers || {}) },
+        })
+    } catch (e: any) {
+        throw new Error(e?.name === 'TimeoutError' ? 'SAP no respondió a tiempo' : 'No hubo conexión con el servidor')
+    }
     const j = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(j.error || `Error ${r.status}`)
     return j
@@ -83,6 +91,7 @@ export default function SolicitudTrasladoView() {
     const [listasPrecios, setListasPrecios] = useState<Opcion[]>([{ codigo: -1, nombre: 'Último precio de compra' }])
     const [empleados, setEmpleados] = useState<Opcion[]>([])
     const [cargandoMaestros, setCargandoMaestros] = useState(true)
+    const [errorMaestros, setErrorMaestros] = useState('')
 
     // Encabezado
     const [socio, setSocio] = useState('')
@@ -130,8 +139,11 @@ export default function SolicitudTrasladoView() {
 
     const cargarMaestros = useCallback(async () => {
         setCargandoMaestros(true)
+        setErrorMaestros('')
         try {
-            const [b, m] = await Promise.all([api('?accion=bodegas'), api('?accion=maestros')])
+            // Una consulta tras otra: SAP responde mal a varias a la vez con la misma sesión (pasan de 0,1 s a 20-40 s)
+            const b = await api('?accion=bodegas')
+            const m = await api('?accion=maestros')
             setBodegas(b.bodegas || [])
             setSeries(m.series || [])
             setListasPrecios(m.listasPrecios?.length ? m.listasPrecios : [{ codigo: -1, nombre: 'Último precio de compra' }])
@@ -139,12 +151,12 @@ export default function SolicitudTrasladoView() {
             setSerie(s => s || String((m.series || []).find((x: Serie) => x.porDefecto)?.serie ?? m.series?.[0]?.serie ?? ''))
             if (m.errores?.length) toast.warning(`SAP no entregó: ${m.errores.join(' · ')}`)
         } catch (e: any) {
+            setErrorMaestros(e.message)
             toast.error(`No se pudieron cargar los datos de SAP: ${e.message}`)
         } finally {
             setCargandoMaestros(false)
         }
     }, [])
-    useEffect(() => { cargarMaestros() }, [cargarMaestros])
 
     const cargarRecientes = useCallback(() => {
         setCargandoRecientes(true)
@@ -153,7 +165,8 @@ export default function SolicitudTrasladoView() {
             .catch(e => { setRecientes([]); toast.error(`No se pudieron cargar las solicitudes recientes: ${e.message}`) })
             .finally(() => setCargandoRecientes(false))
     }, [])
-    useEffect(() => { cargarRecientes() }, [cargarRecientes])
+    // Las recientes, después de los datos del formulario (no compiten con ellos en SAP)
+    useEffect(() => { cargarMaestros().finally(cargarRecientes) }, [cargarMaestros, cargarRecientes])
 
     // ---------- Socio de negocios ----------
     const elegirSocio = async (codigo: string) => {
@@ -391,6 +404,12 @@ export default function SolicitudTrasladoView() {
                         <div className="w-4 h-4 bg-amber-500 rounded-sm flex items-center justify-center text-[10px] text-white font-black select-none shadow-sm">S</div>
                         <span className="font-semibold text-gray-800 text-[11px] tracking-wide select-none">Solicitud de traslado</span>
                         {cargandoMaestros && <span className="flex items-center gap-1 text-[10px] text-gray-600"><Loader2 size={11} className="animate-spin" /> Cargando datos de SAP…</span>}
+                        {!cargandoMaestros && errorMaestros && (
+                            <span className="flex items-center gap-1 text-[10px] text-red-700" title={errorMaestros}>
+                                No cargaron los datos de SAP
+                                <button type="button" onClick={cargarMaestros} className="underline font-semibold hover:text-red-900">Reintentar</button>
+                            </span>
+                        )}
                     </div>
                     <span className="text-[10px] text-gray-600 select-none">Modo: Crear</span>
                 </div>

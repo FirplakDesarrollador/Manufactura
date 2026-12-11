@@ -16,6 +16,12 @@ import { sapBaseUrl } from '@/lib/sapTraslados';
 // Solo usuarios con sesión en la app. SAP se usa con el usuario de integración, por eso el comentario guarda quién la
 // creó desde la app ("Creada desde App Manufactura por …"), y con ese texto se listan las recientes.
 export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
+
+// Cada consulta a SAP con límite: si SAP no responde, la pantalla muestra el error en vez de quedarse cargando
+const LIMITE = () => AbortSignal.timeout(40_000);
+const mensaje = (e: unknown, porDefecto: string) =>
+    e instanceof Error && e.name === 'TimeoutError' ? 'SAP no respondió a tiempo, intente de nuevo' : (e instanceof Error && e.message) || porDefecto;
 
 const MARCA = 'App Manufactura';
 const COD = /^[\w\-. /]{1,50}$/;
@@ -30,7 +36,7 @@ async function usuario(request: Request) {
 }
 
 async function getJson(ruta: string) {
-    const r = await fetchSAP(`${sapBaseUrl()}${ruta}`, { method: 'GET', headers: { Prefer: 'odata.maxpagesize=500' } as any, cache: 'no-store' });
+    const r = await fetchSAP(`${sapBaseUrl()}${ruta}`, { method: 'GET', headers: { Prefer: 'odata.maxpagesize=500' } as any, cache: 'no-store', signal: LIMITE() });
     if (!r.ok) throw new Error(`SAP respondió ${r.status}: ${(await r.text()).slice(0, 200)}`);
     return r.json();
 }
@@ -96,11 +102,11 @@ export async function GET(request: Request) {
         if (accion === 'maestros') {
             // Cada maestro por separado: si uno falla, los demás igual llegan (la pantalla muestra el error del que falte)
             const errores: string[] = []
-            const intentar = async <T,>(nombre: string, f: () => Promise<T>, vacio: T) => { try { return await f() } catch (e: any) { errores.push(`${nombre}: ${e.message}`); return vacio } }
+            const intentar = async <T,>(nombre: string, f: () => Promise<T>, vacio: T) => { try { return await f() } catch (e: any) { errores.push(`${nombre}: ${mensaje(e, 'error')}`); return vacio } }
             const series = await intentar('series', async () => {
-                const r = await fetchSAP(`${sapBaseUrl()}/SeriesService_GetDocumentSeries`, { method: 'POST', cache: 'no-store', body: JSON.stringify({ DocumentTypeParams: { Document: '1250000001' } }) })
+                const r = await fetchSAP(`${sapBaseUrl()}/SeriesService_GetDocumentSeries`, { method: 'POST', cache: 'no-store', signal: LIMITE(), body: JSON.stringify({ DocumentTypeParams: { Document: '1250000001' } }) })
                 if (!r.ok) throw new Error(await errorSap(r))
-                const def = await fetchSAP(`${sapBaseUrl()}/SeriesService_GetDefaultSeries`, { method: 'POST', cache: 'no-store', body: JSON.stringify({ DocumentTypeParams: { Document: '1250000001' } }) })
+                const def = await fetchSAP(`${sapBaseUrl()}/SeriesService_GetDefaultSeries`, { method: 'POST', cache: 'no-store', signal: LIMITE(), body: JSON.stringify({ DocumentTypeParams: { Document: '1250000001' } }) })
                 const porDefecto = def.ok ? (await def.json()).Series : null
                 return ((await r.json()).value || [])
                     .filter((x: any) => x.Locked !== 'tYES')
@@ -127,7 +133,7 @@ export async function GET(request: Request) {
         if (accion === 'socio') {
             const codigo = (p.get('codigo') || '').trim()
             if (!COD.test(codigo)) return NextResponse.json({ error: 'Socio inválido' }, { status: 400 })
-            const r = await fetchSAP(`${sapBaseUrl()}/BusinessPartners('${encodeURIComponent(esc(codigo))}')?$select=CardCode,CardName,ContactPerson,ShipToDefault,PriceListNum,ContactEmployees,BPAddresses`, { method: 'GET', cache: 'no-store' })
+            const r = await fetchSAP(`${sapBaseUrl()}/BusinessPartners('${encodeURIComponent(esc(codigo))}')?$select=CardCode,CardName,ContactPerson,ShipToDefault,PriceListNum,ContactEmployees,BPAddresses`, { method: 'GET', cache: 'no-store', signal: LIMITE() })
             if (r.status === 404) return NextResponse.json({ error: `El socio ${codigo} no existe en SAP` }, { status: 404 })
             if (!r.ok) throw new Error(await errorSap(r))
             const x = await r.json()
@@ -142,7 +148,7 @@ export async function GET(request: Request) {
         }
         return NextResponse.json({ error: 'Acción no reconocida' }, { status: 400 });
     } catch (e: any) {
-        return NextResponse.json({ error: e?.message || 'Error consultando SAP' }, { status: 500 });
+        return NextResponse.json({ error: mensaje(e, 'Error consultando SAP') }, { status: 500 });
     }
 }
 
@@ -212,6 +218,6 @@ export async function POST(request: Request) {
         const doc = await r.json();
         return NextResponse.json({ docNum: doc.DocNum, docEntry: doc.DocEntry });
     } catch (e: any) {
-        return NextResponse.json({ error: e?.message || 'Error creando la solicitud en SAP' }, { status: 500 });
+        return NextResponse.json({ error: mensaje(e, 'Error creando la solicitud en SAP') }, { status: 500 });
     }
 }
