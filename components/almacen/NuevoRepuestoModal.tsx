@@ -5,6 +5,7 @@
 // como primer movimiento del histórico.
 
 import React, { useEffect, useState } from 'react'
+import { avisarMovimientoRepuesto } from '@/lib/mantenimiento/avisoRepuesto'
 import { createPortal } from 'react-dom'
 import { Camera, ImagePlus, Loader2, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
@@ -100,11 +101,15 @@ export default function NuevoRepuestoModal({ siguienteId, usuario, onClose, onCr
             const { error: e } = await supabase.from('mantenimiento_repuestos').insert(fila)
             if (e) throw new Error(/row-level security|permission/i.test(e.message) ? 'No tiene permiso para crear repuestos: ejecute mantenimiento_repuestos_crear.sql en Supabase.' : e.message)
             // Stock inicial como primer movimiento del histórico
-            if (stock > 0) await supabase.from('mantenimiento_repuestos_movimientos').insert({
-                repuesto_id: nuevoId, descripcion: fila.Descripcion, maquina: fila.Maquina || null, sku: fila['Sku/Modelo'] || null,
-                stock_anterior: 0, stock_nuevo: stock, tipo: 'entrada', referencia: 'Stock inicial al crear el repuesto',
-                usuario_nombre: usuario.nombre, usuario_email: usuario.email,
-            })
+            if (stock > 0) {
+                const movInicial = {
+                    repuesto_id: nuevoId, descripcion: fila.Descripcion, maquina: fila.Maquina || null, sku: fila['Sku/Modelo'] || null,
+                    stock_anterior: 0, stock_nuevo: stock, tipo: 'entrada', referencia: 'Stock inicial al crear el repuesto',
+                    usuario_nombre: usuario.nombre, usuario_email: usuario.email,
+                }
+                await supabase.from('mantenimiento_repuestos_movimientos').insert(movInicial)
+                avisarMovimientoRepuesto(movInicial)
+            }
             onCreado(fila)
         } catch (e: any) {
             setError(e?.message || String(e))

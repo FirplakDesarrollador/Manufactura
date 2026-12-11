@@ -88,11 +88,14 @@ export type ResultadoGeneracion = {
   asignadasSinHorario: number;
   sinAsignar: number;
   planesActualizadosContador: number;
+  /** Órdenes sin técnico (Pendientes por Asignar) repartidas en esta corrida */
+  reasignadasDelPool?: number;
   rangoCodigos: string;
   error?: string;
 };
 
-export async function generarPreventivos(supabase: SupabaseClient, ahora: Date = new Date()): Promise<ResultadoGeneracion> {
+/** soloRepartir: no genera órdenes nuevas ni toca contadores; solo reparte las de Pendientes por Asignar (botón "Repartir pendientes") */
+export async function generarPreventivos(supabase: SupabaseClient, ahora: Date = new Date(), opciones: { soloRepartir?: boolean } = {}): Promise<ResultadoGeneracion> {
   const hoy = fechaColombia(ahora);
   const ventana = await leerVentanaDias(supabase);
   const margen = await leerMargenSobrecarga(supabase);
@@ -211,7 +214,7 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
   // Prioridad: primero los planes de menor frecuencia (diarios, cada 2, cada 3 días…), así toman la capacidad de los
   // técnicos antes que los semanales y mensuales
   const enPrioridad = [...planes].sort((a, b) => ordenPrioridad(a.frecuencia_dias, b.frecuencia_dias) || a.id - b.id);
-  for (const p of enPrioridad) {
+  for (const p of (opciones.soloRepartir ? [] : enPrioridad)) {
     const freq = Math.max(1, Number(p.frecuencia_dias) || 1);
     const refActual = Math.min(freq, Math.max(0, Number(p.ref_frecuencia || 0)));
     const ultima = ultimaProgramada.get(p.id) || null;
@@ -306,8 +309,59 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
     ));
   }
 
+  // 10. Reparto diario de "Pendientes por Asignar" (10/12/2026): las órdenes preventivas abiertas SIN técnico (de días
+  // anteriores o de la ventana) se vuelven a ofrecer a los técnicos que ese día tienen turno y capacidad libre, con
+  // las mismas reglas (ejecutor → planta → turno NP/PR → carga). Las atrasadas que se asignan pasan a HOY (la fecha
+  // ideal no cambia: el calendario del plan sigue igual). Si nadie tiene tiempo, siguen en el pool hasta mañana.
+  // No toca órdenes que ya tienen técnico ni los "sin horario" (jefe / coordinadora).
+  let reasignadas = 0;
+  try {
+    const sinTecnico = await traerTodo<{ id: number; id_plan_preventivo: number | null; planta: string | null; turno: string | null; duracion_estimada_min: number | null; fecha_programada: string | null }>(
+      () => supabase.from('mantenimiento_ordenes')
+        .select('id, id_plan_preventivo, planta, turno, duracion_estimada_min, fecha_programada')
+        .is('id_tecnico', null).not('id_plan_preventivo', 'is', null)
+        .not('estado', 'in', '("Completado","Resuelta","No ejecutada","Cancelada")')
+        .lte('fecha_programada', fin + 'T23:59:59').order('id', { ascending: true })
+    );
+    const planPorId = new Map<number, any>(planes.map((p: any) => [p.id, p]));
+    const pendientes = sinTecnico
+      .filter(o => o.id_plan_preventivo != null && planPorId.has(o.id_plan_preventivo))
+      .sort((a, b) =>
+        ordenPrioridad(planPorId.get(a.id_plan_preventivo!).frecuencia_dias, planPorId.get(b.id_plan_preventivo!).frecuencia_dias)
+        || String(a.fecha_programada || '').localeCompare(String(b.fecha_programada || '')) || a.id - b.id);
+    for (const o of pendientes) {
+      const p = planPorId.get(o.id_plan_preventivo!);
+      const original = String(o.fecha_programada || '').slice(0, 10);
+      const horas = (Number(o.duracion_estimada_min) || Number(p.duracion_minutos) || 60) / 60;
+      const turno = p.tipo_intervencion || p.turno_requerido || o.turno;
+      const sol = { ejecutor: p.ejecutor, plantas: plantasDeTexto(o.planta || plantaDeMaquina(p) || p.planta || 'MS', catalogo), turno, horas };
+      // Atrasadas (o sin fecha): primer día con espacio desde HOY hasta el fin de la ventana (11/12/2026: antes solo
+      // se probaba hoy y, con hoy lleno, nunca se ofrecían a los técnicos con huecos en los días siguientes).
+      // Las de la ventana se quedan en su fecha.
+      const candidatos = !original || original < hoy ? diasVentana : [original];
+      let dia = '', tec: TecnicoAsignable | undefined, carga: CargaPorTecnico = {};
+      for (const d of candidatos) {
+        const cargaD = cargaPorDia[d] || (cargaPorDia[d] = {});
+        const tecnicosDia = tecnicosPorDia[d] || tecnicos;
+        const asig = elegirTecnico(sol, tecnicosDia, cargaD, margen);
+        if (!asig.id || asig.motivo !== 'disponible') continue;
+        tec = tecnicosDia.find(t => t.id === asig.id);
+        if (tec) { dia = d; carga = cargaD; break; }
+      }
+      if (!tec) continue;
+      const cambios: Record<string, unknown> = { id_tecnico: tec.id, tecnico_nombre: tec.nombre };
+      if (dia !== original) { cambios.fecha_programada = dia; cambios.fecha_apertura = `${dia}T08:00:00-05:00`; }
+      // .is('id_tecnico', null): si alguien la asignó a mano mientras tanto, no se pisa
+      const { data: ok, error } = await supabase.from('mantenimiento_ordenes').update(cambios).eq('id', o.id).is('id_tecnico', null).select('id');
+      if (!error && ok?.length) { sumarCarga(carga, tec.id, horas, turno); reasignadas++; }
+    }
+  } catch (e) {
+    console.error('Reparto de Pendientes por Asignar:', e);
+  }
+
   return {
     success: fallidos.size === 0,
+    reasignadasDelPool: reasignadas,
     fechaGeneracion: hoy,
     fechaProgramada: `${sumarDias(hoy, 0)} a ${fin} (${ventana} días)`,
     ordenesGeneradas: insertadas,
