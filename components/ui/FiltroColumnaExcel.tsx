@@ -9,6 +9,10 @@ import { ArrowDown, ArrowDownAZ, ArrowUp, ArrowUpAZ, Filter, X } from 'lucide-re
 
 export type Orden = { col: string; dir: 'asc' | 'desc' } | null
 
+/** Selección "ninguno" (al quitar "(Seleccionar todo)"): un valor que ninguna fila tiene, así la tabla queda vacía
+ *  hasta marcar los valores que se quieren ver, como en Excel. Sin valores = todos. */
+export const NINGUNO = '\u0000ninguno'
+
 export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, onSeleccion, orden, onOrden, alinear = 'left', ayuda }: {
     col: string
     titulo: string
@@ -40,10 +44,11 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
     const visibles = useMemo(() => valores.filter(v => v.valor.toLowerCase().includes(q.trim().toLowerCase())), [valores, q])
     const marcado = (v: string) => !activo || seleccion.includes(v)
     const alternar = (v: string) => {
-        const base = activo ? seleccion : valores.map(x => x.valor)
+        const base = activo ? seleccion.filter(x => x !== NINGUNO) : valores.map(x => x.valor)
         const next = base.includes(v) ? base.filter(x => x !== v) : [...base, v]
-        onSeleccion(next.length === valores.length ? [] : next)
+        onSeleccion(next.length === valores.length ? [] : next.length ? next : [NINGUNO])
     }
+    const ninguno = activo && seleccion.every(x => x === NINGUNO)
 
     const abrir = () => {
         const r = btn.current?.getBoundingClientRect()
@@ -83,7 +88,8 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
                         </button>
                     ) : (
                         <label className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 cursor-pointer font-bold">
-                            <input type="checkbox" className="accent-[#324354]" checked={!activo} onChange={() => onSeleccion([])} /> (Seleccionar todo)
+                            <input type="checkbox" className="accent-[#324354]" checked={!activo} ref={el => { if (el) el.indeterminate = activo && !ninguno }}
+                                onChange={() => onSeleccion(activo ? [] : [NINGUNO])} /> (Seleccionar todo)
                         </label>
                     )}
                     <div className="max-h-56 overflow-y-auto">

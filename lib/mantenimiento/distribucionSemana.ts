@@ -82,6 +82,8 @@ export type DistribucionDia = {
   /** true: la semana no tiene turnos propios y se usaron los de la semana actual */
   provisional: boolean;
   res: Record<number, { modalidad: Modalidad; pct: number | null }>;
+  /** Día sin horario de ninguna planta (domingo): solo trabajan los técnicos con turno anotado ese día (12/12/2026) */
+  conTurno?: number[];
 };
 
 /**
@@ -97,7 +99,11 @@ export function distribucionDia(datos: DatosSemanas, fecha: string, tecnicos: { 
   const res: DistribucionDia['res'] = {};
   const propias = tieneTurnos(datos.turnos[semana]);
   const filas = propias ? datos.turnos[semana] : (datos.turnos[datos.semanaActual] || []);
-  if (!hp.some(d => d[idx] != null)) return { listo: false, provisional: !propias, res };
+  if (!hp.some(d => d[idx] != null)) {
+    // Ninguna planta trabaja (domingo): no se calcula modalidad, pero solo cuentan quienes tienen turno ese día
+    const conTurno = filas.filter(f => !datos.ocultos.has(f.tecnico_id) && !!f.dias?.[idx]).map(f => f.tecnico_id);
+    return { listo: false, provisional: !propias, res, conTurno };
+  }
   const sig = plantas.map(p => diasPlanta(datos, semanaSig, p));
   filas.forEach(f => {
     if (datos.ocultos.has(f.tecnico_id)) return;

@@ -2,10 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Factory, Loader2, Plus } from 'lucide-react';
+import { AlertTriangle, Factory, Loader2, Plus, Wrench } from 'lucide-react';
 import Header from '@/components/opt-sistemica/Header';
 import CarruselPestanas from '@/components/ui/CarruselPestanas';
 import EsquemaPlanta from '@/components/esquema-personal/EsquemaPlanta';
+import TurnosMantenimientoVista from '@/components/esquema-personal/TurnosMantenimientoVista';
 import { supabase } from '@/lib/supabase';
 import { Empleado, PlantaEsquema, cargarEmpleadosActivos, cargarPlantas, crearEstructura, puedeEditarEsquema } from '@/lib/esquema-personal';
 
@@ -14,8 +15,11 @@ const PLANTAS_PRODUCCION = [
     { codigo: 'MS', nombre: 'Mármol Sintético', planta_th: 'Marmol sintetico, Marmol (Calidad)' },
     { codigo: 'FV', nombre: 'Fibra de Vidrio', planta_th: 'Fibra de vidrio, Fibra (Calidad)' },
     { codigo: 'RTM', nombre: 'RTM / Quarzstone', planta_th: null },
-    { codigo: 'MBL', nombre: 'Muebles', planta_th: 'Muebles, Muebles (Calidad)' },
-    { codigo: 'CEFI', nombre: 'CEFI', planta_th: 'Cefi' }
+    // 11/12/2026: Muebles y CEFI van en un solo esquema (se rota personal entre las dos): Muebles arriba, CEFI abajo
+    { codigo: 'MBL', nombre: 'Muebles + CEFI', planta_th: 'Muebles, Muebles (Calidad), Cefi' },
+    // 11/12/2026: estructura pendiente (la define el usuario)
+    { codigo: 'CALIDAD', nombre: 'Calidad', planta_th: null },
+    { codigo: 'RMOLD', nombre: 'Reparación Moldes', planta_th: null }
 ];
 
 // Esquema de personal: reúne los esquemas de las plantas. El personal activo viene de Talento Humano.
@@ -28,6 +32,9 @@ export default function EsquemaPersonalPage() {
     const [error, setError] = useState<string | null>(null);
     const [cargando, setCargando] = useState(true);
     const [empleados, setEmpleados] = useState<Empleado[]>([]);
+    // Pestaña fija de Turnos de Mantenimiento (solo consulta), aparte de las plantas
+    const [verMtto, setVerMtto] = useState(false);
+    useEffect(() => { if (new URLSearchParams(window.location.search).get('planta') === 'MTTO') setVerMtto(true); }, []);
     const [errorEmpleados, setErrorEmpleados] = useState<string | null>(null);
 
     useEffect(() => {
@@ -73,10 +80,10 @@ export default function EsquemaPersonalPage() {
         })();
     }, [editor, cargando, error, plantas, email, leerPlantas]);
 
-    const elegir = (p: PlantaEsquema) => {
-        setPlantaId(p.id);
+    const elegir = (p: PlantaEsquema | 'MTTO') => {
+        if (p === 'MTTO') setVerMtto(true); else { setVerMtto(false); setPlantaId(p.id); }
         const url = new URL(window.location.href);
-        url.searchParams.set('planta', p.codigo);
+        url.searchParams.set('planta', p === 'MTTO' ? 'MTTO' : p.codigo);
         window.history.replaceState(null, '', url.toString());
     };
 
@@ -109,10 +116,14 @@ export default function EsquemaPersonalPage() {
                 <CarruselPestanas className="max-w-[1800px] mx-auto">
                     {plantas.map(p => (
                         <button key={p.id} onClick={() => elegir(p)} title={p.nombre}
-                            className={`flex items-center gap-1.5 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg transition duration-200 whitespace-nowrap shrink-0 ${p.id === plantaId ? 'bg-[#324354] text-white' : 'text-[#324354] hover:bg-slate-100'}`}>
+                            className={`flex items-center gap-1.5 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg transition duration-200 whitespace-nowrap shrink-0 ${!verMtto && p.id === plantaId ? 'bg-[#324354] text-white' : 'text-[#324354] hover:bg-slate-100'}`}>
                             <Factory className="w-3.5 h-3.5" /> {p.codigo}
                         </button>
                     ))}
+                    <button onClick={() => elegir('MTTO')} title="Turnos de Mantenimiento (solo consulta)"
+                        className={`flex items-center gap-1.5 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg transition duration-200 whitespace-nowrap shrink-0 ${verMtto ? 'bg-[#324354] text-white' : 'text-[#324354] hover:bg-slate-100'}`}>
+                        <Wrench className="w-3.5 h-3.5" /> MTTO
+                    </button>
                     {editor && !error && (
                         <button onClick={nuevaPlanta} className="flex items-center gap-1 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg text-slate-500 hover:bg-slate-100 border border-dashed border-slate-300 whitespace-nowrap shrink-0">
                             <Plus className="w-3.5 h-3.5" /> Planta
@@ -122,7 +133,9 @@ export default function EsquemaPersonalPage() {
             </div>
 
             <main className="flex-1">
-                {cargando ? (
+                {verMtto ? (
+                    <TurnosMantenimientoVista />
+                ) : cargando ? (
                     <div className="py-20 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>
                 ) : error ? (
                     <p className="m-4 max-w-3xl mx-auto text-sm font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /> {error}</p>

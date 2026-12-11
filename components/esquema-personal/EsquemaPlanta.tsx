@@ -525,7 +525,10 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                             <>
                                                 {/* Encabezado: Turno 1, 2, 3… (el nombre interno queda en el título) y el horario resaltado */}
                                                 <span className="block text-[13px] font-black uppercase leading-tight" title={t.nombre}>Turno {numTurno(t)} <span className="font-bold text-[#324354]/70 normal-case">· {conteoTurno(t)}</span></span>
-                                                <span className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{t.horario || 'Sin horario'}</span>
+                                                {/* Si el horario cambia por sección (ej. "MBL … · CEFI …"), cada parte va en su renglón */}
+                                                {(t.horario || 'Sin horario').split(' · ').map((h, k) => (
+                                                    <span key={k} className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{h}</span>
+                                                ))}
                                             </>
                                         )}
                                     </th>
