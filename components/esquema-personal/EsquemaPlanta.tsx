@@ -429,7 +429,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     };
 
     return (
-        <div className="max-w-[1800px] mx-auto w-full px-3 sm:px-4 py-3 grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-3 print:block print:p-0 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
+        <div className="max-w-[1800px] mx-auto w-full px-3 sm:px-4 py-3 grid grid-cols-1 gap-3 print:block print:p-0 [print-color-adjust:exact] [-webkit-print-color-adjust:exact]">
             <div className="min-w-0 space-y-2">
                 {/* Encabezado y resumen */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3 print:border-0 print:p-0">
@@ -623,8 +623,8 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                 )}
             </div>
 
-            {/* Panel lateral */}
-            <aside className="space-y-3 print:hidden">
+            {/* Paneles debajo del esquema (novedades, sin ubicar, revisar y últimos cambios) */}
+            <aside className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 items-start print:hidden">
 
                 {/* Personal con novedades */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3">
