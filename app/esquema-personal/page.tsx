@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, Factory, Loader2, Plus } from 'lucide-react';
 import Header from '@/components/opt-sistemica/Header';
@@ -8,6 +8,15 @@ import CarruselPestanas from '@/components/ui/CarruselPestanas';
 import EsquemaPlanta from '@/components/esquema-personal/EsquemaPlanta';
 import { supabase } from '@/lib/supabase';
 import { Empleado, PlantaEsquema, cargarEmpleadosActivos, cargarPlantas, crearEstructura, puedeEditarEsquema } from '@/lib/esquema-personal';
+
+// Plantas de producción que siempre deben tener esquema (se crean vacías si faltan; la estructura se arma con "Excel")
+const PLANTAS_PRODUCCION = [
+    { codigo: 'MS', nombre: 'Mármol Sintético', planta_th: 'Marmol sintetico, Marmol (Calidad)' },
+    { codigo: 'FV', nombre: 'Fibra de Vidrio', planta_th: 'Fibra de vidrio, Fibra (Calidad)' },
+    { codigo: 'RTM', nombre: 'RTM / Quarzstone', planta_th: null },
+    { codigo: 'MBL', nombre: 'Muebles', planta_th: 'Muebles, Muebles (Calidad)' },
+    { codigo: 'CEFI', nombre: 'CEFI', planta_th: 'Cefi' }
+];
 
 // Esquema de personal: reúne los esquemas de las plantas. El personal activo viene de Talento Humano.
 export default function EsquemaPersonalPage() {
@@ -46,6 +55,23 @@ export default function EsquemaPersonalPage() {
     }, []);
 
     useEffect(() => { leerPlantas(); }, [leerPlantas]);
+
+    // Un editor crea las plantas de producción que falten (una sola vez por visita)
+    const plantasRevisadas = useRef(false);
+    useEffect(() => {
+        if (!editor || cargando || error || plantasRevisadas.current) return;
+        plantasRevisadas.current = true;
+        const faltan = PLANTAS_PRODUCCION.filter(p => !plantas.some(x => x.codigo === p.codigo));
+        if (!faltan.length) return;
+        (async () => {
+            let orden = Math.max(0, ...plantas.map(p => p.orden));
+            for (const p of faltan) {
+                try { await crearEstructura(null, 'esquema_plantas', { ...p, orden: ++orden }, email); }
+                catch { /* sin permiso de escritura: se puede crear con + Planta */ }
+            }
+            await leerPlantas();
+        })();
+    }, [editor, cargando, error, plantas, email, leerPlantas]);
 
     const elegir = (p: PlantaEsquema) => {
         setPlantaId(p.id);
