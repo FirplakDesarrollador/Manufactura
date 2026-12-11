@@ -28,7 +28,15 @@ export interface Asignacion {
     estado: EstadoCelda;
     nuevo: boolean;
     novedad: string | null;
+    marca?: MarcaCelda | null;    // color para resaltar a la persona
 }
+// Colores para resaltar personal: amarillo = en entrenamiento, rojo = con novedad, verde = temporal o se moverá
+export type MarcaCelda = 'entrenamiento' | 'novedad' | 'temporal';
+export const MARCAS: { id: MarcaCelda; nombre: string; color: string; borde: string }[] = [
+    { id: 'entrenamiento', nombre: 'En entrenamiento', color: '#FBF0B5', borde: '#deb841' },
+    { id: 'novedad', nombre: 'Con novedad', color: '#F6CACA', borde: '#d14747' },
+    { id: 'temporal', nombre: 'Temporal / se moverá', color: '#CFEAD5', borde: '#59a96a' }
+];
 export interface Novedad { id: number; planta_id: number; empleado_id: number; observacion: string | null; cuenta_fte: boolean }
 export interface Movimiento { id: number; accion: string; detalle: string | null; usuario_email: string | null; created_at: string }
 export interface Empleado { id: number; nombre: string; cargo: string | null; planta: string | null; activo: boolean }
@@ -103,13 +111,12 @@ export async function cargarEsquema(plantaId: number): Promise<Esquema> {
     const puestos = pue.data || [];
     let asignaciones: Asignacion[] = [];
     if (puestos.length) {
-        const { data, error } = await supabase
-            .from('esquema_asignaciones')
-            .select('id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad')
-            .in('puesto_id', puestos.map(p => p.id))
-            .eq('activo', true);
-        if (error) throw errorDe(error);
-        asignaciones = data || [];
+        // Con la columna "marca" (color); si aún no existe en la base, se lee sin ella
+        const leer = (columnas: string) => supabase.from('esquema_asignaciones').select(columnas).in('puesto_id', puestos.map(p => p.id)).eq('activo', true);
+        let r = await leer('id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad, marca');
+        if (r.error && /marca/.test(r.error.message)) r = await leer('id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad');
+        if (r.error) throw errorDe(r.error);
+        asignaciones = (r.data || []) as unknown as Asignacion[];
     }
     return { secciones: sec.data || [], turnos: tur.data || [], puestos, asignaciones, novedades: nov.data || [], historial: his.data || [] };
 }
@@ -172,6 +179,17 @@ export interface ContenidoCelda {
     estado: EstadoCelda;
     nuevo: boolean;
     novedad: string;
+    marca?: MarcaCelda | null;
+}
+
+// Cambia el color con que se resalta a la persona en su celda
+export async function guardarMarca(plantaId: number, a: Asignacion, marca: MarcaCelda | null, detalle: string, email?: string) {
+    const { error } = await supabase.from('esquema_asignaciones').update({ marca, updated_at: ahora(), usuario_email: email || null }).eq('id', a.id);
+    if (error) {
+        if (/marca/.test(error.message)) throw new Error('Falta ejecutar esquema_marca_color.sql en Supabase (colores del esquema).');
+        throw errorDe(error);
+    }
+    await registrar(plantaId, 'celda', detalle, email);
 }
 
 // Reemplaza lo que haya en la celda (puesto × turno). contenido null = dejar la celda vacía
@@ -195,7 +213,8 @@ export async function moverCelda(plantaId: number, origen: { a: Asignacion; pues
         empleado: a.estado === 'ocupado' && a.empleado_id != null ? { id: a.empleado_id, nombre: '' } : null,
         estado: a.estado,
         nuevo: a.nuevo,
-        novedad: a.novedad || ''
+        novedad: a.novedad || '',
+        marca: a.marca ?? null
     });
     const detalle = `${origen.nombre}: ${origen.puesto.nombre} · ${origen.turno.nombre} → ${destino.puesto.nombre} · ${destino.turno.nombre}${destino.a ? ` (intercambio con ${destino.nombre})` : ''}`;
     // Primero se liberan las dos celdas para no chocar con la regla de una asignación por celda
@@ -216,7 +235,9 @@ function celdaInsert(c: ContenidoCelda, puestoId: number, turnoId: number) {
         empleado_id: c.estado === 'ocupado' ? c.empleado?.id ?? null : null,
         estado: c.estado,
         nuevo: c.estado === 'ocupado' && c.nuevo,
-        novedad: c.estado === 'ocupado' ? limpiarNombre(c.novedad) || null : null
+        novedad: c.estado === 'ocupado' ? limpiarNombre(c.novedad) || null : null,
+        // El color solo se envía si hay (así funciona aunque la columna aún no exista)
+        ...(c.estado === 'ocupado' && c.marca ? { marca: c.marca } : {})
     };
 }
 
@@ -259,4 +280,50 @@ export async function intercambiarOrden(tabla: TablaEstructura, a: { id: number;
     const r1 = await supabase.from(tabla).update({ orden: ordenA }).eq('id', a.id);
     const r2 = await supabase.from(tabla).update({ orden: a.orden }).eq('id', b.id);
     if (r1.error || r2.error) throw errorDe(r1.error || r2.error);
+}
+
+// ---------------------------------------------------------------------------
+// Personas en otras plantas: al ubicar a alguien que ya está en el esquema de otra planta, se mueve (no se duplica)
+// ---------------------------------------------------------------------------
+
+export interface UbicacionOtraPlanta { tipo: 'celda' | 'novedad'; id: number; plantaId: number; planta: string; donde: string }
+
+export async function ubicacionesEnOtrasPlantas(empleadoId: number, plantaId: number): Promise<UbicacionOtraPlanta[]> {
+    const [asig, nov] = await Promise.all([
+        supabase.from('esquema_asignaciones')
+            .select('id, puesto:esquema_puestos!inner(nombre, planta_id, activo, planta:esquema_plantas(codigo)), turno:esquema_turnos(nombre)')
+            .eq('empleado_id', empleadoId).eq('activo', true),
+        supabase.from('esquema_novedades').select('id, planta_id, observacion, planta:esquema_plantas(codigo)')
+            .eq('empleado_id', empleadoId).eq('activo', true).neq('planta_id', plantaId)
+    ]);
+    if (asig.error) throw errorDe(asig.error);
+    if (nov.error) throw errorDe(nov.error);
+    const uno = <T,>(x: T | T[] | null | undefined) => (Array.isArray(x) ? x[0] : x);
+    const r: UbicacionOtraPlanta[] = [];
+    for (const a of (asig.data || []) as Record<string, unknown>[]) {
+        const p = uno(a.puesto as { nombre: string; planta_id: number; activo: boolean; planta: { codigo: string } | { codigo: string }[] });
+        if (!p || !p.activo || p.planta_id === plantaId) continue;
+        const t = uno(a.turno as { nombre: string } | { nombre: string }[]);
+        r.push({ tipo: 'celda', id: a.id as number, plantaId: p.planta_id, planta: uno(p.planta)?.codigo || '', donde: `${p.nombre}${t ? ` · ${t.nombre}` : ''}` });
+    }
+    for (const n of (nov.data || []) as Record<string, unknown>[]) {
+        const pl = uno(n.planta as { codigo: string } | { codigo: string }[]);
+        r.push({ tipo: 'novedad', id: n.id as number, plantaId: n.planta_id as number, planta: pl?.codigo || '', donde: `Novedades${n.observacion ? ` (${n.observacion})` : ''}` });
+    }
+    return r;
+}
+
+// Deja libres sus celdas / novedades en las otras plantas (activo = false) y lo anota en el historial de cada una
+export async function liberarEnOtrasPlantas(ubicaciones: UbicacionOtraPlanta[], nombre: string, plantaDestino: string, email?: string) {
+    const celdas = ubicaciones.filter(u => u.tipo === 'celda').map(u => u.id);
+    const novedades = ubicaciones.filter(u => u.tipo === 'novedad').map(u => u.id);
+    if (celdas.length) {
+        const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: ahora(), usuario_email: email || null }).in('id', celdas);
+        if (error) throw errorDe(error);
+    }
+    if (novedades.length) {
+        const { error } = await supabase.from('esquema_novedades').update({ activo: false, updated_at: ahora(), usuario_email: email || null }).in('id', novedades);
+        if (error) throw errorDe(error);
+    }
+    for (const u of ubicaciones) await registrar(u.plantaId, 'traslado', `${nombre} pasó a ${plantaDestino} (estaba en ${u.donde})`, email);
 }

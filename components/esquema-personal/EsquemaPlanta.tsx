@@ -1,16 +1,17 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, History, Loader2, Pencil, Plus, Printer,
-    RefreshCw, Search, Star, Trash2, UserPlus, Users
+    AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ClipboardPaste, History, Loader2, Pencil, Plus, Printer,
+    Maximize2, RefreshCw, Search, Star, Trash2, UserPlus, Users, ZoomIn, ZoomOut
 } from 'lucide-react';
 import EditorCelda, { BuscadorPersona } from './EditorCelda';
 import MenuCelda from './MenuCelda';
+import PegarExcelModal from './PegarExcelModal';
 import {
     Asignacion, ContenidoCelda, Empleado, Esquema, Novedad, PlantaEsquema, Puesto, Seccion, Turno,
     cargarEmpleadosPorId, cargarEsquema, crearEstructura, editarEstructura, guardarCelda, guardarNovedad, intercambiarOrden,
-    moverCelda, quitarNovedad, resumenEsquema
+    guardarMarca, liberarEnOtrasPlantas, MARCAS, moverCelda, quitarNovedad, resumenEsquema, ubicacionesEnOtrasPlantas
 } from '@/lib/esquema-personal';
 
 const etiqueta = 'text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1';
@@ -66,7 +67,7 @@ const COLORES_TURNO = [
 ];
 const colorTurno = (i: number) => COLORES_TURNO[(i < 0 ? 0 : i) % COLORES_TURNO.length];
 
-type Arrastre ={ tipo: 'celda'; a: Asignacion } | { tipo: 'empleado'; e: Empleado };
+type Arrastre = { tipo: 'celda'; a: Asignacion } | { tipo: 'empleado'; e: Empleado; novedad?: Novedad };
 
 export default function EsquemaPlanta({ planta, editor, email, empleados, errorEmpleados, onPlantaCambio }: {
     planta: PlantaEsquema;
@@ -89,7 +90,57 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     const [buscar, setBuscar] = useState('');
     const [arrastre, setArrastre] = useState<Arrastre | null>(null);
     const [sobre, setSobre] = useState<string | null>(null);
+    // Ubicar con clic: se toca la persona (Sin ubicar o Novedades) y luego la celda donde va
+    const [porUbicar, setPorUbicar] = useState<{ e: Empleado; novedad?: Novedad } | null>(null);
+    useEffect(() => {
+        if (!porUbicar) return;
+        const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setPorUbicar(null); };
+        window.addEventListener('keydown', esc);
+        return () => window.removeEventListener('keydown', esc);
+    }, [porUbicar]);
+    // Al arrastrar cerca del borde de la ventana la página se desplaza sola
+    useEffect(() => {
+        if (!arrastre) return;
+        const mover = (ev: DragEvent) => {
+            const m = 90;
+            if (ev.clientY < m) window.scrollBy(0, -Math.ceil((m - ev.clientY) / 3));
+            else if (ev.clientY > window.innerHeight - m) window.scrollBy(0, Math.ceil((ev.clientY - (window.innerHeight - m)) / 3));
+        };
+        window.addEventListener('dragover', mover);
+        return () => window.removeEventListener('dragover', mover);
+    }, [arrastre]);
     const [nuevaNovedad, setNuevaNovedad] = useState(false);
+    const [pegarExcel, setPegarExcel] = useState(false);
+    // Zoom de la tabla, como en Excel: al alejar se reduce todo el esquema (ancho y alto) y queda centrado.
+    // Se recuerda en este equipo. "Ver completo" calcula el zoom para que quepa entero en la pantalla.
+    const ZOOM_MIN = 0.3, ZOOM_MAX = 1.6;
+    const [zoom, setZoomEstado] = useState(1);
+    const setZoom = (z: number) => { const n = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100)); setZoomEstado(n); localStorage.setItem('esquema-zoom', String(n)); };
+    useEffect(() => { const z = Number(localStorage.getItem('esquema-zoom')); if (z >= ZOOM_MIN && z <= ZOOM_MAX) setZoomEstado(z); }, []);
+    const cambiarZoom = (d: number) => setZoom(Math.round((zoom + d) * 10) / 10);
+    const contRef = useRef<HTMLDivElement>(null);     // ancho disponible (sin zoom)
+    const tablaRef = useRef<HTMLDivElement>(null);
+    const [anchoCont, setAnchoCont] = useState(0);
+    useEffect(() => {
+        const el = contRef.current;
+        if (!el) return;
+        const ro = new ResizeObserver(() => setAnchoCont(el.clientWidth));
+        ro.observe(el);
+        setAnchoCont(el.clientWidth);
+        return () => ro.disconnect();
+    }, [esq != null]);   // la tabla existe cuando el esquema ya cargó
+    const verCompleto = () => {
+        const el = tablaRef.current;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        const altoNatural = r.height / zoom;
+        const disponible = window.innerHeight - 104;   // banner y pestañas de plantas
+        setZoom(Math.min(1, Math.floor((disponible / altoNatural) * 20) / 20));
+        requestAnimationFrame(() => { const t = tablaRef.current?.getBoundingClientRect().top ?? 0; window.scrollTo({ top: window.scrollY + t - 96, behavior: 'smooth' }); });
+    };
+    const [verNovedades, setVerNovedades] = useState(false);
+    const [verSinUbicar, setVerSinUbicar] = useState(false);   // el listado de novedades se despliega con clic
+    const [vistaTurno, setVistaTurno] = useState<number | null>(null);   // ver un solo turno (para compartirlo con su supervisor)
 
     useEffect(() => {
         let vivo = true;
@@ -179,8 +230,35 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     }, [esq]);
 
     // ---------------- Celdas ----------------
+    // Si la persona está en el esquema de otra planta, se pregunta y se pasa (allá queda libre)
+    const traerDeOtraPlanta = async (id: number, nombre: string): Promise<boolean> => {
+        let u;
+        try { u = await ubicacionesEnOtrasPlantas(id, planta.id); } catch { return true; }
+        if (!u.length) return true;
+        if (!confirm(`${nombre} está en ${u.map(x => `${x.planta}: ${x.donde}`).join(' y ')}.\n¿Pasarlo a ${planta.codigo}? Allá queda libre.`)) return false;
+        try { await liberarEnOtrasPlantas(u, nombre, planta.codigo, email); return true; }
+        catch (e) { setAviso({ ok: false, texto: (e as Error)?.message || 'No se pudo pasar de planta' }); return false; }
+    };
+
+    // Ubica a una persona (de Sin ubicar o de Novedades) en una celda
+    const colocarPersona = async (puesto: Puesto, turno: Turno, e: Empleado, novedad?: Novedad) => {
+        if (!editor) return;
+        const destino = celdas.get(clave(puesto.id, turno.id)) || null;
+        if (destino?.estado === 'ocupado' && destino.empleado_id === e.id) return;
+        if (destino?.estado === 'ocupado' && !confirm(`${puesto.nombre} · ${turno.nombre} lo ocupa ${nombreDe(destino.empleado_id)}. ¿Reemplazarlo por ${e.nombre}?`)) return;
+        if (!(await traerDeOtraPlanta(e.id, e.nombre))) return;
+        const anterior = esq?.asignaciones.find(a => a.empleado_id === e.id && a.estado === 'ocupado' && a.id !== destino?.id);
+        const pAnt = anterior && puestoPorId.get(anterior.puesto_id), tAnt = anterior && turnoPorId.get(anterior.turno_id);
+        await hacer(async () => {
+            if (anterior && pAnt && tAnt) await guardarCelda(planta.id, pAnt, tAnt, anterior, null, email, e.nombre);
+            await guardarCelda(planta.id, puesto, turno, destino, { empleado: { id: e.id, nombre: e.nombre }, estado: 'ocupado', nuevo: false, novedad: '' }, email, nombreDe(destino?.empleado_id ?? null));
+            if (novedad) await quitarNovedad(planta.id, novedad, e.nombre, email);
+        }, `${e.nombre} quedó en ${puesto.nombre} · ${turno.nombre}${novedad ? ' (salió de novedades)' : ''}.`);
+    };
+
     const guardarContenido = async (c: ContenidoCelda | null) => {
         if (!celdaAbierta) return;
+        if (c?.estado === 'ocupado' && c.empleado && !(await traerDeOtraPlanta(c.empleado.id, c.empleado.nombre))) return;
         const actual = celdas.get(clave(celdaAbierta.puesto.id, celdaAbierta.turno.id)) || null;
         const ok = await hacer(() => guardarCelda(planta.id, celdaAbierta.puesto, celdaAbierta.turno, actual, c, email, nombreDe(actual?.empleado_id ?? null)));
         if (ok) setCeldaAbierta(null);
@@ -195,6 +273,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         const nombreActual = nombreDe(actual?.empleado_id ?? null);
         if (accion.persona) {
             const per = accion.persona;
+            if (!(await traerDeOtraPlanta(per.id, per.nombre))) return;
             // Si ya está en otra celda de la planta, se mueve: su celda anterior queda vacía
             const anterior = esq?.asignaciones.find(a => a.empleado_id === per.id && a.estado === 'ocupado' && a.id !== actual?.id);
             const pAnt = anterior && puestoPorId.get(anterior.puesto_id), tAnt = anterior && turnoPorId.get(anterior.turno_id);
@@ -224,9 +303,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
             await hacer(() => moverCelda(planta.id, { a: a.a, puesto: p0, turno: t0, nombre: n0 }, { a: destino, puesto, turno, nombre: n1 }, email),
                 destino ? 'Se intercambiaron las dos celdas.' : `${n0} quedó en ${puesto.nombre} · ${turno.nombre}.`);
         } else {
-            if (destino?.estado === 'ocupado' && !confirm(`${puesto.nombre} · ${turno.nombre} lo ocupa ${nombreDe(destino.empleado_id)}. ¿Reemplazarlo por ${a.e.nombre}?`)) return;
-            await hacer(() => guardarCelda(planta.id, puesto, turno, destino, { empleado: { id: a.e.id, nombre: a.e.nombre }, estado: 'ocupado', nuevo: false, novedad: '' }, email, nombreDe(destino?.empleado_id ?? null)),
-                `${a.e.nombre} quedó en ${puesto.nombre} · ${turno.nombre}.`);
+            await colocarPersona(puesto, turno, a.e, a.novedad);
         }
     };
 
@@ -302,6 +379,12 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         return <p className="m-4 text-sm font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> {error}</p>;
     }
 
+    // Un solo turno elegido (en "Editar estructura" siempre se ven todos)
+    const elegido = esq.turnos.find(t => t.id === vistaTurno);
+    const visibles = estructura || !elegido ? esq.turnos : [elegido];
+    const numTurno = (t: Turno) => esq.turnos.indexOf(t) + 1;
+    // Al imprimir solo salen los puestos con personal en los turnos que se ven
+    const conPersonal = (p: Puesto) => visibles.some(t => celdas.get(clave(p.id, t.id))?.estado === 'ocupado');
     const colorDe = (t: Turno) => colorTurno(esq.turnos.findIndex(x => x.id === t.id));
     const conteoTurno = (t: Turno) => esq.asignaciones.filter(a => a.turno_id === t.id && a.estado === 'ocupado').length;
 
@@ -310,17 +393,13 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         const k = clave(puesto.id, turno.id);
         const a = celdas.get(k);
         const arrastrable = editor && !estructura && !!a;
-        const relleno = !a ? colorDe(turno).tinte
-            : a.estado === 'vacante' ? '#F8C9C9'
-            : a.estado === 'vacante_no_activa' ? '#E2E4E8'
-            : a.novedad ? '#FBEF8F'
-            : a.nuevo ? '#F9D29B'
-            : colorDe(turno).tinte;
+        // Recuadros sin relleno ni convenciones de color: solo se resalta el que se está editando
+        const editando = menu?.puesto.id === puesto.id && menu?.turno.id === turno.id;
         const fuera = a?.estado === 'ocupado' && a.empleado_id != null && fueraDeTh(a.empleado_id);
         const nombre = a?.estado === 'ocupado' ? nombreDe(a.empleado_id) : '';
         const titulo = [nombre, a?.nuevo && 'Nuevo', a?.novedad && `Novedad: ${a.novedad}`, fuera && a?.empleado_id != null && motivoFuera(a.empleado_id)].filter(Boolean).join(' · ');
         return (
-            <td key={turno.id} className="p-0 border-b border-r border-[#e2ded5]" style={{ background: relleno }}>
+            <td key={turno.id} className="p-0 border-b border-r" style={{ background: editando ? '#E4EAF1' : (a?.estado === 'ocupado' && a.marca ? MARCAS.find(m => m.id === a.marca)?.color : undefined) || '#FFFFFF', borderColor: colorDe(turno).base }}>
                 <div
                     draggable={arrastrable}
                     onDragStart={() => a && setArrastre({ tipo: 'celda', a })}
@@ -328,18 +407,21 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     onDragOver={e => { if (arrastre && editor) { e.preventDefault(); setSobre(k); } }}
                     onDragLeave={() => setSobre(s => (s === k ? null : s))}
                     onDrop={e => { e.preventDefault(); soltar(puesto, turno); }}
-                    onClick={e => editor && !estructura && !guardando && setMenu({ puesto, turno, rect: e.currentTarget.getBoundingClientRect() })}
+                    onClick={e => {
+                        if (!editor || estructura || guardando) return;
+                        if (porUbicar) { const p = porUbicar; setPorUbicar(null); void colocarPersona(puesto, turno, p.e, p.novedad); return; }
+                        setMenu({ puesto, turno, rect: e.currentTarget.getBoundingClientRect() });
+                    }}
                     title={titulo || undefined}
-                    className={`group h-6 px-2 flex items-center gap-1 text-[12px] leading-none whitespace-nowrap overflow-hidden
-                        ${editor && !estructura ? 'cursor-pointer hover:outline hover:outline-1 hover:outline-[#324354] hover:-outline-offset-1' : ''}
+                    className={`group h-8 px-2 flex items-center gap-1 text-[14px] leading-none whitespace-nowrap overflow-hidden
+                        ${editor && !estructura ? 'cursor-pointer hover:bg-[#F2F5F8] hover:outline hover:outline-1 hover:outline-[#324354] hover:-outline-offset-1' : ''}
+                        ${editando ? 'outline outline-2 outline-[#324354] -outline-offset-2' : ''}
                         ${sobre === k ? 'outline outline-2 outline-sky-500 -outline-offset-2' : ''} ${resaltada(a) ? 'outline outline-2 outline-[#324354] -outline-offset-2' : ''}`}>
                     {!a ? (editor && !estructura && <Plus className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 print:hidden" />)
-                        : a.estado === 'vacante' ? <span className="w-full text-center font-black text-rose-800 text-[11px] uppercase">Vacante</span>
-                        : a.estado === 'vacante_no_activa' ? <span className="w-full text-center font-bold text-slate-500 text-[11px]">Vacante no activa</span>
+                        : a.estado === 'vacante' ? <span className="w-full text-center font-black text-[#324354] text-[12px] uppercase">Vacante</span>
+                        : a.estado === 'vacante_no_activa' ? <span className="w-full text-center font-bold text-slate-500 text-[12px]">Vacante no activa</span>
                         : <>
                             <span className={`truncate font-semibold ${fuera ? 'text-rose-700 line-through' : 'text-[#324354]'}`}>{nombre}</span>
-                            {a.nuevo && <span className="font-black text-amber-800 shrink-0">(N)</span>}
-                            {a.novedad && <span className="text-yellow-800 shrink-0">⚑</span>}
                         </>}
                 </div>
             </td>
@@ -351,22 +433,43 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
             <div className="min-w-0 space-y-2">
                 {/* Encabezado y resumen */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3 print:border-0 print:p-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <div>
-                            <h2 className="text-lg font-black text-[#324354] leading-tight">{planta.nombre} <span className="text-[11px] font-black text-slate-400">{planta.codigo}</span></h2>
-                            {planta.nota && !estructura && <p className="text-xs text-slate-500">{planta.nota}</p>}
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2 print:justify-center">
+                        <div className="print:w-full">
+                            <h2 className="text-lg font-black text-[#324354] leading-tight print:text-center">{planta.nombre} <span className="text-[11px] font-black text-slate-400">{planta.codigo}</span></h2>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 print:hidden">
                             <div className="relative">
                                 <Search className="w-4 h-4 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
                                 <input value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Buscar persona…" className="border border-slate-300 rounded-lg pl-7 pr-2 py-1.5 text-sm w-44 outline-none focus:border-[#324354]" />
                             </div>
+                            {esq.turnos.length > 1 && !estructura && (
+                                <div className="flex items-center rounded-lg border border-slate-300 overflow-hidden text-xs font-black" title="Ver todos los turnos o uno solo (para imprimir o compartir)">
+                                    {[null, ...esq.turnos.map(t => t.id)].map((id, k) => (
+                                        <button key={id ?? 'todos'} type="button" onClick={() => setVistaTurno(id)} title={id == null ? 'Todos los turnos' : `Turno ${k}${esq.turnos[k - 1]?.horario ? ` · ${esq.turnos[k - 1].horario}` : ''}`}
+                                            className={`px-2.5 py-1.5 border-l first:border-l-0 border-slate-300 whitespace-nowrap ${vistaTurno === id ? 'bg-[#324354] text-white' : 'bg-white text-[#324354] hover:bg-slate-50'}`}>
+                                            {id == null ? 'Todos' : `T${k}`}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            <div className="flex items-center rounded-lg border border-slate-300 overflow-hidden text-xs font-black text-[#324354]">
+                                <button type="button" onClick={() => cambiarZoom(-0.1)} disabled={zoom <= ZOOM_MIN} title="Alejar" className="px-2 py-2 hover:bg-slate-50 disabled:opacity-30"><ZoomOut className="w-4 h-4" /></button>
+                                <button type="button" onClick={() => setZoom(1)} title="Tamaño normal" className="px-1 w-11 text-center hover:bg-slate-50">{Math.round(zoom * 100)}%</button>
+                                <button type="button" onClick={() => cambiarZoom(0.1)} disabled={zoom >= ZOOM_MAX} title="Acercar" className="px-2 py-2 hover:bg-slate-50 disabled:opacity-30"><ZoomIn className="w-4 h-4" /></button>
+                                <button type="button" onClick={verCompleto} title="Ver completo (ajustar a la pantalla)" className="px-2 py-2 border-l border-slate-300 hover:bg-slate-50"><Maximize2 className="w-4 h-4" /></button>
+                            </div>
                             <button type="button" onClick={recargar} title="Actualizar" className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50"><RefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} /></button>
-                            <button type="button" onClick={() => window.print()} className="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-black flex items-center gap-1 hover:bg-slate-50"><Printer className="w-4 h-4" /> Imprimir</button>
+                            <button type="button" onClick={() => window.print()} title="Imprimir" className="p-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"><Printer className="w-4 h-4" /></button>
+                            {editor && !estructura && (
+                                <button type="button" onClick={() => setPegarExcel(true)} title="Actualizar desde Excel (copiar y pegar)"
+                                    className="px-3 py-1.5 rounded-lg border border-[#324354] text-[#324354] text-xs font-black flex items-center gap-1 hover:bg-[#324354]/5">
+                                    <ClipboardPaste className="w-4 h-4" /> Excel
+                                </button>
+                            )}
                             {editor && (
-                                <button type="button" onClick={() => setEstructura(v => !v)}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1 ${estructura ? 'bg-[#324354] text-white' : 'border border-[#324354] text-[#324354] hover:bg-[#324354]/5'}`}>
-                                    <Pencil className="w-4 h-4" /> {estructura ? 'Terminar edición' : 'Editar estructura'}
+                                <button type="button" onClick={() => setEstructura(v => !v)} title={estructura ? 'Terminar edición' : 'Editar estructura'}
+                                    className={`rounded-lg text-xs font-black flex items-center gap-1 ${estructura ? 'px-3 py-1.5 bg-[#324354] text-white' : 'p-2 border border-[#324354] text-[#324354] hover:bg-[#324354]/5'}`}>
+                                    <Pencil className="w-4 h-4" />{estructura && ' Terminar edición'}
                                 </button>
                             )}
                         </div>
@@ -374,17 +477,13 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
 
                     {estructura ? (
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                            <div><label className={etiqueta}>Objetivo FTE</label><TextoEditable numero valor={planta.objetivo_fte == null ? '' : String(planta.objetivo_fte)} onGuardar={v => editarPlanta({ objetivo_fte: v === '' ? null : Number(v) }, `Objetivo FTE: ${planta.objetivo_fte ?? '-'} → ${v || '-'}`)} /></div>
-                            <div><label className={etiqueta}>Objetivo piezas día</label><TextoEditable numero valor={planta.objetivo_piezas == null ? '' : String(planta.objetivo_piezas)} onGuardar={v => editarPlanta({ objetivo_piezas: v === '' ? null : Math.round(Number(v)) }, `Objetivo piezas: ${planta.objetivo_piezas ?? '-'} → ${v || '-'}`)} /></div>
-                            <div className="col-span-2"><label className={etiqueta}>Nota (presupuesto, comentarios)</label><TextoEditable valor={planta.nota || ''} onGuardar={v => editarPlanta({ nota: v || null }, 'Editó la nota de la planta')} /></div>
+                            <div className="col-span-2"><label className={etiqueta}>Nota (comentarios)</label><TextoEditable valor={planta.nota || ''} onGuardar={v => editarPlanta({ nota: v || null }, 'Editó la nota de la planta')} /></div>
                             <div className="col-span-2"><label className={etiqueta}>Nombre de la planta</label><TextoEditable valor={planta.nombre} onGuardar={v => v && editarPlanta({ nombre: v }, `Nombre de la planta: ${v}`)} /></div>
                             <div className="col-span-2"><label className={etiqueta} title="Valor de la columna planta en Talento Humano">Planta en Talento Humano</label><TextoEditable valor={planta.planta_th || ''} placeholder="Ej. Marmol sintetico, Marmol (Calidad)" onGuardar={v => editarPlanta({ planta_th: v || null }, `Planta en TH: ${v || '-'}`)} /></div>
                         </div>
                     ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                            <Dato t="Objetivo FTE" v={resumen.objetivo ?? '—'} sub={planta.objetivo_piezas ? `${planta.objetivo_piezas} piezas` : undefined} />
+                        <div className="flex flex-wrap gap-1.5 print:justify-center">
                             <Dato t="Real" v={resumen.real} sub={`${resumen.enEsquema} + ${resumen.conNovedad} nov.`} />
-                            <Dato t="Diferencia" v={resumen.diferencia == null ? '—' : resumen.diferencia > 0 ? `+${resumen.diferencia}` : resumen.diferencia} tono={resumen.diferencia == null ? 'normal' : resumen.diferencia < 0 ? 'malo' : 'bueno'} />
                             <Dato t="Vacantes" v={resumen.vacantes} tono={resumen.vacantes ? 'malo' : 'normal'} />
                             <Dato t="Nuevos" v={resumen.nuevos} />
                             <Dato t="Críticos sin cubrir" v={resumen.criticosSinCubrir} tono={resumen.criticosSinCubrir ? 'malo' : 'normal'} />
@@ -395,16 +494,22 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                 {aviso && (
                     <p className={`text-xs font-bold rounded-lg px-3 py-1.5 print:hidden ${aviso.ok ? 'text-emerald-800 bg-emerald-50 border border-emerald-200' : 'text-rose-800 bg-rose-50 border border-rose-200'}`}>{aviso.texto}</p>
                 )}
+                {/* Colores con que se resalta al personal (también salen al imprimir) */}
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-600 print:justify-center">
+                    {MARCAS.map(m => <span key={m.id} className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-sm border" style={{ background: m.color, borderColor: m.borde }} />{m.nombre}</span>)}
+                </div>
                 {editor && !estructura && (
-                    <p className="text-[10px] text-slate-500 print:hidden">Clic en una celda para elegir persona o vacante · arrastre para mover · pase el mouse sobre un puesto para <b>+ agregar fila</b> o suprimir una fila vacía.</p>
+                    <p className="text-[10px] text-slate-500 print:hidden">Clic en una celda para elegir persona, vacante o color · arrastre para mover · pase el mouse sobre un puesto para <b>+ agregar fila</b> o suprimir una fila vacía.</p>
                 )}
 
-                <div className="bg-white rounded-2xl border border-[#e2ded5] overflow-x-auto print:border-0 print:overflow-visible">
-                    <table className="w-full border-separate border-spacing-0 text-sm min-w-[640px] table-fixed">
+                <div ref={contRef} className="w-full">
+                <div ref={tablaRef} className="bg-white rounded-2xl border border-[#e2ded5] overflow-x-auto mx-auto print:border-0 print:overflow-visible print:flex print:justify-center [zoom:var(--zoom-esquema)] print:[zoom:1] print:!w-auto"
+                    style={{ ['--zoom-esquema' as string]: zoom, ...(anchoCont ? { width: anchoCont } : {}) } as React.CSSProperties}>
+                    <table className={`w-full border-separate border-spacing-0 text-sm table-fixed ${visibles.length === 1 && !estructura ? 'max-w-[860px] mx-auto' : 'min-w-[640px]'}`}>
                         <thead>
                             <tr>
-                                <th className={`text-left px-2 py-1 text-[11px] font-black uppercase tracking-wider text-white sticky left-0 bg-[#324354] z-10 ${estructura ? 'w-[300px]' : 'w-[190px]'}`}>Puesto</th>
-                                {esq.turnos.map((t, i) => (
+                                <th className={`text-left px-2 py-1 text-[13px] font-black uppercase tracking-wider text-white sticky left-0 bg-[#324354] z-10 ${estructura ? 'w-[300px]' : 'w-[230px]'}`}>Puesto</th>
+                                {visibles.map((t, i) => (
                                     <th key={t.id} className="text-center px-2 py-1 align-middle text-[#324354] border-l border-white" style={{ background: colorDe(t).base }}>
                                         {estructura ? (
                                             <div className="space-y-1">
@@ -418,8 +523,9 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                             </div>
                                         ) : (
                                             <>
-                                                <span className="block text-[11px] font-black uppercase leading-tight">{t.nombre} <span className="font-bold text-[#324354]/70 normal-case">· {conteoTurno(t)}</span></span>
-                                                <span className="block text-[10px] font-medium text-[#324354]/80 leading-tight">{t.horario || 'Sin horario'}</span>
+                                                {/* Encabezado: Turno 1, 2, 3… (el nombre interno queda en el título) y el horario resaltado */}
+                                                <span className="block text-[13px] font-black uppercase leading-tight" title={t.nombre}>Turno {numTurno(t)} <span className="font-bold text-[#324354]/70 normal-case">· {conteoTurno(t)}</span></span>
+                                                <span className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{t.horario || 'Sin horario'}</span>
                                             </>
                                         )}
                                     </th>
@@ -434,8 +540,8 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         <tbody>
                             {grupos.map(({ seccion, puestos }, gi) => (
                                 <React.Fragment key={seccion?.id ?? 'sin'}>
-                                    <tr>
-                                        <td colSpan={esq.turnos.length + 1 + (estructura ? 1 : 0)} className="px-2 py-0.5 bg-[#e2ded5] text-[#324354]">
+                                    <tr className={puestos.some(conPersonal) ? '' : 'print:hidden'}>
+                                        <td colSpan={visibles.length + 1 + (estructura ? 1 : 0)} className="px-2 py-0.5 bg-[#e2ded5] text-[#324354]">
                                             {estructura && seccion ? (
                                                 <div className="flex flex-wrap items-center gap-1.5">
                                                     <div className="w-56"><TextoEditable valor={seccion.nombre} className="!text-xs" onGuardar={v => v && hacer(() => editarEstructura(planta.id, 'esquema_secciones', seccion.id, { nombre: v }, email, `Sección ${seccion.nombre} → ${v}`))} /></div>
@@ -445,12 +551,12 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                                     <button type="button" onClick={() => agregarPuesto(seccion, puestos)} className="ml-1 text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5"><Plus className="w-3.5 h-3.5" /> Puesto</button>
                                                 </div>
                                             ) : (
-                                                <span className="text-[11px] font-black uppercase tracking-wider">{seccion?.nombre || 'Sin sección'}</span>
+                                                <span className="text-[13px] font-black uppercase tracking-wider">{seccion?.nombre || 'Sin sección'}</span>
                                             )}
                                         </td>
                                     </tr>
                                     {puestos.map((p, pi) => (
-                                        <tr key={p.id} className="group/fila">
+                                        <tr key={p.id} className={`group/fila ${conPersonal(p) ? '' : 'print:hidden'}`}>
                                             <td className={`border-b border-r border-[#e2ded5] sticky left-0 bg-white z-[1] align-middle ${estructura ? 'px-2 py-1' : 'px-2 p-0'}`}>
                                                 {estructura ? (
                                                     <div className="space-y-1">
@@ -476,7 +582,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                                         </div>
                                                     </div>
                                                 ) : (
-                                                    <span className="h-6 flex items-center gap-1 text-[11px] font-bold text-slate-700 uppercase whitespace-nowrap overflow-hidden" title={p.nombre}>
+                                                    <span className="h-8 flex items-center gap-1 text-[13px] font-bold text-slate-700 uppercase whitespace-nowrap overflow-hidden" title={p.nombre}>
                                                         {p.critico && <Star className="w-3 h-3 text-[#d14747] fill-[#d14747] shrink-0" aria-label="Puesto crítico" />}
                                                         <span className="truncate">{p.nombre}</span>
                                                         {!p.cuenta_fte && <span className="text-[9px] font-black text-slate-400 shrink-0" title="No suma al personal real">· no FTE</span>}
@@ -489,17 +595,17 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                                     </span>
                                                 )}
                                             </td>
-                                            {esq.turnos.map(t => celda(p, t))}
+                                            {visibles.map(t => celda(p, t))}
                                             {estructura && <td className="border-b border-[#e2ded5]" />}
                                         </tr>
                                     ))}
                                     {estructura && !seccion && (
-                                        <tr><td colSpan={esq.turnos.length + 2} className="px-2 py-1"><button type="button" onClick={() => agregarPuesto(null, puestos)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5"><Plus className="w-3.5 h-3.5" /> Puesto</button></td></tr>
+                                        <tr><td colSpan={visibles.length + 2} className="px-2 py-1"><button type="button" onClick={() => agregarPuesto(null, puestos)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5"><Plus className="w-3.5 h-3.5" /> Puesto</button></td></tr>
                                     )}
                                 </React.Fragment>
                             ))}
                             {!esq.puestos.length && !estructura && (
-                                <tr><td colSpan={esq.turnos.length + 1} className="px-3 py-8 text-center text-sm text-slate-400">Esta planta aún no tiene puestos. {editor ? 'Use “Editar estructura” para crear secciones, turnos y puestos.' : ''}</td></tr>
+                                <tr><td colSpan={visibles.length + 1} className="px-3 py-8 text-center text-sm text-slate-400">Esta planta aún no tiene puestos. {editor ? 'Use “Editar estructura” para crear secciones, turnos y puestos.' : ''}</td></tr>
                             )}
                         </tbody>
                     </table>
@@ -515,30 +621,22 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         </div>
                     )}
                 </div>
+                </div>
             </div>
 
             {/* Panel lateral */}
-            <aside className="space-y-3 print:mt-4">
-                <div className="bg-white rounded-2xl border border-[#e2ded5] p-3">
-                    <h3 className="text-xs font-black text-[#324354] uppercase tracking-wider mb-2">Convenciones</h3>
-                    <div className="grid grid-cols-2 gap-1.5 text-[11px] font-bold text-slate-700">
-                        <span className="flex items-center gap-1.5"><span className="w-4 h-3 rounded bg-rose-100 border border-rose-300" /> Vacante</span>
-                        <span className="flex items-center gap-1.5"><span className="w-4 h-3 rounded bg-slate-200 border border-slate-300" /> Vacante no activa</span>
-                        <span className="flex items-center gap-1.5"><span className="w-4 h-3 rounded bg-amber-100 border border-amber-300" /> Nuevo (N)</span>
-                        <span className="flex items-center gap-1.5"><span className="w-4 h-3 rounded bg-yellow-100 border border-yellow-300" /> Novedad</span>
-                        <span className="flex items-center gap-1.5"><Star className="w-3.5 h-3.5 text-[#d14747] fill-[#d14747]" /> Puesto crítico</span>
-                        <span className="flex items-center gap-1.5"><span className="w-4 h-3 rounded border border-dashed border-rose-400" /> No activo en TH</span>
-                    </div>
-                </div>
+            <aside className="space-y-3 print:hidden">
 
                 {/* Personal con novedades */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3">
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                        <h3 className="text-xs font-black text-[#324354] uppercase tracking-wider">Personal con novedades ({esq.novedades.length})</h3>
-                        {editor && !nuevaNovedad && <button type="button" onClick={() => setNuevaNovedad(true)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5 print:hidden"><Plus className="w-3.5 h-3.5" /> Agregar</button>}
+                    <div className="flex items-center justify-between gap-2">
+                        <button type="button" onClick={() => setVerNovedades(v => !v)} className="flex items-center gap-1 text-xs font-black text-[#324354] uppercase tracking-wider hover:underline">
+                            <ChevronDown className={`w-4 h-4 transition-transform ${verNovedades ? '' : '-rotate-90'}`} /> Personal con novedades ({esq.novedades.length})
+                        </button>
+                        {verNovedades && editor && !nuevaNovedad && <button type="button" onClick={() => setNuevaNovedad(true)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5 print:hidden"><Plus className="w-3.5 h-3.5" /> Agregar</button>}
                     </div>
-                    {nuevaNovedad && (
-                        <div className="mb-2 p-2 rounded-xl bg-[#F6F3EE] print:hidden">
+                    {verNovedades && nuevaNovedad && (
+                        <div className="my-2 p-2 rounded-xl bg-[#F6F3EE] print:hidden">
                             <BuscadorPersona empleados={empleados} plantaTh={planta.planta_th} ubicacion={ubicacion} onElegir={async per => {
                                 const obs = prompt(`Observación para ${per.nombre} (ej. Incapacidad larga, Apoyo FV):`) ?? '';
                                 const ok = await hacer(() => guardarNovedad(planta.id, { empleado_id: per.id, observacion: obs, cuenta_fte: true }, per.nombre, email), `${per.nombre} agregado a novedades.`);
@@ -547,29 +645,38 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                             <button type="button" onClick={() => setNuevaNovedad(false)} className="mt-1 text-[11px] font-bold text-slate-500 hover:underline">Cancelar</button>
                         </div>
                     )}
-                    <div className="divide-y divide-slate-100">
+                    {verNovedades && <div className="divide-y divide-slate-100 mt-1">
                         {esq.novedades.map(n => <FilaNovedad key={n.id} n={n} nombre={nombreDe(n.empleado_id)} editor={editor} fuera={fueraDeTh(n.empleado_id)}
+                            elegida={porUbicar?.novedad?.id === n.id}
+                            onUbicar={() => { const e = personas.get(n.empleado_id) || { id: n.empleado_id, nombre: nombreDe(n.empleado_id), cargo: null, planta: null, activo: true }; setPorUbicar(p => (p?.novedad?.id === n.id ? null : { e, novedad: n })); }}
+                            onArrastrar={() => { const e = personas.get(n.empleado_id) || { id: n.empleado_id, nombre: nombreDe(n.empleado_id), cargo: null, planta: null, activo: true }; setArrastre({ tipo: 'empleado', e, novedad: n }); }}
+                            onSoltar={() => { setArrastre(null); setSobre(null); }}
                             onGuardar={c => hacer(() => guardarNovedad(planta.id, { id: n.id, empleado_id: n.empleado_id, cuenta_fte: c.cuenta_fte ?? n.cuenta_fte, observacion: c.observacion ?? n.observacion ?? '' }, nombreDe(n.empleado_id), email))}
                             onQuitar={() => confirm(`¿Quitar a ${nombreDe(n.empleado_id)} de novedades?`) && hacer(() => quitarNovedad(planta.id, n, nombreDe(n.empleado_id), email))} />)}
                         {!esq.novedades.length && <p className="text-xs text-slate-400 py-2">Sin novedades.</p>}
-                    </div>
+                    </div>}
                 </div>
 
                 {/* Activos en TH sin ubicar */}
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3 print:hidden">
-                    <h3 className="text-xs font-black text-[#324354] uppercase tracking-wider mb-1 flex items-center gap-1.5"><UserPlus className="w-4 h-4" /> Sin ubicar ({sinUbicar.length})</h3>
-                    <p className="text-[10px] text-slate-500 mb-1.5">Activos en Talento Humano ({planta.planta_th || 'sin planta TH'}) que no están en el esquema.{editor ? ' Arrástrelos a una celda.' : ''}</p>
+                    <button type="button" onClick={() => setVerSinUbicar(v => !v)} className="text-xs font-black text-[#324354] uppercase tracking-wider flex items-center gap-1 hover:underline">
+                        <ChevronDown className={`w-4 h-4 transition-transform ${verSinUbicar ? '' : '-rotate-90'}`} /><UserPlus className="w-4 h-4" /> Sin ubicar ({sinUbicar.length})
+                    </button>
+                    {verSinUbicar && <>
+                    <p className="text-[10px] text-slate-500 mt-1 mb-1.5">Activos en Talento Humano ({planta.planta_th || 'sin planta TH'}) que no están en el esquema.{editor ? ' Arrástrelos a una celda.' : ''}</p>
                     {errorEmpleados && <p className="text-[11px] font-bold text-rose-700">{errorEmpleados}</p>}
                     <div className="max-h-56 overflow-y-auto space-y-1">
                         {sinUbicar.map(e => (
                             <div key={e.id} draggable={editor} onDragStart={() => setArrastre({ tipo: 'empleado', e })} onDragEnd={() => { setArrastre(null); setSobre(null); }}
-                                className={`px-2 py-1 rounded-md border border-slate-200 bg-slate-50 ${editor ? 'cursor-grab active:cursor-grabbing hover:border-[#324354]' : ''}`}>
+                                onClick={() => editor && setPorUbicar(p => (p?.e.id === e.id ? null : { e }))} title={editor ? 'Toque y luego toque la celda donde va (o arrástrelo)' : undefined}
+                                className={`px-2 py-1 rounded-md border select-none ${porUbicar?.e.id === e.id ? 'border-[#324354] bg-[#E4EAF1] ring-2 ring-[#324354]' : 'border-slate-200 bg-slate-50'} ${editor ? 'cursor-pointer hover:border-[#324354]' : ''}`}>
                                 <span className="block text-[12px] font-bold text-[#324354] leading-tight">{e.nombre}</span>
                                 <span className="block text-[10px] text-slate-500 leading-tight">{e.cargo}</span>
                             </div>
                         ))}
                         {!sinUbicar.length && !errorEmpleados && <p className="text-xs text-slate-400">Todo el personal activo está ubicado.</p>}
                     </div>
+                    </>}
                 </div>
 
                 {/* Personas del esquema que ya no están activas en TH */}
@@ -605,11 +712,17 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     rect={menu.rect}
                     actual={celdas.get(clave(menu.puesto.id, menu.turno.id)) || null}
                     personal={personalPlanta}
+                    todos={empleados}
                     ubicacion={ubicacion}
                     onPersona={persona => elegirDelMenu({ persona })}
                     onEstado={estado => elegirDelMenu({ estado: estado === 'vacante_no_activa' ? 'vacante_no_activa' : 'vacante' })}
                     onVaciar={() => elegirDelMenu({ vaciar: true })}
                     onDetalle={() => { setCeldaAbierta({ puesto: menu.puesto, turno: menu.turno }); setMenu(null); }}
+                    onMarca={m => {
+                        const a = celdas.get(clave(menu.puesto.id, menu.turno.id));
+                        setMenu(null);
+                        if (a) void hacer(() => guardarMarca(planta.id, a, m, `${nombreDe(a.empleado_id)} (${menu.puesto.nombre} · ${menu.turno.nombre}): ${m ? MARCAS.find(x => x.id === m)!.nombre : 'sin color'}`, email));
+                    }}
                     onCerrar={cerrarMenu}
                 />
             )}
@@ -627,19 +740,34 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     onCerrar={() => setCeldaAbierta(null)}
                 />
             )}
+            {porUbicar && (
+                <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[120] bg-[#324354] text-white rounded-xl shadow-2xl px-4 py-2.5 flex items-center gap-3 text-sm print:hidden">
+                    <span>Toque la celda donde va <b>{porUbicar.e.nombre}</b></span>
+                    <button type="button" onClick={() => setPorUbicar(null)} className="px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-xs font-bold">Cancelar</button>
+                </div>
+            )}
+            {pegarExcel && (
+                <PegarExcelModal planta={planta} esq={esq} empleados={empleados} email={email} nombreDe={nombreDe}
+                    onCerrar={() => setPegarExcel(false)}
+                    onEstructura={recargar}
+                    onAplicado={t => { setPegarExcel(false); setAviso({ ok: true, texto: t }); recargar(); }} />
+            )}
         </div>
     );
 }
 
-function FilaNovedad({ n, nombre, editor, fuera, onGuardar, onQuitar }: {
-    n: Novedad; nombre: string; editor: boolean; fuera: boolean;
+function FilaNovedad({ n, nombre, editor, fuera, elegida, onUbicar, onArrastrar, onSoltar, onGuardar, onQuitar }: {
+    n: Novedad; nombre: string; editor: boolean; fuera: boolean; elegida: boolean;
+    onUbicar: () => void; onArrastrar: () => void; onSoltar: () => void;
     onGuardar: (c: { observacion?: string; cuenta_fte?: boolean }) => void;
     onQuitar: () => void;
 }) {
     return (
-        <div className="py-1.5">
+        <div className={`py-1.5 ${elegida ? 'bg-[#E4EAF1] -mx-1 px-1 rounded-md ring-2 ring-[#324354]' : ''}`}>
             <div className="flex items-start justify-between gap-2">
-                <span className={`text-[12px] font-bold leading-tight ${fuera ? 'text-rose-700' : 'text-[#324354]'}`}>{nombre}</span>
+                <span draggable={editor} onDragStart={onArrastrar} onDragEnd={onSoltar} onClick={() => editor && onUbicar()}
+                    title={editor ? 'Toque y luego toque la celda donde va (o arrástrelo)' : undefined}
+                    className={`text-[12px] font-bold leading-tight select-none ${editor ? 'cursor-pointer hover:underline' : ''} ${fuera ? 'text-rose-700' : 'text-[#324354]'}`}>{nombre}</span>
                 {editor && <BotonIcono titulo="Quitar de novedades" peligro onClick={onQuitar}><Trash2 className="w-3.5 h-3.5" /></BotonIcono>}
             </div>
             {editor ? (
