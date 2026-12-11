@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, ExternalLink, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { AgregarParo, Auto, ConSugerencias, Dato, campo, etiqueta, fechaLarga, hoyBogota } from './controles';
 import { supabase } from '@/lib/supabase';
+import AusentismoFila from './AusentismoFila';
+import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
     CalidadDiaFv, FilaAusentismo, FilaParo, InformeFvGuardado, ManualFv, MOTIVOS_AUSENTISMO_FV, PESO_CONVERSION, ProcesoFv, RRC_FV,
     aNumero, cargarCalidadDiaFv, cargarInformesFv, cargarPersonasFv, causasReflejadoFv, construirTextoFv, guardarInformeFv,
@@ -94,7 +96,6 @@ export default function FormularioFv() {
     const texto = useMemo(() => construirTextoFv(fecha, mFinal, calidad), [fecha, mFinal, calidad]);
 
     const setProceso = (proceso: 'pintura' | 'acabado', k: CampoProceso, v: string) => setM(p => ({ ...p, [proceso]: { ...p[proceso], [k]: v } }));
-    const setAus = (i: number, k: keyof FilaAusentismo, v: string) => setM(p => ({ ...p, ausentismos: p.ausentismos.map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
     const setParo = (lista: ListaParos, i: number, k: keyof FilaParo, v: string) => setM(p => ({ ...p, [lista]: p[lista].map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
     const quitarParo = (lista: ListaParos, i: number) => setM(p => ({ ...p, [lista]: p[lista].filter((_, j) => j !== i) }));
     const agregarParo = (lista: ListaParos, causa = '', minutos = '') => {
@@ -182,8 +183,11 @@ export default function FormularioFv() {
         setGuardando(true);
         setMensaje(null);
         try {
-            await guardarInformeFv(supabase, { id: existente?.id, fecha, manual: mFinal, calidad, texto });
-            setMensaje({ ok: true, texto: `Informe del ${fechaLarga(fecha)} guardado.` });
+            // Ausentismos a Talento Humano (sin doble registro); si TH falla, el informe se guarda igual
+            const th = await sincronizarAusentismosTH(mFinal.ausentismos, fecha, 'Fibra de vidrio', 'Informe de Turno FV');
+            setM(p => ({ ...p, ausentismos: th.filas }));
+            await guardarInformeFv(supabase, { id: existente?.id, fecha, manual: { ...mFinal, ausentismos: th.filas }, calidad, texto });
+            setMensaje({ ok: true, texto: `Informe del ${fechaLarga(fecha)} guardado.${th.resumen}` });
             setRecarga(n => n + 1);
             return true;
         } catch (e: any) {
@@ -266,17 +270,15 @@ export default function FormularioFv() {
                         <h3 className="text-sm font-black text-[#324354]">1. Ausentismo <span className="text-xs font-bold text-slate-400">({m.ausentismos.filter(x => x.nombre.trim()).length})</span></h3>
                         <button type="button" onClick={abrirTalentoHumano}
                             className="px-2.5 py-1 rounded-lg border border-[#324354] text-[#324354] text-[11px] font-black hover:bg-[#324354] hover:text-white flex items-center gap-1">
-                            <ExternalLink className="w-3.5 h-3.5" /> Registrar en Talento Humano
+                            <ExternalLink className="w-3.5 h-3.5" /> Abrir Talento Humano
                         </button>
                     </div>
                     <div className="space-y-1.5">
                         {m.ausentismos.map((x, i) => (
-                            <div key={i} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-                                <ConSugerencias value={x.nombre} onChange={v => setAus(i, 'nombre', v)}
-                                    opciones={personas.filter(n => n === x.nombre || !m.ausentismos.some(o => o.nombre === n))} placeholder="Nombre" />
-                                <ConSugerencias value={x.motivo} onChange={v => setAus(i, 'motivo', v)} opciones={MOTIVOS_AUSENTISMO_FV} placeholder="Motivo" />
-                                <button type="button" onClick={() => setM(p => ({ ...p, ausentismos: p.ausentismos.filter((_, j) => j !== i) }))} className="w-9 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg" title="Quitar"><Trash2 className="w-4 h-4" /></button>
-                            </div>
+                            <AusentismoFila key={i} fila={x} fecha={fecha} motivos={MOTIVOS_AUSENTISMO_FV}
+                                personas={personas.filter(n => n === x.nombre || !m.ausentismos.some(o => o.nombre === n))}
+                                onCambio={c => setM(p => ({ ...p, ausentismos: p.ausentismos.map((y, j) => (j === i ? { ...y, ...c } : y)) }))}
+                                onQuitar={() => setM(p => ({ ...p, ausentismos: p.ausentismos.filter((_, j) => j !== i) }))} />
                         ))}
                         <button type="button" onClick={() => setM(p => ({ ...p, ausentismos: [...p.ausentismos, { nombre: '', motivo: '' }] }))} className="w-full py-1.5 rounded-lg border-2 border-dashed border-slate-300 text-xs font-bold text-slate-500 hover:border-[#324354] hover:text-[#324354] flex items-center justify-center gap-1">
                             <Plus className="w-3.5 h-3.5" /> Agregar persona

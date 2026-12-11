@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CamposAusentismoTH } from './ausentismosTH';
 import { conTamanoCorregido } from '@/lib/tamanoProducto';
 import { calcularResumen, fetchCatalogoDefectosMs, fetchMsReportes, normalizarPiezas } from '@/lib/calidad/msCalidad';
 import { supabaseTH } from '@/lib/mtto-autonomo/supabaseTH';
@@ -41,7 +42,7 @@ export interface DatosAutoMs {
     errorCalidad?: string;
 }
 
-export interface FilaAusentismo { nombre: string; motivo: string }
+export interface FilaAusentismo extends CamposAusentismoTH { nombre: string; motivo: string }
 // familia: Funcional, Inducido, Explotación o Avería (solo en los paros reflejados: cuenta en las pérdidas de productividad)
 export interface FilaParo { minutos: string; causa: string; familia?: string }
 

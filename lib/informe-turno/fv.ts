@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { CamposAusentismoTH } from './ausentismosTH';
 import { supabaseTH } from '@/lib/mtto-autonomo/supabaseTH';
 import { calcularParetoFv, calcularResumenFv, type FvPieza } from '@/lib/calidad/fvCalidad';
 
@@ -11,7 +12,7 @@ import { calcularParetoFv, calcularResumenFv, type FvPieza } from '@/lib/calidad
 export const PESO_CONVERSION = { sencillas: 1, hidros: 2, multis: 3 } as const;
 export const META_CONVERSION_FV_INICIAL = 27;
 
-export interface FilaAusentismo { nombre: string; motivo: string }
+export interface FilaAusentismo extends CamposAusentismoTH { nombre: string; motivo: string }
 export interface FilaParo { minutos: string; causa: string }
 export interface ProcesoFv { sencillas: string; hidros: string; multis: string }
 

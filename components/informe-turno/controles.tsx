@@ -23,14 +23,22 @@ export function Auto({ fuente }: { fuente: string }) {
 // Texto libre con sugerencias en una lista compacta (la del datalist del navegador es muy espaciada y no se puede ajustar)
 export function ConSugerencias({ value, onChange, opciones, placeholder, invalido = false }: { value: string; onChange: (v: string) => void; opciones: string[]; placeholder: string; invalido?: boolean }) {
     const [abierto, setAbierto] = useState(false);
-    const filtro = value.trim().toLowerCase();
+    // Con una opción ya elegida, al entrar o al borrar letras se muestran todas las opciones (no solo la que coincide);
+    // al escribir letras nuevas se vuelve a filtrar
+    const [verTodas, setVerTodas] = useState(false);
+    const filtro = verTodas ? '' : value.trim().toLowerCase();
     const visibles = opciones.filter(o => !filtro || o.toLowerCase().includes(filtro));
     return (
         <div className="relative">
             <input
                 value={value}
-                onChange={e => { onChange(e.target.value); setAbierto(true); }}
-                onFocus={() => setAbierto(true)}
+                onChange={e => {
+                    const nuevo = e.target.value;
+                    setVerTodas(nuevo.length < value.length && (verTodas || opciones.includes(value)));
+                    onChange(nuevo);
+                    setAbierto(true);
+                }}
+                onFocus={() => { setVerTodas(opciones.includes(value)); setAbierto(true); }}
                 onBlur={() => setTimeout(() => setAbierto(false), 120)}
                 onKeyDown={e => { if (e.key === 'Escape') setAbierto(false); }}
                 placeholder={placeholder}
@@ -41,7 +49,7 @@ export function ConSugerencias({ value, onChange, opciones, placeholder, invalid
                 <ul className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-lg py-1 max-h-56 overflow-y-auto">
                     {visibles.map(o => (
                         <li key={o}>
-                            <button type="button" onMouseDown={e => { e.preventDefault(); onChange(o); setAbierto(false); }} className="w-full text-left px-2.5 py-1 text-[13px] font-medium text-slate-700 hover:bg-slate-100 leading-tight">
+                            <button type="button" onMouseDown={e => { e.preventDefault(); onChange(o); setVerTodas(false); setAbierto(false); }} className={`w-full text-left px-2.5 py-1 text-[13px] leading-tight hover:bg-slate-100 ${o === value ? 'font-black text-[#324354] bg-slate-50' : 'font-medium text-slate-700'}`}>
                                 {o}
                             </button>
                         </li>
