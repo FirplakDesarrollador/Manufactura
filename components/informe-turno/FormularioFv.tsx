@@ -9,9 +9,11 @@ import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
     CalidadDiaFv, FilaAusentismo, FilaParo, InformeFvGuardado, ManualFv, MOTIVOS_AUSENTISMO_FV, PESO_CONVERSION, ProcesoFv, RRC_FV,
     aNumero, cargarCalidadDiaFv, cargarInformesFv, cargarPersonasFv, causasReflejadoFv, construirTextoFv, guardarInformeFv,
-    manualVacioFv, metaConversion, metaConversionPorDefecto, totalesProceso
+    manualVacioFv, metaConversion, metaConversionPorDefecto, totalesProceso,
+    TIEMPO_LABORADO_FV, TOLERANCIA_REFLEJADOS_FV_MIN, tiempoAReportarFv
 } from '@/lib/informe-turno/fv';
 import InputNumero from '@/components/ui/InputNumero'
+import { registrarProductividadDesdeInformeFv } from '@/lib/productividad/desdeInformeFv'
 
 type ListaParos = 'parosReales' | 'reflejados';
 type CampoProceso = keyof ProcesoFv;
@@ -125,9 +127,22 @@ export default function FormularioFv() {
         return [...porCausa.values()];
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [m.parosReales, m.reflejados]);
+    // Tiempo a reflejar (Ajuste de tiempo de BD_FV) con la conversión de acabado del día
+    const totAcabado = totalesProceso(m.acabado);
+    const objPiezas = metaConversion(mFinal);
+    const tiempoReflejar = totAcabado.vacio ? null : tiempoAReportarFv(objPiezas, totAcabado.conversion);
+    const pctProductividad = totAcabado.vacio || objPiezas <= 0 ? null : Math.round((totAcabado.conversion / objPiezas) * 1000) / 10;
+    const sumaReflejados = m.reflejados.reduce((s, p) => s + (aNumero(p.minutos) ?? 0), 0);
+    const limiteReflejados = tiempoReflejar == null ? null : tiempoReflejar + TOLERANCIA_REFLEJADOS_FV_MIN;
+    const excedido = limiteReflejados != null && sumaReflejados > limiteReflejados;
+
+    // Un paro real que se pasa a reflejados propone sus minutos, sin pasarse de lo que falta por reflejar
     const minutosDeReal = (causa: string) => {
         const s = sugeridosReales.find(x => claveParo(x.causa) === claveParo(causa));
-        return s?.minutos ? String(s.minutos) : '';
+        if (!s) return '';
+        const resta = tiempoReflejar == null ? null : Math.max(0, tiempoReflejar - sumaReflejados);
+        const min = resta != null && resta > 0 ? Math.min(s.minutos || resta, resta) : s.minutos;
+        return min ? String(min) : '';
     };
 
     const listaParos = (lista: ListaParos, opciones: string[]) => (
@@ -180,6 +195,7 @@ export default function FormularioFv() {
 
     const guardar = async () => {
         if (hayRepetidos) return setMensaje({ ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' });
+        if (excedido) return setMensaje({ ok: false, texto: `Los paros reflejados suman ${sumaReflejados} min y el tiempo a reflejar es ${tiempoReflejar} min (máximo ${limiteReflejados} min). Ajuste los minutos.` });
         setGuardando(true);
         setMensaje(null);
         try {
@@ -187,7 +203,16 @@ export default function FormularioFv() {
             const th = await sincronizarAusentismosTH(mFinal.ausentismos, fecha, 'Fibra de vidrio', 'Informe de Turno FV');
             setM(p => ({ ...p, ausentismos: th.filas }));
             await guardarInformeFv(supabase, { id: existente?.id, fecha, manual: { ...mFinal, ausentismos: th.filas }, calidad, texto });
-            setMensaje({ ok: true, texto: `Informe del ${fechaLarga(fecha)} guardado.${th.resumen}` });
+            // Productividad (BD_FV y BD_PAROS): si falla, el informe ya quedó guardado
+            let prod = '';
+            try {
+                const { data } = await supabase.auth.getUser();
+                await registrarProductividadDesdeInformeFv(fecha, { ...mFinal, ausentismos: th.filas }, calidad, data.user?.email ?? null);
+                prod = ' También quedó registrado en Productividad.';
+            } catch (e: any) {
+                prod = ` No se pudo registrar en Productividad: ${e?.message || e}`;
+            }
+            setMensaje({ ok: !prod.startsWith(' No'), texto: `Informe del ${fechaLarga(fecha)} guardado.${prod}${th.resumen}` });
             setRecarga(n => n + 1);
             return true;
         } catch (e: any) {
@@ -349,6 +374,35 @@ export default function FormularioFv() {
                 {/* 5. Paros reflejados */}
                 <div>
                     <h3 className="text-sm font-black text-[#324354] mb-1">5. Paros reflejados</h3>
+                    {/* Tiempo a reflejar: columna Ajuste de tiempo de BD_FV (Excel Nivel de productividad) */}
+                    <div className="rounded-xl border border-slate-200 bg-[#F6F3EE] p-3 mb-3 flow-root">
+                        {/* % de productividad = % PROD. PIEZAS del Excel: conversión de acabado ÷ meta de conversión (objetivo 90 %) */}
+                        {pctProductividad != null && (
+                            <div className="float-right ml-3 mb-1 rounded-lg px-3 py-1.5 text-center text-white" style={{ background: pctProductividad >= 90 ? '#59a96a' : pctProductividad >= 80 ? '#deb841' : '#d14747' }}
+                                title={`Conversión de acabado ${totAcabado.conversion} ÷ meta ${objPiezas} (objetivo 90 %)`}>
+                                <span className="block text-[9px] font-black uppercase text-white/85">% Productividad</span>
+                                <span className="text-xl font-black leading-tight">{pctProductividad.toLocaleString('es-CO', { maximumFractionDigits: 1 })} %</span>
+                            </div>
+                        )}
+                        <p className="text-[11px] text-slate-600">
+                            {totAcabado.vacio
+                                ? 'Escriba las sencillas, hidros y multis de acabado (sección 2) para calcular el tiempo a reflejar.'
+                                : `(${objPiezas} meta de conversión − ${totAcabado.conversion} conversión de acabado) × (${TIEMPO_LABORADO_FV} min ÷ ${objPiezas}) = ${tiempoReflejar ?? '-'} min`}
+                        </p>
+                        {tiempoReflejar != null && (
+                            tiempoReflejar === 0 ? (
+                                <p className="text-[11px] font-bold text-emerald-700 mt-1">Se cumplió la meta de conversión: no hay tiempo para reflejar.</p>
+                            ) : (
+                                <p className={`text-sm font-black mt-1.5 flex items-center gap-1.5 ${excedido ? 'text-rose-700' : sumaReflejados >= tiempoReflejar ? 'text-emerald-700' : 'text-[#324354]'}`}>
+                                    {excedido && <AlertTriangle className="w-4 h-4 shrink-0" />}
+                                    Tiempo a reflejar: {tiempoReflejar} min · Reflejado: {sumaReflejados} min ·{' '}
+                                    {excedido
+                                        ? `Se pasa por ${sumaReflejados - tiempoReflejar} min (máximo ${TOLERANCIA_REFLEJADOS_FV_MIN} min). Ajuste los minutos para poder guardar.`
+                                        : sumaReflejados >= tiempoReflejar ? 'Completo' : `Faltan ${tiempoReflejar - sumaReflejados} min`}
+                                </p>
+                            )
+                        )}
+                    </div>
                     <p className="text-[11px] text-slate-500 mb-2">Sugerencias: falta de componentes desde la estructura, falta de abastecimiento, no calidad (con los defectos del día) y los paros reales que aún no se han reflejado.</p>
                     {listaParos('reflejados', [...new Set([...causasReflejadoFv(calidad), ...sugeridosReales.map(s => s.causa)])])}
                 </div>

@@ -58,7 +58,7 @@ export function trabajoEstandarizadoPorPlanta(hdts: HdtItem[], pasos: HdtStep[],
 }
 
 // Foto semanal guardada en sp_te_semanal
-export type TESemana = { semana: string; planta: string; fecha: string; te: number | null; cobertura: number | null; calidad: number | null; hdts: number | null; cargos: number | null; cargos_cubiertos: number | null }
+export type TESemana = { semana: string; planta: string; fecha: string; te: number | null; cobertura: number | null; calidad: number | null; hdts: number | null; cargos: number | null; cargos_cubiertos: number | null; igualada?: boolean }
 
 /**
  * Calcula el TE de hoy por planta (HDT vigentes + empleados activos), guarda la foto de la semana en curso en

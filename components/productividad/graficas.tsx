@@ -43,13 +43,13 @@ export function BarrasPct({ datos, meta, onClick, seleccion }: { datos: { key: s
         <ResponsiveContainer width="100%" height="100%">
             <BarChart data={datos} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 8 ? -25 : 0} textAnchor={datos.length > 8 ? 'end' : 'middle'} height={datos.length > 8 ? 46 : 24} />
+                <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 16 ? -25 : 0} textAnchor={datos.length > 16 ? "end" : "middle"} height={datos.length > 16 ? 46 : 24} />
                 <YAxis tick={EJE} domain={[0, max]} tickFormatter={v => `${Math.round(v * 100)}%`} width={40} />
                 <Tooltip cursor={{ fill: '#F6F3EE' }} content={({ active, payload }) => active && payload?.length ? (
                     <div className={tooltipCaja}><p className="font-black text-slate-800 capitalize">{(payload[0].payload as { titulo?: string; label: string }).titulo || (payload[0].payload as { label: string }).label}</p><p className="font-black" style={{ color: semaforo(payload[0].value as number, meta) }}>{pct(payload[0].value as number)}</p><p className="text-slate-500">Meta {pct(meta, 0)}</p></div>
                 ) : null} />
                 <ReferenceLine y={meta} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} label={{ value: `Meta ${Math.round(meta * 100)}%`, position: 'insideTopLeft', fill: COLOR_META, fontSize: 10, fontWeight: 700 }} />
-                <Bar dataKey="valor" radius={[4, 4, 0, 0]} onClick={(d: unknown) => { const k = (d as { key?: string })?.key; if (k) onClick?.(k) }} cursor={onClick ? 'pointer' : undefined}>
+                <Bar dataKey="valor" radius={[4, 4, 0, 0]} onClick={(d: unknown) => { const k = (d as { key?: string })?.key ?? (d as { payload?: { key?: string } })?.payload?.key; if (k) onClick?.(k) }} cursor={onClick ? 'pointer' : undefined}>
                     {datos.map(d => <Cell key={d.key} fill={semaforo(d.valor, meta)} fillOpacity={seleccion && seleccion !== d.key ? 0.3 : 1} />)}
                     <LabelList dataKey="valor" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${(v * 100).toFixed(1)}` : '')} style={{ fontSize: 10, fontWeight: 700, fill: '#1f2a35' }} />
                 </Bar>
@@ -81,13 +81,13 @@ export function LineaPct({ datos, meta }: { datos: { key: string; label: string;
 }
 
 /** Pérdidas por familia apiladas con la línea del total (como "Pérdidas por familia Mes"). */
-export function PerdidasApiladas({ datos, objetivo }: { datos: ({ key: string; label: string; total: number | null } & Partial<Record<Familia, number>>)[]; objetivo: number }) {
+export function PerdidasApiladas({ datos, objetivo, onClick, seleccion }: { datos: ({ key: string; label: string; total: number | null } & Partial<Record<Familia, number>>)[]; objetivo: number; onClick?: (k: string) => void; seleccion?: string | null }) {
     if (!datos.length) return <SinDatos />
     return (
         <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={datos} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 8 ? -25 : 0} textAnchor={datos.length > 8 ? 'end' : 'middle'} height={datos.length > 8 ? 46 : 24} />
+                <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 16 ? -25 : 0} textAnchor={datos.length > 16 ? "end" : "middle"} height={datos.length > 16 ? 46 : 24} />
                 <YAxis tick={EJE} tickFormatter={v => `${Math.round(v * 100)}%`} width={40} />
                 <Tooltip content={({ active, payload }) => {
                     if (!active || !payload?.length) return null
@@ -99,11 +99,13 @@ export function PerdidasApiladas({ datos, objetivo }: { datos: ({ key: string; l
                 <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
                 <ReferenceLine y={objetivo} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} label={{ value: `Objetivo ${Math.round(objetivo * 100)}%`, position: 'insideTopLeft', fill: COLOR_META, fontSize: 10, fontWeight: 700 }} />
                 {(['AVERIA', 'EXPLOTACION', 'INDUCIDO', 'FUNCIONAL'] as Familia[]).map(f => (
-                    <Bar key={f} dataKey={f} name={NOMBRE_FAMILIA[f]} stackId="p" fill={COLOR_FAMILIA[f]}>
+                    <Bar key={f} dataKey={f} name={NOMBRE_FAMILIA[f]} stackId="p" fill={COLOR_FAMILIA[f]} cursor={onClick ? "pointer" : undefined}
+                        onClick={(d: unknown) => { const k = (d as { key?: string })?.key ?? (d as { payload?: { key?: string } })?.payload?.key; if (k) onClick?.(k) }}>
+                        {datos.map(d => <Cell key={d.key} fill={COLOR_FAMILIA[f]} fillOpacity={seleccion && seleccion !== d.key ? 0.3 : 1} />)}
                         <LabelList dataKey={f} position="center" formatter={(v: unknown) => (typeof v === 'number' && v >= 0.02 ? `${Math.round(v * 100)}%` : '')} style={{ fontSize: 9, fontWeight: 700, fill: '#1f2a35' }} />
                     </Bar>
                 ))}
-                <Line type="monotone" dataKey="total" name="Total pérdidas" stroke="#1f2a35" strokeWidth={2} dot={{ r: 3, fill: '#1f2a35' }}>
+                <Line type="linear" dataKey="total" name="Total pérdidas" stroke="#1f2a35" strokeWidth={2} dot={{ r: 3, fill: '#1f2a35' }}>
                     <LabelList dataKey="total" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '')} style={{ fontSize: 10, fontWeight: 700, fill: '#1f2a35' }} />
                 </Line>
             </ComposedChart>
@@ -112,35 +114,36 @@ export function PerdidasApiladas({ datos, objetivo }: { datos: ({ key: string; l
 }
 
 /** Barras de un valor real con línea del objetivo (piezas, kilos, PHH promedio por mes). */
-export function RealVsObjetivo({ datos, nombreReal, nombreObj, dec = 0, sufijo = '' }: { datos: { key: string; label: string; real: number | null; objetivo: number | null }[]; nombreReal: string; nombreObj: string; dec?: number; sufijo?: string }) {
+export function RealVsObjetivo({ datos, nombreReal, nombreObj, dec = 0, sufijo = '', onClick, seleccion, color = NAVY }: { datos: { key: string; label: string; real: number | null; objetivo: number | null }[]; nombreReal: string; nombreObj: string; dec?: number; sufijo?: string; onClick?: (k: string) => void; seleccion?: string | null; color?: string }) {
     if (!datos.length) return <SinDatos />
     const f = (v: unknown) => (typeof v === 'number' ? `${numero(v, dec)}${sufijo}` : '')
     return (
         <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={datos} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 8 ? -25 : 0} textAnchor={datos.length > 8 ? 'end' : 'middle'} height={datos.length > 8 ? 46 : 24} />
+                <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 16 ? -25 : 0} textAnchor={datos.length > 16 ? "end" : "middle"} height={datos.length > 16 ? 46 : 24} />
                 <YAxis tick={EJE} width={46} tickFormatter={v => numero(v, dec > 1 ? 1 : 0)} />
                 <Tooltip formatter={(v: unknown, n: unknown) => [f(v), String(n)]} contentStyle={{ fontSize: 11, borderRadius: 12 }} />
                 <Legend wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
-                <Bar dataKey="real" name={nombreReal} fill={NAVY} radius={[4, 4, 0, 0]}>
+                <Bar dataKey="real" name={nombreReal} fill={color} radius={[4, 4, 0, 0]} onClick={(d: unknown) => { const k = (d as { key?: string; payload?: { key?: string } })?.key ?? (d as { payload?: { key?: string } })?.payload?.key; if (k) onClick?.(k) }} cursor={onClick ? 'pointer' : undefined}>
+                    {datos.map(d => <Cell key={d.key} fill={color} fillOpacity={seleccion && seleccion !== d.key ? 0.3 : 1} />)}
                     <LabelList dataKey="real" position="top" formatter={f} style={{ fontSize: 10, fontWeight: 700, fill: '#1f2a35' }} />
                 </Bar>
-                <Line type="monotone" dataKey="objetivo" name={nombreObj} stroke={COLOR_META} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3, fill: COLOR_META }} />
+                {nombreObj && <Line type="monotone" dataKey="objetivo" name={nombreObj} stroke={COLOR_META} strokeWidth={2} strokeDasharray="5 4" dot={{ r: 3, fill: COLOR_META }} />}
             </ComposedChart>
         </ResponsiveContainer>
     )
 }
 
 /** Barras horizontales (modo de pérdida, equipos, causas): horas o minutos. */
-export function BarrasH({ datos, unidad, color = NAVY, onClick, seleccion }: { datos: { key: string; valor: number }[]; unidad: string; color?: string; onClick?: (k: string) => void; seleccion?: string | null }) {
+export function BarrasH({ datos, unidad, color = NAVY, onClick, seleccion, ancho = 170 }: { datos: { key: string; valor: number }[]; unidad: string; color?: string; onClick?: (k: string) => void; seleccion?: string | null; ancho?: number }) {
     if (!datos.length) return <SinDatos />
     return (
         <ResponsiveContainer width="100%" height="100%">
             <BarChart data={datos} layout="vertical" margin={{ top: 4, right: 40, left: 4, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E2E8F0" />
                 <XAxis type="number" tick={EJE} hide />
-                <YAxis type="category" dataKey="key" tick={{ ...EJE, fill: '#334155' }} width={170} interval={0} tickFormatter={(v: string) => (v.length > 26 ? `${v.slice(0, 25)}…` : v)} />
+                <YAxis type="category" dataKey="key" tick={{ ...EJE, fill: '#334155' }} width={ancho} interval={0} tickFormatter={(v: string) => { const n = Math.round(ancho / 6.5); return v.length > n ? `${v.slice(0, n - 1)}…` : v }} />
                 <Tooltip cursor={{ fill: '#F6F3EE' }} formatter={(v: unknown) => [`${numero(v as number, 1)} ${unidad}`, '']} contentStyle={{ fontSize: 11, borderRadius: 12 }} />
                 <Bar dataKey="valor" radius={[0, 4, 4, 0]} onClick={(d: unknown) => { const k = (d as { key?: string })?.key; if (k) onClick?.(k) }} cursor={onClick ? 'pointer' : undefined}>
                     {datos.map(d => <Cell key={d.key} fill={color} fillOpacity={seleccion && seleccion !== d.key ? 0.3 : 1} />)}

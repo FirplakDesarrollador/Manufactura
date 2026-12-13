@@ -4,12 +4,13 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, BarChart3, ClipboardEdit, Download, Factory, ListOrdered, Loader2, Search, TrendingUp } from 'lucide-react'
 import FiltroPbi, { semanaIso } from '@/components/calidad/FiltroPbi'
 import {
-    FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PARAMETROS_INICIALES, PLANTAS_PROD, indicadoresFirplak, perdidasPlanta, prodPlanta, promedio,
+    FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PARAMETROS_INICIALES, PLANTAS_PROD, indicadoresFirplak, prodPlanta, promedio,
     type DiaPlanta, type Familia, type ParametrosProd, type Paro, type PlantaProd
 } from '@/lib/productividad/calculo'
 import { cargarActivas, cargarDias, cargarParametros, cargarParos } from '@/lib/productividad/datos'
-import { BarrasH, BarrasPct, Columnas, LineaPct, PerdidasApiladas, RealVsObjetivo, Recuadro, Tarjeta, numero, pct, semaforo } from './graficas'
+import { BarrasH, BarrasPct, Columnas, LineaPct, PerdidasApiladas, Recuadro, Tarjeta, numero, pct, semaforo } from './graficas'
 import RegistroProduccionDia from './RegistroProduccionDia'
+import TableroPlanta from './TableroPlanta'
 
 // Tablero de Control → Productividad. Reemplaza el Power BI "Nivel de Productividad" (hojas FPK1–FPK4, Top paros,
 // PHH MS, PHH MBL-CEFI, MBL1–MBL3) con los datos de Supabase (productividad.sql) y el registro diario.
@@ -138,7 +139,7 @@ export default function ProductividadView() {
             ) : pestana === 'detalle' ? (
                 paros ? <DetalleParos paros={paros} periodo={periodo} plantas={plantasSel} /> : <div className="py-20 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>
             ) : pestana === 'planta' ? (
-                <Planta params={params} periodo={periodo} variosAnios={variosAnios} version={version} />
+                <TableroPlanta params={params} periodo={periodo} variosAnios={variosAnios} version={version} />
             ) : (
                 <RegistroProduccionDia params={params} onGuardado={() => { setVersion(v => v + 1); setParos(null) }} />
             )}
@@ -300,102 +301,6 @@ function DetalleParos({ paros, periodo, plantas }: { paros: Paro[]; periodo: Per
                 </table>
             </div>
             {lista.length > limite && <button onClick={() => setLimite(l => l + 500)} className="text-xs font-bold text-[#324354] underline">Ver más ({numero(lista.length - limite)} restantes)</button>}
-        </div>
-    )
-}
-
-// ------------------------------------------------------------------------------------------------
-// Por planta (PHH MS, PHH MBL-CEFI, MBL1–MBL3; también FV y RTM)
-// ------------------------------------------------------------------------------------------------
-const det = (d: DiaPlanta, k: string) => { const v = Number((d.detalle || {})[k]); return isFinite(v) ? v : null }
-
-function Planta({ params, periodo, variosAnios, version }: { params: ParametrosProd; periodo: Periodo; variosAnios: boolean; version: number }) {
-    const [planta, setPlanta] = useState<PlantaProd>('MS')
-    const [dias, setDias] = useState<DiaPlanta[] | null>(null)
-    const [error, setError] = useState<string | null>(null)
-    useEffect(() => {
-        let vivo = true
-        setDias(null)
-        cargarDias({ plantas: [planta], conDetalle: true }).then(d => vivo && setDias(d)).catch(e => vivo && setError(e instanceof Error ? e.message : String(e)))
-        return () => { vivo = false }
-    }, [planta, version])
-    const meta = params.objetivo_productividad
-    const lista = (dias || []).filter(d => enPeriodo(d.fecha, periodo))
-    const mes = (v: (d: DiaPlanta) => number | null | undefined) => porMes(lista, v)
-    const lbl = (k: string) => ({ key: k, label: etiquetaMes(k, variosAnios) })
-    const pctMes = mes(d => prodPlanta(d, params)).map(m => ({ ...lbl(m.k), titulo: `${MESES[Number(m.k.slice(5, 7)) - 1]} ${m.k.slice(0, 4)}`, valor: m.valor }))
-    const realObj = (real: (d: DiaPlanta) => number | null, obj: (d: DiaPlanta) => number | null) => {
-        const r = mes(real), o = new Map(mes(obj).map(x => [x.k, x.valor]))
-        return r.map(x => ({ ...lbl(x.k), real: x.valor, objetivo: o.get(x.k) ?? null }))
-    }
-    const perdMes = mes(() => 0).map(m => {
-        const del = lista.filter(d => d.fecha.startsWith(m.k)).map(d => perdidasPlanta(d)).filter(Boolean) as Record<Familia, number>[]
-        const r: Record<string, number | string | null> = { ...lbl(m.k), titulo: `${MESES[Number(m.k.slice(5, 7)) - 1]} ${m.k.slice(0, 4)}` }
-        FAMILIAS.forEach(f => { r[f] = promedio(del.map(x => x[f])) })
-        r.total = promedio(del.map(x => FAMILIAS.reduce((s, f) => s + x[f], 0)))
-        return r
-    }) as ({ key: string; label: string; total: number | null } & Partial<Record<Familia, number>>)[]
-    const seg = seguimiento(lista, d => prodPlanta(d, params))
-    const prom = (v: (d: DiaPlanta) => number | null | undefined) => promedio(lista.map(v))
-    const enKg = planta === 'MS' && lista.some(d => d.fecha >= params.inicio_ms_kg)
-
-    return (
-        <div className="space-y-3">
-            <div className="flex flex-wrap gap-1.5">
-                {PLANTAS_PROD.map(p => (
-                    <button key={p} onClick={() => setPlanta(p)} title={NOMBRE_PLANTA_PROD[p]}
-                        className={`h-7 px-3 rounded-lg text-xs font-black ${planta === p ? 'bg-[#324354] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{p} <span className="font-semibold hidden sm:inline">· {NOMBRE_PLANTA_PROD[p]}</span></button>
-                ))}
-            </div>
-            {error && <div className="p-2.5 bg-red-50 border border-red-300 rounded-xl text-xs font-bold text-red-800">{error}</div>}
-            {!dias ? <div className="py-16 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div> : (
-                <>
-                    <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-2">
-                        <Tarjeta destacada titulo={`Productividad ${enKg ? '(kg)' : '(piezas)'}`} valor={pct(prom(d => prodPlanta(d, params)))} detalle={`${lista.length} día(s)`} />
-                        <Tarjeta titulo="Prod. PHH" valor={pct(prom(d => d.prod_phh))} color={semaforo(prom(d => d.prod_phh), meta)} />
-                        <Tarjeta titulo="Real PHH" valor={numero(prom(d => d.real_phh), 2)} detalle={`obj. ${numero(prom(d => d.obj_phh), 2)}`} />
-                        <Tarjeta titulo={planta === 'MBL' ? 'Taladro piezas / día' : planta === 'CEFI' ? 'Empaque piezas / día' : 'Piezas / día'} valor={numero(prom(d => d.real_piezas))} detalle={`obj. ${numero(prom(d => d.obj_piezas))}`} />
-                        {planta === 'MS' ? <>
-                            <Tarjeta titulo="Prod. kilogramos" valor={pct(prom(d => d.pct_prod_kg))} color={semaforo(prom(d => d.pct_prod_kg), meta)} />
-                            <Tarjeta titulo="Prod. KG/HH" valor={pct(prom(d => d.pct_prod_kghh))} color={semaforo(prom(d => d.pct_prod_kghh), meta)} />
-                        </> : planta === 'MBL' ? <>
-                            <Tarjeta titulo="Muebles / día (taladro)" valor={numero(prom(d => det(d, 'taladro_total_muebles_dia')))} />
-                            <Tarjeta titulo="Piezas por mueble" valor={numero(prom(d => det(d, 'cantidad_piezas_mueble')), 1)} />
-                        </> : <>
-                            <Tarjeta titulo="Pérdidas (x̄)" valor={pct(promedio(lista.map(d => { const p = perdidasPlanta(d); return p ? FAMILIAS.reduce((s, f) => s + p[f], 0) : null })))} />
-                            <Tarjeta titulo="Mano de obra real (x̄)" valor={numero(prom(d => d.mo_real), 1)} detalle={`teórica ${numero(prom(d => d.mo_teorica), 1)}`} />
-                        </>}
-                    </div>
-                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                        <Recuadro titulo={`Productividad ${planta} por mes`} alto={290}><BarrasPct datos={pctMes} meta={meta} /></Recuadro>
-                        <Recuadro titulo={`Seguimiento ${seg.gran.toLowerCase()} ${planta}`} alto={290}><LineaPct datos={seg.datos} meta={meta} /></Recuadro>
-                        <Recuadro titulo={planta === 'MBL' ? 'Empaque (taladro) piezas promedio día' : planta === 'CEFI' ? 'Empaque piezas promedio día' : planta === 'MS' ? 'Piezas (acabado) promedio día' : 'Piezas promedio día'} alto={290}>
-                            <RealVsObjetivo datos={realObj(d => d.real_piezas, d => d.obj_piezas)} nombreReal="Real" nombreObj="Objetivo" />
-                        </Recuadro>
-                        <Recuadro titulo="Piezas hora hombre (PHH)" alto={290}><RealVsObjetivo datos={realObj(d => d.real_phh, d => d.obj_phh)} nombreReal="Real PHH" nombreObj="Objetivo PHH" dec={2} /></Recuadro>
-                        {planta === 'MS' && <>
-                            <Recuadro titulo="Kg entregados al CEDI promedio día" alto={290}><RealVsObjetivo datos={realObj(d => d.kg_real, d => d.kg_objetivo)} nombreReal="Kg real" nombreObj="Kg objetivo" /></Recuadro>
-                            <Recuadro titulo="Kilogramos hora hombre (KG/HH)" alto={290}><RealVsObjetivo datos={realObj(d => d.kghh_real, d => d.kghh_objetivo)} nombreReal="KG/HH real" nombreObj="KG/HH objetivo" dec={2} /></Recuadro>
-                            <Recuadro titulo="Mesones promedio día" alto={260}><RealVsObjetivo datos={realObj(d => det(d, 'mesones'), () => null)} nombreReal="Mesones" nombreObj="" /></Recuadro>
-                        </>}
-                        {planta === 'MBL' && <>
-                            <Recuadro titulo="Corte, enchape y taladro (piezas promedio día)" alto={290}>
-                                <RealVsObjetivo datos={realObj(d => det(d, 'enchape_total_piezas_dia'), d => det(d, 'corte_total_piezas_dia'))} nombreReal="Enchape" nombreObj="Corte" />
-                            </Recuadro>
-                            <Recuadro titulo="Muebles de taladro promedio día" alto={290}><RealVsObjetivo datos={realObj(d => det(d, 'taladro_total_muebles_dia'), () => null)} nombreReal="Muebles" nombreObj="" /></Recuadro>
-                            <Recuadro titulo="m² procesados por mes (promedio día)" alto={260}><RealVsObjetivo datos={realObj(d => det(d, 'm2_procesados'), () => null)} nombreReal="m²" nombreObj="" /></Recuadro>
-                            <Recuadro titulo="Metros lineales de enchape (promedio día)" alto={260}><RealVsObjetivo datos={realObj(d => det(d, 'metros_lineales_enchape'), () => null)} nombreReal="Metros" nombreObj="" /></Recuadro>
-                        </>}
-                        {planta === 'CEFI' && <>
-                            <Recuadro titulo="Corte y enchape (piezas promedio día)" alto={290}>
-                                <RealVsObjetivo datos={realObj(d => det(d, 'enchape_total_piezas_dia'), d => det(d, 'corte_total_piezas_turno_1'))} nombreReal="Enchape" nombreObj="Corte" />
-                            </Recuadro>
-                            <Recuadro titulo="Muebles empacados promedio día" alto={290}><RealVsObjetivo datos={realObj(d => det(d, 'empaque_total_muebles_dia'), () => null)} nombreReal="Muebles" nombreObj="" /></Recuadro>
-                        </>}
-                        <Recuadro titulo={`Pérdidas por familia ${planta} por mes`} alto={300}><PerdidasApiladas datos={perdMes} objetivo={params.objetivos_perdidas.total} /></Recuadro>
-                    </div>
-                </>
-            )}
         </div>
     )
 }

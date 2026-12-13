@@ -1,8 +1,9 @@
 'use client';
 
 import { createPortal } from 'react-dom';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BookOpenCheck, Eraser, Loader2, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, BookOpenCheck, Eraser, Loader2, Maximize2, Minimize2, Ruler, X } from 'lucide-react';
+import FiltroColumnaExcel, { type Orden } from '@/components/ui/FiltroColumnaExcel';
 import {
     ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList, ReferenceLine
 } from 'recharts';
@@ -16,6 +17,8 @@ import {
 import { REGLAS_INICIALES, completarReglas, nombreEnReglas, personaVisibleSP, type ReglasSP, type RolSP } from '@/lib/sistema-produccion/reglas';
 import { calcularCuposVersiones, reglasVigentes, type Ejecucion, type VersionReglas } from '@/lib/sistema-produccion/ejecuciones';
 import { actualizarTrabajoEstandarizado, type TESemana } from '@/lib/sistema-produccion/trabajoEstandarizado';
+import { actualizarEntrenamientoEstandarizado, actualizarSupervisoresEE, EE_JEFE_PLANTAS, type EESemana, type EESupSemana } from '@/lib/sistema-produccion/entrenamientoEstandarizado';
+import { cargarAusentesSP } from '@/lib/sistema-produccion/ausenciasSP';
 import { resolveNombreCompleto } from '@/lib/ficha-rcc/constants';
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -36,6 +39,36 @@ const fechaLocal = (v: string | null | undefined) => {
     if (isNaN(d.getTime())) return String(v).slice(0, 10);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+// Semanas (lunes a lunes) desde `desdeIso` hasta la semana de `hoy`, con su clave ISO y su viernes
+const semanasEntre = (desdeIso: string, hoy: string): { clave: string; viernes: string }[] => {
+    const out: { clave: string; viernes: string }[] = [];
+    if (!desdeIso || !hoy) return out;
+    const sumar = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const lunesDe = (iso: string) => { const d = new Date(`${iso}T00:00:00Z`); const dia = d.getUTCDay() || 7; d.setUTCDate(d.getUTCDate() - dia + 1); return d.toISOString().slice(0, 10); };
+    const curClave = semanaDe(hoy).clave;
+    let lunes = lunesDe(desdeIso);
+    for (let i = 0; i < 160; i++) {
+        const s = semanaDe(lunes);
+        out.push({ clave: s.clave, viernes: s.viernes });
+        if (s.clave >= curClave) break;
+        lunes = sumar(lunes, 7);
+    }
+    return out;
+};
+// EE y TE no guardan historia por fecha: las semanas sin foto se igualan con la foto más reciente de cada planta
+// (decisión 12/12/2026: "ponle los mismos que tenemos a hoy"). Solo rellena plantas que ya tienen al menos una foto.
+function igualarSemanas<T extends { semana: string; planta: string; fecha: string }>(filas: T[], semanas: { clave: string; viernes: string }[]): T[] {
+    if (!semanas.length) return filas;
+    const porPlanta = new Map<string, T[]>();
+    filas.forEach(f => { if (!porPlanta.has(f.planta)) porPlanta.set(f.planta, []); porPlanta.get(f.planta)!.push(f); });
+    const out: T[] = [...filas];
+    porPlanta.forEach(list => {
+        const tiene = new Set(list.map(f => f.semana));
+        const tpl = [...list].sort((a, b) => a.fecha.localeCompare(b.fecha))[list.length - 1];
+        semanas.forEach(s => { if (!tiene.has(s.clave)) out.push({ ...tpl, semana: s.clave, fecha: s.viernes, igualada: true } as T); });
+    });
+    return out;
+}
 const rolTablero = (r: RolSP): Rol => (r === 'Gerente' ? 'Otro' : r);
 const ROLES = ['Jefe', 'Supervisor', 'Líder', 'Especialista'] as const;
 
@@ -66,6 +99,27 @@ interface Obs {
     valorApp?: number;  // app: % ya calculado (Trabajo Estandarizado por planta: 50 % cobertura + 50 % calidad HDT)
     hechas?: number;    // app: ejecuciones reales (1 hecha, 0 no hecha o solo recuperada); las de más también cuentan
     soloConteo?: boolean; // app: ejecución de más: suma a lo hecho, no al cumplimiento (la semana no pasa de 100 %)
+    recuperada?: boolean; // app: una vez no hecha a tiempo pero recuperada (parcial o total) con ejecuciones de más posteriores
+    recuperadaN?: number; // app: cuántas de más se le abonaron a esta semana (cada una vale 0,5)
+}
+
+// Resumen por semana × herramienta de una persona (opción A: revisión de novedades una a una)
+interface ResumenPersonaFila {
+    clave: string;        // AAAA-Snn
+    semana: string;       // Snn
+    viernes: string;
+    herrCod: string;      // AF, OPT, OPTS, BIT, RRC
+    herr: string;         // nombre de la herramienta
+    exigidas: number;
+    ejec: number;         // suma de ejec (hechas = 1, recuperadas = 0,5…)
+    hechas: number;       // ejecutadas a tiempo (no recuperadas)
+    recuperadas: number;  // no hechas a tiempo pero recuperadas con una de más
+    demas: number;        // ejecuciones de más (no suman al %)
+    sinHacer: string[];   // fechas sin ejecutar y sin recuperar (las novedades)
+    recuperadasF: string[]; // fechas recuperadas
+    pct: number | null;
+    porPlanta?: boolean;  // TE/EE: se mide por planta (no tiene exigidas/hechas), se atribuye a la persona responsable
+    detalle?: string;     // TE/EE: el % por planta que compone la fila
 }
 
 // Asistencia a la Respuesta Rápida Calidad (módulo RRC): la calificación es presentes ÷ registros, como su ranking
@@ -98,21 +152,23 @@ function resumen(obs: Obs[]) {
     const valores = [...semanas.values()].map(s => (s.vals.length ? promedio(s.vals)!
         : s.grupos.size ? promedio([...s.grupos.values()].map(valorGrupo))! : null))
         .filter((v): v is number => v !== null);
-    const te = obs.filter(o => !o.hist && o.valorApp != null);
+    const te = obs.filter(o => !o.hist && o.grupo === 'TE' && o.valorApp != null);
+    const ee = obs.filter(o => !o.hist && o.grupo === 'EE' && o.valorApp != null);
     const opt = obs.filter(o => !o.hist && o.grupo !== 'RRC' && o.valorApp == null && !o.soloConteo);
     const rrc = obs.filter(o => !o.hist && o.grupo === 'RRC' && !o.soloConteo);
-    // Lo que realmente hizo (incluye las de más) y cuántas veces exigidas se recuperaron al 50 %
+    // Lo que realmente hizo (incluye las de más) y cuántas veces exigidas se recuperaron
     const conHechas = obs.filter(o => !o.hist && o.grupo !== 'RRC' && o.valorApp == null);
     return {
         valor: promedio(valores),
         semanas: valores.length,
         programadas: opt.length,
         ejecutadas: conHechas.reduce((a, o) => a + (o.hechas ?? (o.ejec === 1 ? 1 : 0)), 0),
-        recuperadas: opt.filter(o => (o.ejec || 0) > 0 && (o.ejec || 0) < 1).length,
+        recuperadas: opt.reduce((a, o) => a + (o.recuperadaN || 0), 0),
         rrcRegistros: rrc.length,
         rrcPresentes: rrc.reduce((a, o) => a + (o.ejec || 0), 0),
         conHistorico: obs.some(o => o.hist),
-        te: promedio(te.map(o => o.valorApp!))
+        te: promedio(te.map(o => o.valorApp!)),
+        ee: promedio(ee.map(o => o.valorApp!))
     };
 }
 
@@ -147,12 +203,13 @@ const TooltipCumpl = ({ active, payload }: any) => {
             ) : (
                 <p className="flex justify-between gap-3"><span className="text-slate-600">Meta</span><span className="font-black text-slate-800">{META_SP} %</span></p>
             )}
-            {d.programadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Hechas / exigidas</span><span className="font-black text-slate-800">{d.ejecutadas} / {d.programadas}</span></p>}
-            {d.recuperadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Atrasos recuperados al 50 %</span><span className="font-black text-amber-700">{d.recuperadas}</span></p>}
+            {d.programadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Realizadas / exigidas</span><span className="font-black text-slate-800">{d.ejecutadas} / {d.programadas}</span></p>}
+            {d.recuperadas > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Atrasos recuperados</span><span className="font-black text-amber-700">{d.recuperadas}</span></p>}
             {d.rrcRegistros > 0 && <p className="flex justify-between gap-3"><span className="text-slate-600">Asistencia RRC (presente / exigida)</span><span className="font-black text-slate-800">{d.rrcPresentes} / {d.rrcRegistros}</span></p>}
             {d.te != null && <p className="flex justify-between gap-3"><span className="text-slate-600">Trabajo Estandarizado (HDT)</span><span className="font-black text-slate-800">{pct(d.te)}</span></p>}
+            {d.ee != null && <p className="flex justify-between gap-3"><span className="text-slate-600">Entrenamiento Estandarizado (HILU en L)</span><span className="font-black text-slate-800">{pct(d.ee)}</span></p>}
             {d.semanas > 1 && <p className="text-[10px] text-slate-400">Promedio de {d.semanas} semanas</p>}
-            {d.conHistorico && <p className="text-[10px] text-slate-400">Incluye histórico del Excel ILU</p>}
+            {d.conHistorico && <p className="text-[10px] text-slate-400">Incluye histórico (medición manual)</p>}
         </div>
     );
 };
@@ -181,8 +238,38 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     const [loading, setLoading] = useState(true);
     const [errores, setErrores] = useState<string[]>([]);
     const [teSemanal, setTeSemanal] = useState<TESemana[]>([]);
+    const [eeSemanal, setEeSemanal] = useState<EESemana[]>([]);
+    // EE por supervisor (sus operarios directos): se atribuye al supervisor; planta/jefe/director usan el EE por planta
+    const [eeSupSemanal, setEeSupSemanal] = useState<EESupSemana[]>([]);
+    // Ausencia (vacaciones + inactividad manual): para prorratear/eximir lo exigido por persona en la semana
+    const [ausente, setAusente] = useState<((persona: string, fecha: string) => boolean) | null>(null);
     // Versiones de las reglas con su fecha de vigencia (cada semana se mide con la vigente en esa semana)
     const [versiones, setVersiones] = useState<VersionReglas[]>([]);
+
+    // Pantalla completa (para presentar en TV/junta): agranda el recuadro a toda la pantalla y las gráficas usan todo el alto
+    const seccionRef = useRef<HTMLElement>(null);
+    const [pantallaCompleta, setPantallaCompleta] = useState(false);
+    useEffect(() => {
+        const onChange = () => setPantallaCompleta(document.fullscreenElement === seccionRef.current);
+        document.addEventListener('fullscreenchange', onChange);
+        return () => document.removeEventListener('fullscreenchange', onChange);
+    }, []);
+    const alternarPantallaCompleta = () => {
+        if (document.fullscreenElement) { document.exitFullscreen?.(); return; }
+        const el = seccionRef.current;
+        if (el?.requestFullscreen) el.requestFullscreen().catch(() => {});
+    };
+
+    // Eje de % ajustable: por defecto el eje se acerca a los datos (así en periodos largos con valores bajos las
+    // columnas se ven más altas); con el botón se vuelve al eje fijo 0–100 %. Tope = máximo de los datos + aire,
+    // redondeado a la decena, mínimo 20 y máximo 100 (si algún valor pasa de 90, llega a 100).
+    const [ejeAjustado, setEjeAjustado] = useState(true);
+    const topeEje = (vals: (number | null | undefined)[]) => {
+        if (!ejeAjustado) return 100;
+        const m = Math.max(0, ...vals.filter((v): v is number => v != null && isFinite(v)));
+        if (m <= 0) return 100;
+        return Math.min(100, Math.max(20, Math.ceil((m + 5) / 10) * 10));
+    };
 
     const [anios, setAnios] = useState<number[]>([anioActual]);
     const [meses, setMeses] = useState<number[]>([]);
@@ -276,6 +363,37 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             } catch (e: any) {
                 if (vivo) setErrores(prev => [...prev, `Trabajo Estandarizado: ${e?.message || e}`]);
             }
+
+            // Entrenamiento Estandarizado por planta (HILU, no bloquea el resto del tablero)
+            try {
+                const { filas, errores: errEE } = await actualizarEntrenamientoEstandarizado();
+                if (!vivo) return;
+                setEeSemanal(filas);
+                if (errEE.length) setErrores(prev => [...prev, ...errEE]);
+            } catch (e: any) {
+                if (vivo) setErrores(prev => [...prev, `Entrenamiento Estandarizado: ${e?.message || e}`]);
+            }
+
+            // EE por supervisor (operarios directos): guarda la foto de la semana y trae todas las semanas congeladas
+            try {
+                const { filas, errores: errSup } = await actualizarSupervisoresEE();
+                if (!vivo) return;
+                setEeSupSemanal(filas);
+                if (errSup.length) setErrores(prev => [...prev, ...errSup]);
+            } catch (e: any) {
+                if (vivo) setErrores(prev => [...prev, `Entrenamiento Estandarizado (supervisores): ${e?.message || e}`]);
+            }
+
+            // Ausencias (vacaciones + inactividad): no bloquea el tablero; si falla, no prorratea (sin falsos positivos)
+            try {
+                const { ausente: fn, vacacionesError, inactividadError } = await cargarAusentesSP();
+                if (!vivo) return;
+                setAusente(() => fn);
+                if (vacacionesError) setErrores(prev => [...prev, `Vacaciones (no se descontaron): ${vacacionesError}`]);
+                if (inactividadError && !/falta ejecutar/.test(inactividadError)) setErrores(prev => [...prev, `Inactividad: ${inactividadError}`]);
+            } catch (e: any) {
+                if (vivo) setErrores(prev => [...prev, `Ausencias: ${e?.message || e}`]);
+            }
         })();
         return () => { vivo = false; };
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -337,21 +455,141 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         });
         const desde = finHistorico ? new Date(Date.parse(`${finHistorico}T00:00:00Z`) + 86400000).toISOString().slice(0, 10) : `${anioActual}-01-01`;
         const vs: VersionReglas[] = versiones.length ? versiones : [{ desde: '2000-01-03', reglas }];
-        const { cupos, sinPersona } = calcularCuposVersiones(ej, vs, desde, hoy);
+        const { cupos, sinPersona } = calcularCuposVersiones(ej, vs, desde, hoy, ausente || undefined);
         return { cuposApp: cupos.map(c => ({ ...c, persona: aliasPersonaSP(titulo(c.persona)), rolP: rolTablero(c.rol) })), sinPersona };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [crudo, reglas, versiones, finHistorico, hoy, empPorCorreo, asistencias, procesoPersonaRRC, companerosRRC]);
+    }, [crudo, reglas, versiones, finHistorico, hoy, empPorCorreo, asistencias, procesoPersonaRRC, companerosRRC, ausente]);
+
+    // Semanas que mide la app: desde el lunes siguiente al histórico (S44) hasta la semana en curso. EE y TE no guardan
+    // historia por fecha, así que estas semanas sin foto se igualan con la foto más reciente de cada planta.
+    const semanasApp = useMemo(() => {
+        const sumar1 = (iso: string) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+        const desde = finHistorico ? sumar1(finHistorico) : `${hoy.slice(0, 4)}-01-01`;
+        return semanasEntre(desde, hoy);
+    }, [finHistorico, hoy]);
 
     // Trabajo Estandarizado: un % por planta y semana (50 % cobertura + 50 % calidad HDT), según las reglas
     const teApp = useMemo(() => {
-        return teSemanal.filter(x => {
+        return igualarSemanas(teSemanal, semanasApp).filter(x => {
             const h = (reglasVigentes(versiones, x.fecha) || reglas).herramientas.find(y => y.codigo === 'TE');
             return x.te != null && !!h && Object.values(h.roles).includes('aplica') && h.plantas[x.planta] !== 'no_aplica';
         });
-    }, [teSemanal, reglas, versiones]);
+    }, [teSemanal, reglas, versiones, semanasApp]);
+
+    // Entrenamiento Estandarizado: un % por planta y semana (operarios en L/U ÷ operarios), según las reglas
+    const eeApp = useMemo(() => {
+        return igualarSemanas(eeSemanal, semanasApp).filter(x => {
+            const h = (reglasVigentes(versiones, x.fecha) || reglas).herramientas.find(y => y.codigo === 'EE');
+            return x.ee != null && !!h && Object.values(h.roles).includes('aplica') && h.plantas[x.planta] !== 'no_aplica';
+        });
+    }, [eeSemanal, reglas, versiones, semanasApp]);
 
     // RRC: se mide con los cupos de la frecuencia (cuposApp, herramienta RRC); ya no como presentes ÷ registros
     const rrcApp = useMemo(() => [] as { fecha: string; persona: string; rolP: Rol; planta: string | null; ejec: number }[], []);
+
+    // Persona → sus plantas y su rol (de los cupos). EE y TE son por planta, pero se le atribuyen a la persona que es
+    // responsable de esas plantas (supervisor/jefe/director), si la herramienta aplica a su rol en las Reglas.
+    const plantasPorPersona = useMemo(() => {
+        const m = new Map<string, Set<string>>();
+        cuposApp.forEach(c => { const k = norm(c.persona); if (!m.has(k)) m.set(k, new Set()); c.plantas.forEach(p => m.get(k)!.add(p)); });
+        return m;
+    }, [cuposApp]);
+    const rolSPpersona = useMemo(() => {
+        const m = new Map<string, RolSP>();
+        cuposApp.forEach(c => { const k = norm(c.persona); if (!m.has(k)) m.set(k, c.rol); });
+        return m;
+    }, [cuposApp]);
+    // Planta oficial por nombre NORMALIZADO (en las Reglas los valores ya son códigos: ['CALID'], ['MS']…). Se indexa por
+    // norm() porque el nombre que llega de los cupos/histórico puede traer tildes o venir sin apellidos.
+    const plantaPersonaNorm = useMemo(() => {
+        const m = new Map<string, string[]>();
+        Object.entries(reglas.plantaPersona || {}).forEach(([n, v]) => { const l = Array.isArray(v) ? v : v ? [v] : []; if (l.length) m.set(norm(n), l); });
+        return m;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [reglas]);
+    // Plantas OFICIALES de la persona (Reglas → plantaPersona). Es su "casa": un supervisor de Calidad es CALID aunque
+    // ejecute RRC/OPT en MS o FV (inspectores de calidad se miden solo como Calidad). Si las Reglas no la ubican, se usa
+    // la planta de sus cupos como respaldo.
+    const plantasOficiales = (persona: string) => {
+        const of = plantaPersonaNorm.get(norm(persona));
+        return of && of.length ? of : [...(plantasPorPersona.get(norm(persona)) || [])];
+    };
+    // ¿La persona estuvo ausente (vacaciones/inactividad) TODA la semana hábil (lun–vie)? Si sí, esa semana no se le mide
+    // nada: ni EE ni TE por planta (los cupos de frecuencia ya se prorratean a 0 por la ausencia). Así una semana completa
+    // de vacaciones (p. ej. Estiven en la S50) desaparece de su cumplimiento, no se le exige el EE/TE de su planta.
+    const ausenteSemana = (persona: string, viernes: string) => {
+        if (!ausente) return false;
+        const dia = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+        for (let i = 0; i < 5; i++) if (!ausente(persona, dia(viernes, -i))) return false;  // vie, jue, mié, mar, lun
+        return true;
+    };
+    // Plantas de la persona que entran, cruzando con el filtro Planta del encabezado (si hay)
+    const plantasDeLaPersona = (persona: string, plantasFiltro: string[]) => {
+        const suyas = plantasOficiales(persona);
+        return plantasFiltro.length ? suyas.filter(p => plantasFiltro.includes(p)) : suyas;
+    };
+    // ¿La herramienta por planta (TE/EE) aplica al rol de la persona, según la versión de las Reglas de esa fecha?
+    const herrPlantaAplica = (cod: 'TE' | 'EE', persona: string, fecha: string) => {
+        const rol = rolSPpersona.get(norm(persona));
+        const h = (reglasVigentes(versiones, fecha) || reglas).herramientas.find(y => y.codigo === cod);
+        return !!h && !!rol && h.roles[rol] === 'aplica';
+    };
+    // EE de hoy por planta y por supervisor (la HILU no guarda historia: el mismo valor vale para todas las semanas)
+    const eePlantaHoy = useMemo(() => {
+        const m = new Map<string, number>();
+        [...eeSemanal].sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(x => { if (x.ee != null) m.set(x.planta, x.ee); });
+        return m;
+    }, [eeSemanal]);
+    const eeSupHoy = useMemo(() => {
+        const m = new Map<string, { ee: number; operarios: number | null; enL: number | null }>();
+        [...eeSupSemanal].sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(x => { if (x.ee != null) m.set(norm(x.supervisor), { ee: x.ee, operarios: x.operarios, enL: x.en_l }); });
+        return m;
+    }, [eeSupSemanal]);
+    // EE por planta y por supervisor CONGELADO por semana (la foto que se guardó esa semana). Las semanas sin foto se
+    // rellenan con la última foto anterior (o la primera disponible). Así la historia de cada semana no se mueve cuando
+    // la HILU cambia después.
+    const eePlantaPorSemana = useMemo(() => {
+        const m = new Map<string, Map<string, number>>();
+        eeApp.forEach(x => { if (x.ee == null) return; if (!m.has(x.semana)) m.set(x.semana, new Map()); m.get(x.semana)!.set(x.planta, x.ee); });
+        return m;
+    }, [eeApp]);
+    const eeSupPorSemana = useMemo(() => {
+        const porSup = new Map<string, EESupSemana[]>();
+        eeSupSemanal.forEach(x => { if (x.ee == null) return; const k = norm(x.supervisor); if (!porSup.has(k)) porSup.set(k, []); porSup.get(k)!.push(x); });
+        const m = new Map<string, Map<string, { ee: number; operarios: number | null; enL: number | null }>>();
+        semanasApp.forEach(s => m.set(s.clave, new Map()));
+        porSup.forEach((filas, sup) => {
+            const ord = [...filas].sort((a, b) => a.semana.localeCompare(b.semana));
+            const bySem = new Map(ord.map(f => [f.semana, f]));
+            let last = ord[0] || null;
+            semanasApp.forEach(s => {
+                const d = bySem.get(s.clave); if (d) last = d;
+                const use = d || last; if (use && use.ee != null) m.get(s.clave)!.set(sup, { ee: use.ee, operarios: use.operarios, enL: use.en_l });
+            });
+        });
+        return m;
+    }, [eeSupSemanal, semanasApp]);
+    // EE que se le atribuye a una persona según su rol: supervisor → sus operarios directos; jefe → promedio de sus
+    // plantas; director (Gerente) → promedio de todas; otros → promedio de sus plantas. Si se pasa `semana`, usa la foto
+    // congelada de esa semana; si no, la de hoy. Devuelve % y un detalle legible.
+    // `plantasFiltro`: si hay plantas seleccionadas (clic en la gráfica de plantas o filtro Planta), el EE de la persona
+    // se restringe a esas plantas; un supervisor que no pertenece a ninguna de ellas devuelve null (sale del gráfico).
+    const eeDePersona = (persona: string, semana?: string, plantasFiltro?: string[]): { ee: number | null; detalle: string } => {
+        const rol = rolSPpersona.get(norm(persona));
+        const mapPlanta = (semana && eePlantaPorSemana.get(semana)) || eePlantaHoy;
+        const mapSup = (semana && eeSupPorSemana.get(semana)) || eeSupHoy;
+        const filtro = plantasFiltro && plantasFiltro.length ? plantasFiltro : null;
+        const prom = (plts: string[]) => { const base = filtro ? plts.filter(p => filtro.includes(p)) : plts; const v = base.map(p => mapPlanta.get(p)).filter((x): x is number => x != null); return { ee: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null, detalle: base.filter(p => mapPlanta.has(p)).map(p => `${p} ${Math.round(mapPlanta.get(p)!)} %`).join(' · ') }; };
+        if (rol === 'Supervisor') {
+            // Con filtro de planta, el supervisor solo cuenta si su planta OFICIAL está entre las seleccionadas
+            if (filtro && !plantasOficiales(persona).some(p => filtro.includes(p))) return { ee: null, detalle: '' };
+            const s = mapSup.get(norm(persona));
+            return s ? { ee: s.ee, detalle: `${s.enL ?? '—'} de ${s.operarios ?? '—'} operarios directos en L/U` } : { ee: null, detalle: 'sin operarios directos' };
+        }
+        if (rol === 'Gerente') return prom([...mapPlanta.keys()]);
+        if (rol === 'Jefe') { const j = EE_JEFE_PLANTAS.find(j => norm(j.jefe) === norm(persona)); return prom(j ? j.plantas : [...(plantasPorPersona.get(norm(persona)) || [])]); }
+        return prom([...(plantasPorPersona.get(norm(persona)) || [])]);
+    };
 
     // Observaciones según el filtro cruzado (herramienta / planta / persona)
     const observaciones = (f: Filtro): Obs[] => {
@@ -359,10 +597,14 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         // Plantas en juego: la elegida en la gráfica o las del filtro Planta del encabezado
         const plantas = f.planta ? [f.planta] : plantasSel;
         const nivel = f.persona ? 'persona' : plantas.length ? 'planta' : 'firplak';
-        // Persona + planta: el histórico de personas no tiene planta, solo cuenta la app
-        if (!(f.persona && plantas.length) && !plantas.includes(SIN_PLANTA)) {
+        // Persona + planta: el histórico de personas no tiene planta, solo cuenta la app.
+        // EE y TE son herramientas que la app empezó a medir en la S44 (operarios en L/U y HDT por planta); el histórico
+        // de Excel (hasta la S43) solo tenía el cumplimiento GENERAL, no EE/TE por planta. Por eso el histórico nunca
+        // alimenta el EE ni el TE: si no, un valor de Excel en S43 (p. ej. 100) inflaría el promedio del EE/TE de la app.
+        if (!(f.persona && plantas.length) && !plantas.includes(SIN_PLANTA) && f.herr !== 'EE' && f.herr !== 'TE') {
             historico.forEach(h => {
                 if (h.nivel !== nivel) return;
+                if (h.herramienta === 'EE' || h.herramienta === 'TE') return;
                 if ((h.herramienta || null) !== (f.herr || null)) return;
                 if (nivel === 'planta' && !plantas.includes(h.planta || '')) return;
                 if (nivel === 'persona' && norm(h.persona) !== norm(f.persona)) return;
@@ -377,14 +619,32 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             const s = semanaDe(c.fecha);
             // Las de más cuentan en lo hecho (2/1), no en el cumplimiento; una recuperada vale 50 % pero no es "hecha"
             if (c.extra) { out.push({ fecha: c.fecha, semana: s.clave, viernes: s.viernes, ejec: 0, hechas: 1, soloConteo: true, hist: false, grupo: c.herr }); return; }
-            out.push({ fecha: c.fecha, semana: s.clave, viernes: s.viernes, ejec: c.ejec, hechas: c.ejec === 1 ? 1 : 0, hist: false, grupo: c.herr });
+            out.push({ fecha: c.fecha, semana: s.clave, viernes: s.viernes, ejec: c.ejec, hechas: c.ejec === 1 && !c.recuperadaCon ? 1 : 0, hist: false, grupo: c.herr, recuperada: !!c.recuperadaCon, recuperadaN: c.recuperadaCon ? c.recuperadaCon.split(',').filter(Boolean).length : 0 });
         });
-        // TE es por planta: no entra cuando se mira una persona
-        if ((!f.herr || f.herr === 'TE') && !f.persona) teApp.forEach(x => {
-            if (plantas.length && !plantas.includes(x.planta)) return;
-            const s = semanaDe(x.fecha);
-            out.push({ fecha: x.fecha, semana: x.semana, viernes: s.viernes, valorApp: x.te!, hist: false, grupo: 'TE' });
-        });
+        // TE es por planta. Para una persona, se le atribuye el TE de SUS plantas (si TE aplica a su rol); para una
+        // planta/FIRPLAK, las plantas del filtro. Con varias plantas, la semana promedia sus % (grupo 'TE').
+        if (!f.herr || f.herr === 'TE') {
+            const plts = f.persona ? plantasDeLaPersona(f.persona, plantas) : plantas;
+            if (!(f.persona && !plts.length)) teApp.forEach(x => {
+                if (plts.length && !plts.includes(x.planta)) return;
+                if (f.persona && !herrPlantaAplica('TE', f.persona, x.fecha)) return;
+                const s = semanaDe(x.fecha);
+                if (f.persona && ausenteSemana(f.persona, s.viernes)) return;  // ausente toda la semana: no se le mide
+                out.push({ fecha: x.fecha, semana: x.semana, viernes: s.viernes, valorApp: x.te!, hist: false, grupo: 'TE' });
+            });
+        }
+        // EE: a una persona se le atribuye según su rol (supervisor → operarios directos; jefe/director → promedio de
+        // plantas); un solo valor para todas las semanas (la HILU no guarda historia). Por planta/FIRPLAK: el EE por planta.
+        if (!f.herr || f.herr === 'EE') {
+            const per = f.persona;
+            if (per) {
+                semanasApp.forEach(s => { if (!herrPlantaAplica('EE', per, s.viernes)) return; if (ausenteSemana(per, s.viernes)) return; const { ee } = eeDePersona(per, s.clave, plantas); if (ee != null) out.push({ fecha: s.viernes, semana: s.clave, viernes: s.viernes, valorApp: ee, hist: false, grupo: 'EE' }); });
+            } else eeApp.forEach(x => {
+                if (plantas.length && !plantas.includes(x.planta)) return;
+                const s = semanaDe(x.fecha);
+                out.push({ fecha: x.fecha, semana: x.semana, viernes: s.viernes, valorApp: x.ee!, hist: false, grupo: 'EE' });
+            });
+        }
         if (!f.herr || f.herr === 'RRC') rrcApp.forEach(x => {
             if (plantas.length && !plantas.includes(x.planta || SIN_PLANTA)) return;
             if (f.persona && norm(x.persona) !== norm(f.persona)) return;
@@ -419,8 +679,9 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         cuposApp.forEach(c => s.add(c.fecha));
         rrcApp.forEach(x => s.add(x.fecha));
         teApp.forEach(x => s.add(x.fecha));
+        eeApp.forEach(x => s.add(x.fecha));
         return [...s].sort();
-    }, [historico, cuposApp, rrcApp, teApp]);
+    }, [historico, cuposApp, rrcApp, teApp, eeApp, eePlantaHoy, eeSupHoy, eePlantaPorSemana, eeSupPorSemana, semanasApp]);
     const aniosDisponibles = useMemo(() => {
         const s = new Set(fechasConDato.map(f => Number(f.slice(0, 4))));
         s.add(anioActual);
@@ -449,7 +710,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     // 1) Cumplimiento general FIRPLAK en el tiempo
     const obsGeneral = useMemo(() => observaciones(cruce()).filter(pasaPeriodo),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [historico, cuposApp, rrcApp, teApp, selHerr, selPlanta, selPersona, plantasSel, anios, meses, semanasSel, diasSel]);
+        [historico, cuposApp, rrcApp, teApp, eeApp, eePlantaHoy, eeSupHoy, eePlantaPorSemana, eeSupPorSemana, semanasApp, selHerr, selPlanta, selPersona, plantasSel, anios, meses, semanasSel, diasSel]);
     const columnasDe = (gran: Gran, mes: string | null = null) => {
         const g = new Map<string, Obs[]>();
         obsGeneral.forEach(o => {
@@ -482,10 +743,11 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         cuposApp.forEach(c => codigos.add(c.herr));
         if (rrcApp.length) codigos.add('RRC');
         if (teApp.length) codigos.add('TE');
+        if (eeApp.length) codigos.add('EE');
         return [...codigos].map(c => ({ key: c, nombre: nombreHerramienta(c), ...categoria({ ...cruce('herr'), herr: c }) }))
             .filter(x => x.valor !== null).sort((a, b) => b.valor! - a.valor!);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [historico, cuposApp, rrcApp, teApp, selPlanta, selPersona, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
+    }, [historico, cuposApp, rrcApp, teApp, eeApp, eePlantaHoy, eeSupHoy, eePlantaPorSemana, eeSupPorSemana, semanasApp, selPlanta, selPersona, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
     const porPlanta = useMemo(() => {
         const plantas = plantasSel.length ? [...plantasSel] : PLANTAS_SP.map(p => p.value);
         if (!plantasSel.length && (cuposApp.some(c => !c.plantas.length) || rrcApp.some(x => !x.planta))) plantas.push(SIN_PLANTA);
@@ -493,7 +755,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             .filter(x => x.valor !== null)
             .sort((a, b) => (b.valor ?? -1) - (a.valor ?? -1) || a.key.localeCompare(b.key));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [historico, cuposApp, rrcApp, teApp, selHerr, selPersona, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
+    }, [historico, cuposApp, rrcApp, teApp, eeApp, eePlantaHoy, eeSupHoy, eePlantaPorSemana, eeSupPorSemana, semanasApp, selHerr, selPersona, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
     const personas = useMemo(() => {
         const m = new Map<string, { nombre: string; rol: Rol }>();
         historico.forEach(h => { if (h.nivel === 'persona' && h.persona) m.set(norm(h.persona), { nombre: titulo(h.persona), rol: (h.rol as Rol) || 'Otro' }); });
@@ -502,12 +764,18 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         // Ocultas en las reglas actuales: no salen en la gráfica ni en el resumen por persona
         return [...m.values()].filter(p => !oculta(p.nombre));
     }, [historico, cuposApp, rrcApp, oculta]);
-    const porPersona = useMemo(() => personas
-        .filter(p => rol === 'todos' || p.rol === rol)
-        .map(p => ({ key: p.nombre, nombre: p.nombre, rol: p.rol, ...categoria({ ...cruce('persona'), persona: p.nombre }) }))
-        .filter(x => x.valor !== null).sort((a, b) => b.valor! - a.valor!),
+    const porPersona = useMemo(() => {
+        // Con filtro de planta, una persona solo aparece si esa planta es su planta OFICIAL (un supervisor de Calidad no
+        // sale bajo MS/FV aunque ejecute allí: los de calidad se miden solo como Calidad)
+        const plantasFiltro = selPlanta ? [selPlanta] : plantasSel;
+        return personas
+            .filter(p => rol === 'todos' || p.rol === rol)
+            .filter(p => !plantasFiltro.length || plantasOficiales(p.nombre).some(x => plantasFiltro.includes(x)))
+            .map(p => ({ key: p.nombre, nombre: p.nombre, rol: p.rol, ...categoria({ ...cruce('persona'), persona: p.nombre }) }))
+            .filter(x => x.valor !== null).sort((a, b) => b.valor! - a.valor!);
+    },
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [personas, rol, historico, cuposApp, rrcApp, teApp, selHerr, selPlanta, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
+        [personas, rol, historico, cuposApp, rrcApp, teApp, eeApp, selHerr, selPlanta, selPeriodo, sel, mesSeg, plantasSel, anios, meses, semanasSel, diasSel]);
 
     // Tarjetas: periodos fijos (hoy, semana, mes y año en curso) con el filtro cruzado; la general con los filtros
     const kpiDe = (pasa: (o: Obs) => boolean) => resumen(observaciones(cruce()).filter(pasa));
@@ -531,7 +799,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     // con los filtros del encabezado, la columna elegida (semana, día o mes) y los filtros cruzados (herramienta,
     // planta, persona)
     const detalle = useMemo(() => {
-        const filas: { fecha: string; semana: string; persona: string; rol: string; herr: string; planta: string; resultado: string; ok: boolean | null; hist: boolean; te?: number; plantas?: string[]; extra?: boolean; valor?: number }[] = [];
+        const filas: { fecha: string; semana: string; persona: string; rol: string; herr: string; planta: string; resultado: string; ok: boolean | null; hist: boolean; te?: number; plantas?: string[]; extra?: boolean; valor?: number; recuperada?: boolean }[] = [];
         const dm = (f: string) => f.split('-').reverse().slice(0, 2).join('/');
         const plantas = selPlanta ? [selPlanta] : plantasSel;
         cuposApp.forEach(c => {
@@ -544,8 +812,8 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             if (oculta(c.persona)) return;
             filas.push({ fecha: c.fecha, semana: `S${sm.semana}`, persona: c.persona, rol: c.rolP, herr: nombreHerramienta(c.herr), planta: c.plantas.join(', ') || SIN_PLANTA, plantas: c.plantas.length ? c.plantas : [SIN_PLANTA],
                 resultado: c.extra ? (c.recupera ? `Ejecutada (de más · recupera la del ${dm(c.recupera)})` : 'Ejecutada (de más)')
-                    : c.ejec === 1 ? 'Ejecutada' : c.ejec > 0 ? `No ejecutada · recuperada ${Math.round(c.ejec * 100)} % (con la del ${dm(c.recuperadaCon || '')})` : 'No ejecutada',
-                ok: c.extra || c.ejec === 1 ? true : c.ejec > 0 ? null : false, hist: false, extra: !!c.extra, valor: c.extra ? 0 : c.ejec });
+                    : c.recuperadaCon ? `No ejecutada · recuperada ${Math.round(c.ejec * 100)} % (con la del ${dm((c.recuperadaCon || '').split(',').pop()!.trim())})` : c.ejec === 1 ? 'Ejecutada' : 'No ejecutada',
+                ok: c.extra || c.ejec === 1 ? true : c.ejec > 0 ? null : false, hist: false, extra: !!c.extra, valor: c.extra ? 0 : c.ejec, recuperada: !c.extra && !!c.recuperadaCon });
         });
         historico.forEach(h => {
             if (h.nivel !== 'persona' || !h.persona) return;
@@ -558,24 +826,54 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             filas.push({ fecha: sm.viernes, semana: `S${sm.semana}`, persona: titulo(h.persona), rol: h.rol || '—', herr: h.herramienta ? nombreHerramienta(h.herramienta) : 'Todas (Excel)',
                 planta: '—', resultado: `${Number(h.cumplimiento).toFixed(1)} %`, ok: h.cumplimiento >= META_SP ? true : h.cumplimiento < LIM_INF ? false : null, hist: true });
         });
-        if ((!selHerr || selHerr === 'TE') && !selPersona) teApp.forEach(x => {
-            const sm = semanaDe(x.fecha);
-            const o = { fecha: x.fecha, semana: x.semana, viernes: sm.viernes, hist: false } as Obs;
-            if (!pasaPeriodo(o) || !enSel(o)) return;
-            if (plantas.length && !plantas.includes(x.planta)) return;
+        if (!selHerr || selHerr === 'TE') {
+            const plts = selPersona ? plantasDeLaPersona(selPersona, plantas) : plantas;
+            if (!(selPersona && !plts.length)) teApp.forEach(x => {
+                const sm = semanaDe(x.fecha);
+                const o = { fecha: x.fecha, semana: x.semana, viernes: sm.viernes, hist: false } as Obs;
+                if (!pasaPeriodo(o) || !enSel(o)) return;
+                if (plts.length && !plts.includes(x.planta)) return;
+                if (selPersona && !herrPlantaAplica('TE', selPersona, x.fecha)) return;
+                if (selPersona && ausenteSemana(selPersona, sm.viernes)) return;  // ausente toda la semana: no se le mide
+                const f1 = (v: number | null) => (v == null ? '—' : `${v.toFixed(1)} %`);
+                filas.push({ fecha: x.fecha, semana: `S${sm.semana}`, persona: selPersona || '—', rol: selPersona ? (rolSPpersona.get(norm(selPersona)) || 'Planta') : 'Planta', herr: nombreHerramienta('TE'), planta: x.planta, plantas: [x.planta],
+                    resultado: `${f1(x.te)} (cobertura ${f1(x.cobertura)} · calidad HDT ${f1(x.calidad)})${selPersona ? ' · planta' : ''}`, ok: x.te! >= META_SP ? true : x.te! < LIM_INF ? false : null, hist: false, te: x.te! });
+            });
+        }
+        if (!selHerr || selHerr === 'EE') {
             const f1 = (v: number | null) => (v == null ? '—' : `${v.toFixed(1)} %`);
-            filas.push({ fecha: x.fecha, semana: `S${sm.semana}`, persona: '—', rol: 'Planta', herr: nombreHerramienta('TE'), planta: x.planta, plantas: [x.planta],
-                resultado: `${f1(x.te)} (cobertura ${f1(x.cobertura)} · calidad HDT ${f1(x.calidad)})`, ok: x.te! >= META_SP ? true : x.te! < LIM_INF ? false : null, hist: false, te: x.te! });
-        });
+            if (selPersona) {
+                // EE por rol de la persona (supervisor = operarios directos; jefe/director = promedio de plantas), congelado por semana
+                const rolP = rolSPpersona.get(norm(selPersona)) || 'Planta';
+                semanasApp.forEach(s => {
+                    if (!herrPlantaAplica('EE', selPersona, s.viernes)) return;
+                    if (ausenteSemana(selPersona, s.viernes)) return;  // ausente toda la semana: no se le mide
+                    const { ee, detalle: detEE } = eeDePersona(selPersona, s.clave, plantas);
+                    if (ee == null) return;
+                    const sm = semanaDe(s.viernes);
+                    const o = { fecha: s.viernes, semana: s.clave, viernes: s.viernes, hist: false } as Obs;
+                    if (!pasaPeriodo(o) || !enSel(o)) return;
+                    filas.push({ fecha: s.viernes, semana: `S${sm.semana}`, persona: selPersona, rol: rolP, herr: nombreHerramienta('EE'), planta: '—', plantas: [],
+                        resultado: `${f1(ee)} (${detEE})`, ok: ee >= META_SP ? true : ee < LIM_INF ? false : null, hist: false, te: ee });
+                });
+            } else eeApp.forEach(x => {
+                const sm = semanaDe(x.fecha);
+                const o = { fecha: x.fecha, semana: x.semana, viernes: sm.viernes, hist: false } as Obs;
+                if (!pasaPeriodo(o) || !enSel(o)) return;
+                if (plantas.length && !plantas.includes(x.planta)) return;
+                filas.push({ fecha: x.fecha, semana: `S${sm.semana}`, persona: '—', rol: 'Planta', herr: nombreHerramienta('EE'), planta: x.planta, plantas: [x.planta],
+                    resultado: `${f1(x.ee)} (${x.en_l ?? '—'} de ${x.operarios ?? '—'} operarios en L/U)`, ok: x.ee! >= META_SP ? true : x.ee! < LIM_INF ? false : null, hist: false, te: x.ee! });
+            });
+        }
         return filas.sort((a, b) => b.fecha.localeCompare(a.fecha) || a.persona.localeCompare(b.persona) || a.herr.localeCompare(b.herr));
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [cuposApp, teApp, historico, oculta, sel, mesSeg, selHerr, selPlanta, selPersona, plantasSel, anios, meses, semanasSel, diasSel]);
+    }, [cuposApp, teApp, eeApp, historico, oculta, sel, mesSeg, selHerr, selPlanta, selPersona, plantasSel, anios, meses, semanasSel, diasSel]);
     type Conteo = { exig: number; ejec: number; pcts?: number[]; extra?: number; puntos?: number }
     const resumenDe = (clave: (f: typeof detalle[number]) => string | string[]) => {
-        const m = new Map<string, { exigidas: number; ejecutadas: number; puntos: number; hist: number[]; adicionales: number; herr: Map<string, Conteo>; pers: Map<string, Conteo>; fechas: Set<string>; roles: Set<string>; plantas: Set<string> }>();
+        const m = new Map<string, { exigidas: number; ejecutadas: number; realizadas: number; puntos: number; hist: number[]; adicionales: number; herr: Map<string, Conteo>; pers: Map<string, Conteo>; fechas: Set<string>; roles: Set<string>; plantas: Set<string> }>();
         detalle.forEach(f => { ([] as string[]).concat(clave(f)).forEach(k => {
             if (!k || k === '—') return;
-            if (!m.has(k)) m.set(k, { exigidas: 0, ejecutadas: 0, puntos: 0, hist: [], adicionales: 0, herr: new Map(), pers: new Map(), fechas: new Set(), roles: new Set(), plantas: new Set() });
+            if (!m.has(k)) m.set(k, { exigidas: 0, ejecutadas: 0, realizadas: 0, puntos: 0, hist: [], adicionales: 0, herr: new Map(), pers: new Map(), fechas: new Set(), roles: new Set(), plantas: new Set() });
             const x = m.get(k)!;
             if (f.rol && f.rol !== '—') x.roles.add(f.rol);
             if (f.hist) { x.hist.push(parseFloat(f.resultado)); return; }
@@ -593,11 +891,17 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 return;
             }
             // puntos: lo que vale para el cumplimiento (1 hecha, 0,5 recuperada con una de más, 0 no hecha)
+            // Una semana recuperada cuenta como cumplida (para el % y "No ejec"), pero NO es una ejecución real:
+            // la hizo una "de más" (ya contada en adicionales) y su fecha es el viernes de la semana (fechaFalta),
+            // no una ejecución verdadera. Por eso no suma a "Realizadas" ni aporta su fecha.
             const pts = f.valor ?? (f.ok ? 1 : 0);
+            const cumplida = !!f.ok;                       // semana al 100 % (por ejecución propia o recuperada)
+            const realizada = cumplida && !f.recuperada;   // ejecución real en su propia semana (con fecha real)
             x.exigidas += 1; x.puntos += pts;
-            if (f.ok) { x.ejecutadas += 1; x.fechas.add(f.fecha); }
-            const h = x.herr.get(f.herr) || { exig: 0, ejec: 0 }; h.exig += 1; h.puntos = (h.puntos || 0) + pts; if (f.ok) h.ejec += 1; x.herr.set(f.herr, h);
-            const pe = x.pers.get(f.persona) || { exig: 0, ejec: 0 }; pe.exig += 1; pe.puntos = (pe.puntos || 0) + pts; if (f.ok) pe.ejec += 1; x.pers.set(f.persona, pe);
+            if (cumplida) x.ejecutadas += 1;               // para "No ejec" = exigidas − semanas cumplidas
+            if (realizada) { x.realizadas += 1; x.fechas.add(f.fecha); } // + adicionales = "Realizadas"
+            const h = x.herr.get(f.herr) || { exig: 0, ejec: 0 }; h.exig += 1; h.puntos = (h.puntos || 0) + pts; if (realizada) h.ejec += 1; x.herr.set(f.herr, h);
+            const pe = x.pers.get(f.persona) || { exig: 0, ejec: 0 }; pe.exig += 1; pe.puntos = (pe.puntos || 0) + pts; if (realizada) pe.ejec += 1; x.pers.set(f.persona, pe);
             (f.plantas || []).forEach(p => x.plantas.add(p));
         }); });
         return [...m.entries()].map(([nombre, x]) => {
@@ -607,7 +911,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
             const pct = pctsTE.length ? promedio([...x.herr.values()].map(pctHerr))! : x.exigidas ? (x.puntos / x.exigidas) * 100 : (promedio(x.hist) ?? 0);
             const personas = [...x.pers.entries()].map(([n, c]) => ({ n, ...c, cumple: c.exig > 0 && ((c.puntos ?? c.ejec) / c.exig) * 100 >= META_SP }))
             return {
-                nombre, exigidas: x.exigidas, ejecutadas: x.ejecutadas, adicionales: x.adicionales, pct, cumple: pct >= META_SP, soloExcel: !x.exigidas && !pctsTE.length,
+                nombre, exigidas: x.exigidas, ejecutadas: x.ejecutadas, realizadas: x.realizadas, adicionales: x.adicionales, pct, cumple: pct >= META_SP, soloExcel: !x.exigidas && !pctsTE.length,
                 herramientas: [...x.herr.entries()].map(([n, c]) => ({ n, ...c })).sort((a, b) => a.n.localeCompare(b.n)),
                 fechas: [...x.fechas].sort().reverse(),
                 personas, personasNoCumplen: personas.filter(q => !q.cumple).map(q => q.n).sort(),
@@ -625,11 +929,136 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     const resumenPlanta = useMemo(() => resumenDe(f => (f.hist ? [] : f.plantas || [])),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [detalle]);
+    // Filtros de columna estilo Excel (como el Gestor de Mantenimiento) para las tablas resumen (persona/planta/herramienta)
+    const [filtrosTabla, setFiltrosTabla] = useState<Record<string, Record<string, string[]>>>({});
+    const [ordenTabla, setOrdenTabla] = useState<Record<string, Orden>>({});
+    const setFiltroTabla = (tipo: string, col: string, v: string[]) => setFiltrosTabla(s => ({ ...s, [tipo]: { ...(s[tipo] || {}), [col]: v } }));
+    const colResVal = (f: any, col: string): string => {
+        switch (col) {
+            case 'nombre': return f.nombre;
+            case 'rolplanta': return [f.rol, f.plantas].filter(Boolean).join(' · ') || '—';
+            case 'estado': return f.cumple ? 'Cumple' : 'No cumple';
+            case 'exigidas': return String(f.exigidas || 0);
+            case 'ejecutadas': return String(f.exigidas || f.adicionales ? f.realizadas + f.adicionales : 0);
+            case 'noejec': return String(f.exigidas ? f.exigidas - f.ejecutadas : 0);
+            case 'cumplimiento': return `${f.pct.toFixed(1)} %`;
+            // Detalle de lo calificado
+            case 'fecha': return f.fecha ? f.fecha.split('-').reverse().join('/') : '';
+            case 'semana': return f.semana || '';
+            case 'persona': return f.persona || '';
+            case 'rol': return f.rol || '';
+            case 'herr': return f.herr || '';
+            case 'planta': return f.planta || '';
+            case 'resultado': return f.resultado || '';
+            default: return '';
+        }
+    };
+    const colResSort = (f: any, col: string): number | string => {
+        switch (col) {
+            case 'exigidas': return f.exigidas || 0;
+            case 'ejecutadas': return f.exigidas || f.adicionales ? f.realizadas + f.adicionales : 0;
+            case 'noejec': return f.exigidas ? f.exigidas - f.ejecutadas : 0;
+            case 'cumplimiento': return f.pct;
+            case 'estado': return f.cumple ? 1 : 0;
+            case 'fecha': return f.fecha || '';
+            case 'semana': return f.semana || '';
+            default: return colResVal(f, col).toLowerCase();
+        }
+    };
+    const aplicarTabla = <T,>(tipo: string, filas: T[]): T[] => {
+        const fl = filtrosTabla[tipo] || {};
+        let r = filas.filter(f => Object.keys(fl).every(col => !fl[col]?.length || fl[col].includes(colResVal(f, col))));
+        const o = ordenTabla[tipo];
+        if (o) r = [...r].sort((a, b) => { const va = colResSort(a, o.col), vb = colResSort(b, o.col); const c = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb)); return o.dir === 'asc' ? c : -c; });
+        return r;
+    };
+    const valoresTabla = (tipo: string, col: string, filas: any[]): { valor: string; n: number }[] => {
+        const fl = filtrosTabla[tipo] || {};
+        const m = new Map<string, number>();
+        filas.forEach(f => { for (const c of Object.keys(fl)) if (c !== col && fl[c]?.length && !fl[c].includes(colResVal(f, c))) return; const v = colResVal(f, col); m.set(v, (m.get(v) || 0) + 1); });
+        const arr = [...m.entries()].map(([valor, n]) => ({ valor, n }));
+        if (['exigidas', 'ejecutadas', 'noejec', 'cumplimiento'].includes(col)) arr.sort((a, b) => parseFloat(a.valor) - parseFloat(b.valor));
+        else arr.sort((a, b) => a.valor.localeCompare(b.valor));
+        return arr;
+    };
+
     const [buscaDetalle, setBuscaDetalle] = useState('');
     const detalleVisible = useMemo(() => {
         const t = norm(buscaDetalle);
         return t ? detalle.filter(f => [f.persona, f.herr, f.planta, f.resultado, f.rol].some(v => norm(v).includes(t))) : detalle;
     }, [detalle, buscaDetalle]);
+    // Con los filtros de columna aplicados (además de la búsqueda)
+    const detalleFiltrado = useMemo(() => aplicarTabla('detalle', detalleVisible),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [detalleVisible, filtrosTabla, ordenTabla]);
+
+    // Resumen semana × herramienta de la persona elegida (opción A): exigidas, hechas, recuperadas, de más, % y qué quedó
+    // sin hacer. Así se revisa, una a una, semana con novedades. Respeta los mismos filtros del encabezado y las gráficas.
+    const desglosePersona = useMemo(() => {
+        if (!selPersona) return { filas: [] as ResumenPersonaFila[], porSemana: new Map<string, number | null>() };
+        const plantas = selPlanta ? [selPlanta] : plantasSel;
+        const g = new Map<string, ResumenPersonaFila>();
+        cuposApp.forEach(c => {
+            const sm = semanaDe(c.fecha);
+            const o = { fecha: c.fecha, semana: sm.clave, viernes: sm.viernes, hist: false } as Obs;
+            if (!pasaPeriodo(o) || !enSel(o)) return;
+            if (selHerr && c.herr !== selHerr) return;
+            if (!enPlantas(c.plantas, plantas)) return;
+            if (norm(c.persona) !== norm(selPersona)) return;
+            if (oculta(c.persona)) return;
+            const k = `${sm.clave}|${c.herr}`;
+            if (!g.has(k)) g.set(k, { clave: sm.clave, semana: `S${sm.semana}`, viernes: sm.viernes, herrCod: c.herr, herr: nombreHerramienta(c.herr), exigidas: 0, ejec: 0, hechas: 0, recuperadas: 0, demas: 0, sinHacer: [], recuperadasF: [], pct: null });
+            const x = g.get(k)!;
+            if (c.extra) { x.demas += 1; return; }
+            x.exigidas += 1; x.ejec += c.ejec;
+            if (c.recuperadaCon) { const ds = c.recuperadaCon.split(',').map(s => s.trim()).filter(Boolean); x.recuperadas += ds.length; x.recuperadasF.push(...ds); }
+            else if (c.ejec >= 1) x.hechas += 1;
+            else x.sinHacer.push(c.fecha);
+        });
+        const filas: ResumenPersonaFila[] = [...g.values()].map(x => ({ ...x, pct: x.exigidas ? (x.ejec / x.exigidas) * 100 : null }));
+        // TE y EE (por planta): se le atribuyen a la persona el % de SUS plantas (promedio si tiene varias), si aplica a su rol
+        const plts = plantasDeLaPersona(selPersona, plantas);
+        const addHerrPlanta = (cod: 'TE' | 'EE', app: { semana: string; planta: string; fecha: string; te?: number | null; ee?: number | null }[]) => {
+            if ((selHerr && selHerr !== cod) || !plts.length) return;
+            const porSem = new Map<string, { clave: string; semana: string; viernes: string; vals: number[]; det: string[] }>();
+            app.forEach(x => {
+                if (!plts.includes(x.planta) || !herrPlantaAplica(cod, selPersona, x.fecha)) return;
+                const sm = semanaDe(x.fecha);
+                if (ausenteSemana(selPersona, sm.viernes)) return;  // ausente toda la semana: no se le mide
+                const o = { fecha: x.fecha, semana: x.semana, viernes: sm.viernes, hist: false } as Obs;
+                if (!pasaPeriodo(o) || !enSel(o)) return;
+                const v = cod === 'TE' ? x.te : x.ee;
+                if (v == null) return;
+                if (!porSem.has(x.semana)) porSem.set(x.semana, { clave: x.semana, semana: `S${sm.semana}`, viernes: sm.viernes, vals: [], det: [] });
+                const e = porSem.get(x.semana)!; e.vals.push(v); e.det.push(`${x.planta} ${Math.round(v)} %`);
+            });
+            porSem.forEach(e => filas.push({
+                clave: e.clave, semana: e.semana, viernes: e.viernes, herrCod: cod, herr: nombreHerramienta(cod),
+                exigidas: 0, ejec: 0, hechas: 0, recuperadas: 0, demas: 0, sinHacer: [], recuperadasF: [],
+                pct: e.vals.length ? e.vals.reduce((a, b) => a + b, 0) / e.vals.length : null, porPlanta: true, detalle: e.det.join(' · '),
+            }));
+        };
+        addHerrPlanta('TE', teApp);
+        // EE por rol: supervisor → sus operarios directos; jefe → promedio de sus plantas; director → todas; un valor por semana
+        if (!selHerr || selHerr === 'EE') {
+            semanasApp.forEach(s => {
+                if (!herrPlantaAplica('EE', selPersona, s.viernes)) return;
+                if (ausenteSemana(selPersona, s.viernes)) return;  // ausente toda la semana: no se le mide
+                const { ee, detalle: detEE } = eeDePersona(selPersona, s.clave, plantas);
+                if (ee == null) return;
+                const sm = semanaDe(s.viernes);
+                const o = { fecha: s.viernes, semana: s.clave, viernes: s.viernes, hist: false } as Obs;
+                if (!pasaPeriodo(o) || !enSel(o)) return;
+                filas.push({ clave: s.clave, semana: `S${sm.semana}`, viernes: s.viernes, herrCod: 'EE', herr: nombreHerramienta('EE'), exigidas: 0, ejec: 0, hechas: 0, recuperadas: 0, demas: 0, sinHacer: [], recuperadasF: [], pct: ee, porPlanta: true, detalle: detEE });
+            });
+        }
+        const sem = new Map<string, number[]>();
+        filas.forEach(f => { if (f.pct == null) return; if (!sem.has(f.clave)) sem.set(f.clave, []); sem.get(f.clave)!.push(f.pct); });
+        const porSemana = new Map<string, number | null>([...sem.entries()].map(([k, v]) => [k, v.length ? v.reduce((a, b) => a + b, 0) / v.length : null]));
+        filas.sort((a, b) => b.viernes.localeCompare(a.viernes) || a.herr.localeCompare(b.herr));
+        return { filas, porSemana };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [cuposApp, teApp, eeApp, eePlantaHoy, eeSupHoy, eePlantaPorSemana, eeSupPorSemana, semanasApp, selPersona, selHerr, selPlanta, plantasSel, sel, mesSeg, anios, meses, semanasSel, diasSel, oculta, versiones, reglas]);
 
     const quitarTodo = () => { setMesSeg(null); setSelPeriodo(null); setSelHerr(null); setSelPlanta(null); setSelPersona(null); };
     // Borrar filtros: lo elegido en las gráficas y los filtros del encabezado (el año vuelve al año en curso)
@@ -643,7 +1072,9 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     const sufijo = [selHerr && nombreHerramienta(selHerr), plantasTitulo, selPersona].filter(Boolean).join(' · ');
 
     // Barras en el tiempo (mes, semana o día): clic en una columna la elige como filtro
-    const graficaTiempo = (cols: ReturnType<typeof columnasDe>, g: Gran) => (
+    const graficaTiempo = (cols: ReturnType<typeof columnasDe>, g: Gran) => {
+      const tope = topeEje(cols.map(c => c.valor));
+      return (
         <ResponsiveContainer width="100%" height="100%">
             <BarChart data={cols.map(c => ({ ...c, colectivo: true }))} margin={{ top: 22, right: 4, left: 54, bottom: 0 }} style={{ cursor: 'pointer' }}
                 onClick={(e: any) => {
@@ -656,7 +1087,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis dataKey="label" tick={{ fontSize: cols.length > 24 ? 8 : 10 }} interval={cols.length > 60 ? 'preserveStartEnd' : 0} />
-                <YAxis tick={{ fontSize: 9 }} width={32} domain={[0, 100]} tickFormatter={v => `${v}%`} />
+                <YAxis tick={{ fontSize: 9 }} width={32} domain={[0, tope]} allowDataOverflow tickFormatter={v => `${v}%`} />
                 <Tooltip content={<TooltipFlotante />} cursor={{ fill: '#f1f5f9' }} wrapperStyle={{ visibility: 'visible' }} />
                 <ReferenceLine y={LIM_SUP} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5}
                     label={{ value: `Sup. ${LIM_SUP}%`, position: 'left', offset: 34, fill: COLOR_META, fontSize: 9, fontWeight: 800 }} />
@@ -671,14 +1102,17 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 </Bar>
             </BarChart>
         </ResponsiveContainer>
-    );
+      );
+    };
 
     // Barras horizontales de una categoría: clic = filtro cruzado; la elegida queda resaltada
-    const barrasCategoria = (datos: any[], sel: string | null, onSel: (k: string | null) => void, anchoEje = 128) => (
+    const barrasCategoria = (datos: any[], sel: string | null, onSel: (k: string | null) => void, anchoEje = 128) => {
+      const tope = topeEje(datos.map(d => d.valor));
+      return (
         <ResponsiveContainer width="100%" height="100%" debounce={80} style={{ overflow: 'hidden' }}>
             <BarChart data={datos.map(d => ({ ...d, colectivo: true }))} layout="vertical" margin={{ top: 4, right: 44, left: 4, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-                <XAxis type="number" domain={[0, 100]} tick={{ fontSize: 9 }} tickFormatter={v => `${v}%`} />
+                <XAxis type="number" domain={[0, tope]} allowDataOverflow tick={{ fontSize: 9 }} tickFormatter={v => `${v}%`} />
                 <YAxis type="category" dataKey="nombre" width={anchoEje} tick={{ fontSize: 10, fill: '#334155' }} interval={0} />
                 <Tooltip content={<TooltipFlotante />} cursor={{ fill: '#f1f5f9' }} wrapperStyle={{ visibility: 'visible' }} />
                 {/* Límites del semáforo, como en las gráficas en el tiempo: verde ≥ superior, amarillo entre límites, rojo < inferior */}
@@ -691,15 +1125,17 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                 </Bar>
             </BarChart>
         </ResponsiveContainer>
-    );
+      );
+    };
 
     return (
-        <section className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-[#e2ded5]">
-            {/* Alto de cada gráfica: con alto fijo, lo que queda después del encabezado, las tarjetas y los títulos, repartido en 2 filas */}
-            <div className="space-y-2" style={{ ['--sp-h' as string]: altoPx ? `${Math.max(120, Math.floor((altoPx - 250) / 2))}px` : 'max(220px, calc((100dvh - 382px) / 2))' } as React.CSSProperties}>
+        <section ref={seccionRef} className={`bg-white shadow-sm border border-[#e2ded5] ${pantallaCompleta ? 'rounded-none p-4 overflow-y-auto' : 'rounded-2xl p-3.5 sm:p-4'}`}>
+            {/* Alto de cada gráfica: con alto fijo, lo que queda después del encabezado, las tarjetas y los títulos, repartido en 2 filas.
+                En pantalla completa se ignora el alto fijo y se usa toda la pantalla, para que las gráficas se vean grandes en el TV. */}
+            <div className="space-y-2" style={{ ['--sp-h' as string]: pantallaCompleta ? 'max(260px, calc((100dvh - 300px) / 2))' : altoPx ? `${Math.max(120, Math.floor((altoPx - 214) / 2))}px` : 'max(220px, calc((100dvh - 346px) / 2))' } as React.CSSProperties}>
                 {/* Encabezado: título y acción a la izquierda, filtros a la derecha */}
                 <div className="flex flex-wrap items-start justify-between gap-2 pb-2 border-b border-slate-100 text-xs">
-                    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-2">
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <h2 className="text-base font-black text-[#324354] whitespace-nowrap">Cumplimiento Sistema de Producción</h2>
                         {/* Reglas de medición: a quién aplica cada herramienta, metas y cálculo */}
                         <a href="/sistema-produccion/reglas"
@@ -712,6 +1148,28 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                             title="Quita lo elegido en las gráficas y los filtros Planta, Mes, Semana y Día (el año vuelve al año en curso)">
                             <Eraser className="w-3.5 h-3.5" /> Borrar filtros
                         </button>
+                        <button type="button" onClick={alternarPantallaCompleta}
+                            className="px-2 py-0.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
+                            title={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa (para presentar en TV o reunión)'}>
+                            {pantallaCompleta ? <><Minimize2 className="w-3.5 h-3.5" /> Salir</> : <><Maximize2 className="w-3.5 h-3.5" /> Pantalla completa</>}
+                        </button>
+                        <button type="button" onClick={() => setEjeAjustado(v => !v)}
+                            className="px-2 py-0.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
+                            title={ejeAjustado ? 'El eje se acerca a los datos (valores bajos se ven mejor). Clic para fijarlo en 0–100 %.' : 'El eje va de 0 a 100 %. Clic para acercarlo a los datos.'}>
+                            <Ruler className="w-3.5 h-3.5" /> {ejeAjustado ? 'Eje ajustado' : 'Eje 0–100 %'}
+                        </button>
+                        {/* Chips de lo que se está filtrando: en el encabezado, no en una fila aparte, para no gastar alto */}
+                        {chips.length > 0 && chips.map(c => (
+                            <button key={c.texto} onClick={c.quitar} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#324354] text-white text-[11px] font-bold hover:bg-[#25323f] whitespace-nowrap" title="Quitar este filtro">
+                                <span className="capitalize">{c.texto}</span> <X className="w-3 h-3" />
+                            </button>
+                        ))}
+                        {chips.length > 1 && <button onClick={quitarTodo} className="text-[11px] font-bold text-slate-500 hover:text-[#324354] underline whitespace-nowrap">Quitar todo</button>}
+                        {!loading && sinPersona > 0 && (
+                            <span className="text-[10px] font-semibold text-slate-400 whitespace-nowrap" title="Ejecuciones de Hora-Hora, OPT, OPT Sistémica, Bitácora o asistencias a la RRC de personas que no están en las Reglas de Medición (no tienen frecuencia exigida)">
+                                · {sinPersona} ejec. fuera de las Reglas no se cuentan
+                            </span>
+                        )}
                     </div>
                     <div className="flex flex-wrap items-start gap-1.5 w-full lg:w-auto">
                         <FiltroPbi compacto titulo="Planta" seleccion={plantasSel} opciones={PLANTAS_SP.map(p => ({ value: p.value, label: `${p.value} · ${p.label}` }))}
@@ -728,24 +1186,6 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                         {errores.map(e => <p key={e} className="flex items-start gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0" /> {e}</p>)}
                     </div>
                 )}
-                {!loading && sinPersona > 0 && (
-                    <p className="text-[10px] font-semibold text-slate-500" title="Ejecuciones de Hora-Hora, OPT, OPT Sistémica, Bitácora o asistencias a la RRC de personas que no están en las Reglas de Medición (no tienen frecuencia exigida)">
-                        {sinPersona} ejecución(es) de personas que no están en las Reglas de Medición no se cuentan.
-                    </p>
-                )}
-
-                {chips.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span className="font-bold text-slate-500">Filtrando por:</span>
-                        {chips.map(c => (
-                            <button key={c.texto} onClick={c.quitar} className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#324354] text-white font-bold hover:bg-[#25323f]" title="Quitar este filtro">
-                                <span className="capitalize">{c.texto}</span> <X className="w-3 h-3" />
-                            </button>
-                        ))}
-                        {chips.length > 1 && <button onClick={quitarTodo} className="text-[11px] font-bold text-slate-500 hover:text-[#324354] underline">Quitar todo</button>}
-                    </div>
-                )}
-
                 {/* Tarjetas: la general (filtros) y los periodos de medición: día, semana, mes y acumulado del año */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
                     <div className="col-span-2 px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between min-w-0">
@@ -755,12 +1195,12 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                         </span>
                         <span className="flex items-baseline justify-between gap-1">
                             <span className="text-lg sm:text-xl font-black leading-tight" style={{ color: colorColectivo(general.valor) }}>{loading ? '…' : pct(general.valor)}</span>
-                            {!loading && <span className="text-[9px] font-bold text-slate-400 whitespace-nowrap">{general.programadas > 0 ? `${general.ejecutadas} hechas · ${general.programadas} exigidas${general.recuperadas ? ` · ${general.recuperadas} recuperada(s) al 50 %` : ''}` : general.semanas ? `${general.semanas} semana(s)` : 'sin datos'}</span>}
+                            {!loading && <span className="text-[9px] font-bold text-slate-400 whitespace-nowrap">{general.programadas > 0 ? `${general.ejecutadas} realizadas · ${general.programadas} exigidas${general.recuperadas ? ` · ${general.recuperadas} recuperada(s)` : ''}` : general.semanas ? `${general.semanas} semana(s)` : 'sin datos'}</span>}
                         </span>
                     </div>
                     {kpis.map(k => (
                         <div key={k.titulo} className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs flex flex-col justify-between min-w-0"
-                            title={k.programadas ? `${k.ejecutadas} hechas · ${k.programadas} exigidas${k.recuperadas ? ` · ${k.recuperadas} recuperada(s) al 50 %` : ''}` : k.conHistorico ? 'Histórico del Excel ILU' : 'Sin ejecuciones exigidas en el periodo'}>
+                            title={k.programadas ? `${k.ejecutadas} realizadas · ${k.programadas} exigidas${k.recuperadas ? ` · ${k.recuperadas} recuperada(s)` : ''}` : k.conHistorico ? 'Histórico (medición manual hasta la semana 43 de 2026)' : 'Sin ejecuciones exigidas en el periodo'}>
                             <span className="text-[8px] font-bold uppercase truncate text-slate-500">{k.titulo}</span>
                             <span className="flex items-baseline justify-between gap-1">
                                 <span className="text-sm sm:text-base font-black leading-tight" style={{ color: colorColectivo(k.valor) }}>{loading ? '…' : pct(k.valor)}</span>
@@ -793,7 +1233,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                         </div>
                         <div className="h-[var(--sp-h)] w-full">
                             {loading ? cargador : !columnasSeg.length ? vacio(granSeg === 'dia'
-                                ? 'Sin ejecuciones exigidas por día para los filtros elegidos. El histórico del Excel es semanal: use Semanal.'
+                                ? 'Sin ejecuciones exigidas por día para los filtros elegidos. El histórico es semanal: use Semanal.'
                                 : 'Sin datos para los filtros elegidos.') : graficaTiempo(columnasSeg, granSeg)}
                         </div>
                     </div>
@@ -854,16 +1294,23 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                             <table className="w-full text-[11px]">
                                 <thead className="sticky top-0 z-10 bg-[#324354] text-white text-[10px] uppercase">
                                     <tr>
-                                        <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">{tipo === 'persona' ? 'Persona' : tipo === 'planta' ? 'Planta' : 'Herramienta'}</th>
-                                        {tipo === 'persona' && <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">Rol · Planta</th>}
+                                        <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">
+                                            <FiltroColumnaExcel col="nombre" titulo={tipo === 'persona' ? 'Persona' : tipo === 'planta' ? 'Planta' : 'Herramienta'}
+                                                valores={valoresTabla(tipo, 'nombre', filas)} seleccion={filtrosTabla[tipo]?.nombre || []} onSeleccion={v => setFiltroTabla(tipo, 'nombre', v)} orden={ordenTabla[tipo] || null} onOrden={o => setOrdenTabla(s => ({ ...s, [tipo]: o }))} /></th>
+                                        {tipo === 'persona' && <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">
+                                            <FiltroColumnaExcel col="rolplanta" titulo="Rol · Planta"
+                                                valores={valoresTabla(tipo, 'rolplanta', filas)} seleccion={filtrosTabla[tipo]?.rolplanta || []} onSeleccion={v => setFiltroTabla(tipo, 'rolplanta', v)} orden={ordenTabla[tipo] || null} onOrden={o => setOrdenTabla(s => ({ ...s, [tipo]: o }))} /></th>}
                                         {tipo !== 'persona' && <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">Personas</th>}
                                         {tipo !== 'herramienta' && <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">Herramientas (ejecutadas / exigidas)</th>}
                                         <th className="px-2 py-1.5 text-left font-black whitespace-nowrap">Fechas en que se ejecutó</th>
-                                        {['Exigidas', 'Ejecutadas', 'No ejec.', 'Cumplimiento', 'Estado'].map(h => <th key={h} className="px-2 py-1.5 text-right font-black whitespace-nowrap">{h}</th>)}
+                                        {([['exigidas', 'Exigidas'], ['ejecutadas', 'Ejecutadas'], ['noejec', 'No ejec.'], ['cumplimiento', 'Cumplimiento'], ['estado', 'Estado']] as const).map(([c, h]) => (
+                                            <th key={c} className="px-2 py-1.5 text-right font-black whitespace-nowrap">
+                                                <FiltroColumnaExcel col={c} titulo={h} valores={valoresTabla(tipo, c, filas)} seleccion={filtrosTabla[tipo]?.[c] || []} onSeleccion={v => setFiltroTabla(tipo, c, v)} orden={ordenTabla[tipo] || null} onOrden={o => setOrdenTabla(s => ({ ...s, [tipo]: o }))} /></th>
+                                        ))}
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 align-top">
-                                    {filas.map(f => (
+                                    {aplicarTabla(tipo, filas).map(f => (
                                         <tr key={f.nombre} className="hover:bg-[#F6F3EE]">
                                             <td className="px-2 py-1.5 font-semibold text-[#324354] whitespace-nowrap">{f.nombre}{f.soloExcel && <span className="ml-1 text-[9px] text-slate-400">(Excel)</span>}</td>
                                             {tipo === 'persona' && <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{[f.rol, f.plantas].filter(Boolean).join(' · ') || '—'}</td>}
@@ -889,7 +1336,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                                                 {f.fechas.length ? <>{f.fechas.slice(0, 10).map(x => x.slice(8, 10) + '/' + x.slice(5, 7)).join(', ')}{f.fechas.length > 10 && <span className="text-slate-400"> +{f.fechas.length - 10} más</span>}</> : <span className="text-rose-600 font-bold">Ninguna</span>}
                                             </td>
                                             <td className="px-2 py-1.5 text-right">{f.exigidas || '—'}</td>
-                                            <td className="px-2 py-1.5 text-right text-emerald-700 font-bold" title={f.adicionales ? `${f.ejecutadas} de lo exigido + ${f.adicionales} adicional(es) (no suben el cumplimiento por encima de 100 %)` : undefined}>{f.exigidas || f.adicionales ? f.ejecutadas + f.adicionales : '—'}</td>
+                                            <td className="px-2 py-1.5 text-right text-emerald-700 font-bold" title={f.adicionales ? `${f.realizadas} en su semana + ${f.adicionales} adicional(es) (no suben el cumplimiento por encima de 100 %)` : undefined}>{f.exigidas || f.adicionales ? f.realizadas + f.adicionales : '—'}</td>
                                             <td className="px-2 py-1.5 text-right text-rose-700 font-bold">{f.exigidas ? f.exigidas - f.ejecutadas : '—'}</td>
                                             <td className="px-2 py-1.5 text-right font-black whitespace-nowrap">{f.pct.toFixed(1)} %</td>
                                             <td className="px-2 py-1.5 text-right">
@@ -904,13 +1351,78 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                     </div>
                 ))}
 
+                {/* Resumen semana × herramienta de la persona elegida (opción A: revisión de novedades una a una) */}
+                {selPersona && desglosePersona.filas.length > 0 && (
+                    <div className="bg-white rounded-xl p-2.5 shadow-xs border border-slate-200">
+                        <h3 className="text-xs sm:text-sm font-black text-slate-800 mb-1.5">
+                            Resumen semanal de {selPersona}
+                            <span className="ml-2 text-[10px] font-bold text-slate-500">exigidas, realizadas y qué quedó sin hacer, por semana y herramienta</span>
+                        </h3>
+                        <div className="overflow-x-auto">
+                            <table className="w-full text-[11px] border-collapse">
+                                <thead>
+                                    <tr className="text-left text-slate-500 border-b border-slate-200">
+                                        <th className="px-2 py-1 font-bold">Semana</th>
+                                        <th className="px-2 py-1 font-bold">Herramienta</th>
+                                        <th className="px-2 py-1 font-bold text-center">Exigidas</th>
+                                        <th className="px-2 py-1 font-bold text-center">Realizadas</th>
+                                        <th className="px-2 py-1 font-bold text-center">Recuperadas</th>
+                                        <th className="px-2 py-1 font-bold text-center">De más</th>
+                                        <th className="px-2 py-1 font-bold text-center">%</th>
+                                        <th className="px-2 py-1 font-bold">Novedad</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {(() => {
+                                        const ddmm = (f: string) => f.split('-').reverse().slice(0, 2).join('/');
+                                        const out: React.ReactNode[] = [];
+                                        let lastSem = '';
+                                        desglosePersona.filas.forEach(f => {
+                                            if (f.clave !== lastSem) {
+                                                lastSem = f.clave;
+                                                const pSem = desglosePersona.porSemana.get(f.clave);
+                                                out.push(
+                                                    <tr key={`h-${f.clave}`} className="bg-slate-50 border-t border-slate-200">
+                                                        <td colSpan={6} className="px-2 py-1 font-black text-slate-700">{f.semana} · {f.clave.slice(0, 4)}</td>
+                                                        <td className="px-2 py-1 text-center font-black" style={{ color: colorColectivo(pSem) }}>{pct(pSem)}</td>
+                                                        <td className="px-2 py-1 text-[10px] text-slate-500 font-bold">cumplimiento de la semana</td>
+                                                    </tr>
+                                                );
+                                            }
+                                            const novedad = f.porPlanta
+                                                ? `Por planta: ${f.detalle}`
+                                                : f.sinHacer.length
+                                                    ? `Sin hacer: ${f.sinHacer.slice(0, 4).map(ddmm).join(', ')}${f.sinHacer.length > 4 ? ` +${f.sinHacer.length - 4}` : ''}`
+                                                    : f.recuperadas ? `Recuperada: ${f.recuperadasF.slice(0, 4).map(ddmm).join(', ')}` : 'Al día';
+                                            out.push(
+                                                <tr key={`${f.clave}-${f.herrCod}`} className="border-t border-slate-100">
+                                                    <td className="px-2 py-1 text-slate-400">{f.semana}</td>
+                                                    <td className="px-2 py-1 font-semibold text-slate-700">{f.herr}{f.porPlanta ? ' (planta)' : ''}</td>
+                                                    <td className="px-2 py-1 text-center">{f.porPlanta ? '—' : f.exigidas}</td>
+                                                    <td className="px-2 py-1 text-center">{f.porPlanta ? '—' : f.hechas}</td>
+                                                    <td className="px-2 py-1 text-center">{f.porPlanta ? '—' : (f.recuperadas || '—')}</td>
+                                                    <td className="px-2 py-1 text-center">{f.porPlanta ? '—' : (f.demas || '—')}</td>
+                                                    <td className="px-2 py-1 text-center font-black" style={{ color: colorColectivo(f.pct) }}>{pct(f.pct)}</td>
+                                                    <td className={`px-2 py-1 ${!f.porPlanta && f.sinHacer.length ? 'text-rose-600 font-semibold' : !f.porPlanta && f.recuperadas ? 'text-amber-600' : 'text-slate-500'}`}>{novedad}</td>
+                                                </tr>
+                                            );
+                                        });
+                                        return out;
+                                    })()}
+                                </tbody>
+                            </table>
+                        </div>
+                        <p className="text-[10px] text-slate-500 mt-1">Cada herramienta pesa igual en la semana; el % de la semana es el promedio de sus herramientas. EE y TE no salen aquí porque se miden por planta, no por persona.</p>
+                    </div>
+                )}
+
                 {/* Detalle de lo calificado: todo lo exigido con su resultado (lo elegido en las gráficas y los filtros) */}
                 <div className="bg-white rounded-xl p-2.5 shadow-xs border border-slate-200">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                         <h3 className="text-xs sm:text-sm font-black text-slate-800">
                             Detalle de lo calificado{chips.length ? ` · ${chips.map(c => c.texto).join(' · ')}` : ' · periodo de los filtros'}
                             <span className="ml-2 text-[10px] font-bold text-slate-500">
-                                {detalle.filter(f => !f.hist && f.ok && !f.extra && f.te == null).length} de {detalle.filter(f => !f.hist && !f.extra && f.te == null).length} ejecutadas{detalle.some(f => f.extra) ? ` · ${detalle.filter(f => f.extra).length} adicional(es)` : ''}{detalle.some(f => f.hist) ? ` · ${detalle.filter(f => f.hist).length} semana(s) del Excel` : ''}
+                                {detalle.filter(f => !f.hist && f.ok && !f.extra && f.te == null).length} de {detalle.filter(f => !f.hist && !f.extra && f.te == null).length} ejecutadas{detalle.some(f => f.extra) ? ` · ${detalle.filter(f => f.extra).length} adicional(es)` : ''}{detalle.some(f => f.hist) ? ` · ${detalle.filter(f => f.hist).length} semana(s) del histórico` : ''}
                             </span>
                         </h3>
                         <input value={buscaDetalle} onChange={e => setBuscaDetalle(e.target.value)} placeholder="Buscar persona, herramienta, planta…"
@@ -919,10 +1431,13 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                     <div className="max-h-[520px] overflow-y-auto overflow-x-auto">
                         <table className="w-full text-[11px]">
                             <thead className="sticky top-0 bg-[#324354] text-white text-[10px] uppercase">
-                                <tr>{['Fecha', 'Semana', 'Persona', 'Rol', 'Herramienta', 'Planta', 'Resultado'].map(h => <th key={h} className="px-2 py-1.5 text-left font-black whitespace-nowrap">{h}</th>)}</tr>
+                                <tr>{([['fecha', 'Fecha'], ['semana', 'Semana'], ['persona', 'Persona'], ['rol', 'Rol'], ['herr', 'Herramienta'], ['planta', 'Planta'], ['resultado', 'Resultado']] as const).map(([c, h]) => (
+                                    <th key={c} className="px-2 py-1.5 text-left font-black whitespace-nowrap">
+                                        <FiltroColumnaExcel col={c} titulo={h} valores={valoresTabla('detalle', c, detalleVisible)} seleccion={filtrosTabla.detalle?.[c] || []} onSeleccion={v => setFiltroTabla('detalle', c, v)} orden={ordenTabla.detalle || null} onOrden={o => setOrdenTabla(s => ({ ...s, detalle: o }))} /></th>
+                                ))}</tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                                {detalleVisible.slice(0, 2000).map((f, i) => (
+                                {detalleFiltrado.slice(0, 2000).map((f, i) => (
                                     <tr key={i} className="hover:bg-[#F6F3EE]">
                                         <td className="px-2 py-1 font-mono whitespace-nowrap">{f.fecha.split('-').reverse().join('/')}</td>
                                         <td className="px-2 py-1">{f.semana}</td>
@@ -935,10 +1450,10 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                                         </td>
                                     </tr>
                                 ))}
-                                {!detalleVisible.length && <tr><td colSpan={7} className="px-2 py-6 text-center text-slate-500">{loading ? 'Cargando…' : 'Sin registros para los filtros elegidos.'}</td></tr>}
+                                {!detalleFiltrado.length && <tr><td colSpan={7} className="px-2 py-6 text-center text-slate-500">{loading ? 'Cargando…' : 'Sin registros para los filtros elegidos.'}</td></tr>}
                             </tbody>
                         </table>
-                        {detalleVisible.length > 2000 && <p className="text-[10px] text-slate-500 p-2">Se muestran 2.000 de {detalleVisible.length}: elija una semana o filtre para ver el resto.</p>}
+                        {detalleFiltrado.length > 2000 && <p className="text-[10px] text-slate-500 p-2">Se muestran 2.000 de {detalleFiltrado.length}: elija una semana o filtre para ver el resto.</p>}
                     </div>
                 </div>
             </div>

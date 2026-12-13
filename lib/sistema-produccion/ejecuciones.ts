@@ -30,9 +30,12 @@ export type Ejecucion = { herr: HerrAuto; fecha: string; quien: string; email?: 
 // mensual: frecuencia por mes (no entra en la recuperación, que es entre semanas del mismo mes).
 export type Cupo = { herr: HerrAuto; persona: string; rol: RolSP; plantas: string[]; fecha: string; ejec: number; extra?: boolean; recuperadaCon?: string; recupera?: string; mensual?: boolean }
 
-// Recuperación parcial de atrasos (decisión 02/12/2026): cada ejecución de más recupera el 50 % de UNA vez exigida que
-// no se hizo, solo hacia atrás (una semana ya pasada) y dentro del mismo mes. Nunca llega a 100 %: se nota el atraso.
-// Bitácora no aplica (es diaria: no se puede hacer "de más" el mismo día).
+// Recuperación acumulativa de atrasos (decisión 12/12/2026): cada ejecución de más recupera el 50 % de una vez exigida
+// que no se hizo en una semana YA PASADA del mismo mes. Se acumula: DOS "de más" completan una semana al 100 %, y una
+// sobrante deja la siguiente en 50 %. Se recupera de la semana no hecha MÁS RECIENTE hacia atrás.
+// Ej.: OPT Sistémica 1/semana, semanas 1-3 no hechas y en la semana 4 hace 4 → sem 4 = 100 % (1) y 3 de más:
+//      2 completan la sem 3 (100 %) y 1 deja la sem 2 en 50 %; la sem 1 queda en 0.
+// No aplica a Bitácora (diaria), a frecuencias mensuales, ni a EE (el nivel HILU no se "recupera"; además EE es por planta).
 export const RECUPERACION_ATRASO = 0.5
 const HERR_SIN_RECUPERACION: HerrAuto[] = ['BIT']
 
@@ -45,13 +48,14 @@ export function recuperarAtrasos(cupos: Cupo[]): Cupo[] {
         grupos.get(k)!.push(c)
     })
     grupos.forEach(l => {
-        const faltas = l.filter(c => !c.extra && c.ejec === 0).sort((a, b) => a.fecha.localeCompare(b.fecha))
         const extras = l.filter(c => c.extra).sort((a, b) => a.fecha.localeCompare(b.fecha))
         for (const e of extras) {
-            const f = faltas.find(x => !x.recuperadaCon && x.fecha < e.fecha)
+            // La falta MÁS RECIENTE anterior a la de más que aún no esté completa (se completa al 100 % antes de pasar a otra)
+            const f = l.filter(c => !c.extra && c.ejec < 1 && c.fecha < e.fecha)
+                .sort((a, b) => b.fecha.localeCompare(a.fecha))[0]
             if (!f) continue
-            f.ejec = RECUPERACION_ATRASO
-            f.recuperadaCon = e.fecha
+            f.ejec = Math.min(1, f.ejec + RECUPERACION_ATRASO)
+            f.recuperadaCon = f.recuperadaCon ? `${f.recuperadaCon}, ${e.fecha}` : e.fecha
             e.recupera = f.fecha
         }
     })
@@ -141,7 +145,7 @@ export function reglasSinMedicion(reglas: ReglasSP): string[] {
  * Cupos (exigidos y ejecutados) de las herramientas automáticas, desde `desde` (inclusive) hasta `hoy`.
  * `personaDe` convierte el nombre o correo de quien ejecutó en el nombre de la persona en las reglas (o null).
  */
-export function calcularCupos(ejecuciones: Ejecucion[], reglas: ReglasSP, desde: string, hoy: string, hasta: string = hoy): { cupos: Cupo[]; sinPersona: number } {
+export function calcularCupos(ejecuciones: Ejecucion[], reglas: ReglasSP, desde: string, hoy: string, hasta: string = hoy, ausente?: (persona: string, fecha: string) => boolean): { cupos: Cupo[]; sinPersona: number } {
     // Personas de las reglas y su rol
     const personas: { nombre: string; rol: RolSP }[] = []
     ROLES_SP.forEach(rol => (reglas.personas[rol] || []).forEach(nombre => personas.push({ nombre, rol })))
@@ -238,13 +242,27 @@ export function calcularCupos(ejecuciones: Ejecucion[], reglas: ReglasSP, desde:
                 const enSemana = hechas.filter(e => e.fecha >= lunes && e.fecha <= domingo)
                 const conFestivo = semanasFestivo.has(semanaDe(lunes).clave)
                 const completa = conFestivo && fr.festivo != null ? fr.festivo : fr.semana
-                // Semana en curso: se mide de una vez contra la meta COMPLETA de la semana (decisión 27/11/2026; antes era
-                // proporcional a los días hábiles transcurridos). Ej.: Hora-Hora 3 / semana con 2 hechas → 2/3 desde el lunes.
-                const exigidos = completa
                 // Frecuencia diaria (≥ días hábiles de la semana, ej. Bitácora o RRC 5 / semana): cada día hábil es una vez exigida
                 const habiles = diasHabiles(lunes)
                 const diaria = completa >= habiles.length && habiles.length > 0
-                empujar(herr, nombre, rol, exigidos, enSemana, viernes < hoy ? viernes : hoy, diaria ? habiles : [], plantasP)
+                // Ausencia (vacaciones o inactividad manual): los días hábiles en que la persona NO estaba disponible no se le exigen.
+                const ausenteDia = (d: string) => !!ausente && ausente(nombre, d)
+                const habilesDisp = habiles.filter(d => !ausenteDia(d))
+                // Semana en curso: se mide de una vez contra la meta COMPLETA de la semana (decisión 27/11/2026; antes era
+                // proporcional a los días hábiles transcurridos). Ej.: Hora-Hora 3 / semana con 2 hechas → 2/3 desde el lunes.
+                // Proración por ausencia (decisión 12/12/2026): si estuvo ausente parte de la semana, se le exige en proporción
+                // a los días hábiles disponibles → exigidos = round(completa × disponibles ÷ hábiles). Ausente toda la semana: 0.
+                let exigidos = completa
+                if (ausente) {
+                    const habilesFull = [0, 1, 2, 3, 4].map(i => sumarDias(lunes, i)).filter(d => !diasFestivos.has(d))
+                    const dispFull = habilesFull.filter(d => !ausenteDia(d)).length
+                    if (dispFull < habilesFull.length) {
+                        if (dispFull === 0) continue   // ausente toda la semana → no se le exige
+                        exigidos = Math.max(0, Math.round(completa * dispFull / habilesFull.length))
+                    }
+                    if (exigidos <= 0 && enSemana.length === 0) continue
+                }
+                empujar(herr, nombre, rol, exigidos, enSemana, viernes < hoy ? viernes : hoy, diaria ? habilesDisp : [], plantasP)
             }
         }
     }
@@ -266,7 +284,7 @@ export function reglasVigentes(versiones: VersionReglas[], fecha: string): Regla
  * Cupos con reglas por vigencia: cada tramo (de una versión a la siguiente) se calcula con su versión, así un cambio
  * de exigencias aplica desde su fecha y no cambia las semanas anteriores. Las versiones empiezan en lunes.
  */
-export function calcularCuposVersiones(ejecuciones: Ejecucion[], versiones: VersionReglas[], desde: string, hoy: string): { cupos: Cupo[]; sinPersona: number } {
+export function calcularCuposVersiones(ejecuciones: Ejecucion[], versiones: VersionReglas[], desde: string, hoy: string, ausente?: (persona: string, fecha: string) => boolean): { cupos: Cupo[]; sinPersona: number } {
     const vs = [...versiones].sort((a, b) => a.desde.localeCompare(b.desde))
     const cupos: Cupo[] = []
     let sinPersona = 0
@@ -275,7 +293,7 @@ export function calcularCuposVersiones(ejecuciones: Ejecucion[], versiones: Vers
         const sig = vs[i + 1]?.desde
         const fin = sig ? sumarDias(sig, -1) : hoy
         if (fin < desde || ini > hoy || ini > fin) return
-        const r = calcularCupos(ejecuciones, v.reglas, ini, hoy, fin)
+        const r = calcularCupos(ejecuciones, v.reglas, ini, hoy, fin, ausente)
         cupos.push(...r.cupos)
         sinPersona += r.sinPersona
     })

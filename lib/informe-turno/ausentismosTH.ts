@@ -17,6 +17,7 @@ export interface CamposAusentismoTH {
     diagnostico?: string; // descripción del código CIE-10 elegido
     descontar?: boolean;  // "Descontar de nómina" de la app de TH (el tiempo no se remunera)
     soporte?: string;     // URL de la constancia
+    comentario?: string;  // nota del supervisor que va a Observaciones de TH
     hasta?: string;       // último día de la incapacidad (yyyy-mm-dd); por defecto el día del informe
     th?: RegistroTH;      // registro creado en Talento Humano
     errorTh?: string;
@@ -69,10 +70,14 @@ export async function enviarAusentismoTH(fila: { nombre: string; motivo: string 
     const faltan = incap && !incapacidadCompleta(fila)
         ? [!fila.tipoIncapacidad && 'tipo', !fila.codigo?.trim() && 'código', !fila.soporte && 'constancia'].filter(Boolean).join(', ')
         : '';
+    const dmy = (d: string) => d.split('-').reverse().join('/');
     const observaciones = [
-        `${informe}: ${fila.motivo.trim()}`,
+        `${informe} del ${dmy(fecha)}: ${fila.motivo.trim()}`,
         incap && fila.tipoIncapacidad && !incapacidadCompleta(fila) ? fila.tipoIncapacidad : '',
-        faltan ? `Pendiente: falta ${faltan}` : ''
+        incap && fila.codigo?.trim() ? `Código ${fila.codigo.trim()}${fila.diagnostico ? ` (${fila.diagnostico})` : ''}` : '',
+        incap && hasta > fecha ? `Incapacitado hasta ${dmy(hasta)}` : '',
+        faltan ? `Pendiente por soportes: falta ${faltan}` : '',
+        fila.comentario?.trim() ? `Comentario: ${fila.comentario.trim()}` : ''
     ].filter(Boolean).join(' · ');
 
     const { data: s } = await supabase.auth.getSession();

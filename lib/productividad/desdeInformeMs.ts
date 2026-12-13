@@ -1,5 +1,6 @@
 import type { DatosAutoMs, ManualMs } from '@/lib/informe-turno/ms'
-import { personasAusentes } from '@/lib/informe-turno/ms'
+import { PROCESOS_PARO_REAL, esAlimentacionOAlistamiento, personasAusentes } from '@/lib/informe-turno/ms'
+import { jornadaMs } from '@/lib/informe-turno/dotacionMs'
 import type { DiaPlanta, Paro } from './calculo'
 import { cargarParametros, diaRegistrado, guardarDia, ultimoDia } from './datos'
 
@@ -9,7 +10,6 @@ import { cargarParametros, diaRegistrado, guardarDia, ultimoDia } from './datos'
 
 const num = (s: string | undefined) => { const v = Number(String(s ?? '').trim().replace(',', '.')); return String(s ?? '').trim() === '' || isNaN(v) ? null : v }
 const SE_ARRASTRAN = ['hora_inicio_produccion', 'hora_fin_produccion', 'tiempo_alimentacion', 'tiempo_no_producion', 'mo_teorica_ms_t1', 'mo_teorica_ms_t2', 'mo_teorica_ms_t3', 'tiempo_t1', 'tiempo_t2', 'tiempo_t3']
-const NO_SE_REGISTRAN = /^(alimentaci|alistamiento)/i
 
 export async function registrarProductividadDesdeInformeMs(fecha: string, m: ManualMs, a: DatosAutoMs | null, email: string | null) {
     const [params, reg, ult] = await Promise.all([cargarParametros(), diaRegistrado('MS', fecha), ultimoDia('MS', fecha)])
@@ -18,6 +18,11 @@ export async function registrarProductividadDesdeInformeMs(fecha: string, m: Man
     const detBase = (base.detalle || {}) as Record<string, unknown>
     const detalle: Record<string, unknown> = {}
     for (const k of SE_ARRASTRAN) if (detBase[k] != null) detalle[k] = detBase[k]
+    // Mano de obra teórica y tiempos por turno: del Esquema de Personal que trae el informe (sin nuevos ni personas con novedad)
+    // Horario del día como BD_MS: lunes a viernes 6:00 a 16:27 (alimentación 48, no producción 20); sábado 6:00 a 13:20 (20 y 20)
+    const j = jornadaMs(fecha)
+    Object.assign(detalle, { hora_inicio_produccion: j.inicio, hora_fin_produccion: j.fin, tiempo_alimentacion: j.alimentacion, tiempo_no_producion: j.noProduccion })
+    m.dotacion?.turnos.slice(0, 3).forEach((t, i) => { detalle[`mo_teorica_ms_t${i + 1}`] = t.personas; detalle[`tiempo_t${i + 1}`] = t.minutos })
     Object.assign(detalle, {
         ausentismo_general: personasAusentes(m),
         real_pintura_linea_1: a?.pintura.l1 ?? null, real_pintura_linea_2: a?.pintura.l2 ?? null, real_pintura_linea_3: a?.pintura.l3 ?? null,
@@ -41,8 +46,7 @@ export async function registrarProductividadDesdeInformeMs(fecha: string, m: Man
     // Paros: los reflejados (con su familia) cuentan en las pérdidas; los reales de pintura y vaciado quedan como registro
     const conCausa = (l: { minutos: string; causa: string; familia?: string }[]) => l.filter(p => p.causa.trim() && (num(p.minutos) ?? 0) > 0)
     const paros: Paro[] = [
-        ...conCausa(m.parosPintura).filter(p => !NO_SE_REGISTRAN.test(p.causa.trim())).map(p => ({ proceso: 'PINTURA', tipo: 'REAL', p })),
-        ...conCausa(m.parosVaciado).filter(p => !NO_SE_REGISTRAN.test(p.causa.trim())).map(p => ({ proceso: 'VACIADO', tipo: 'REAL', p })),
+        ...PROCESOS_PARO_REAL.flatMap(({ lista, proceso }) => conCausa(m[lista] || []).filter(p => !esAlimentacionOAlistamiento(p.causa)).map(p => ({ proceso, tipo: 'REAL', p }))),
         ...conCausa(m.reflejados).map(p => ({ proceso: '', tipo: 'REFLEJADO', p })),
     ].map(({ proceso, tipo, p }) => ({
         fecha, planta: 'MS', proceso: proceso || null, familia: (p as { familia?: string }).familia || null, modo_perdida: null, equipo: null,

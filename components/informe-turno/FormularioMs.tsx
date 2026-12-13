@@ -7,16 +7,17 @@ import { supabase } from '@/lib/supabase';
 import AusentismoFila from './AusentismoFila';
 import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
-    CAUSAS_PARO_MS, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
-    KG_POR_MINUTO_MS, TOLERANCIA_REFLEJADOS_MIN, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
-    manualVacio, metaKilosPorDefecto, minutosParoKilos
+    CAUSAS_PARO_MS, PROCESOS_PARO_REAL, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
+    TOLERANCIA_REFLEJADOS_MIN, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
+    manualVacio, tiempoAReportarMs
 } from '@/lib/informe-turno/ms';
 import { catalogoParos } from '@/lib/productividad/datos';
 import { registrarProductividadDesdeInformeMs } from '@/lib/productividad/desdeInformeMs';
 import InputNumero from '@/components/ui/InputNumero'
+import { cargarDotacionMs, conPersonalSabado, esSabadoDotacion, jornadaMs, personasSabado, tiempoRealProduccionMs } from '@/lib/informe-turno/dotacionMs'
 
-type CampoNumero = Exclude<keyof ManualMs, 'ausentismos' | 'parosPintura' | 'parosVaciado' | 'reflejados'>;
-type ListaParos = 'parosPintura' | 'parosVaciado' | 'reflejados';
+type CampoNumero = Exclude<keyof ManualMs, 'ausentismos' | ListaParoReal | 'reflejados' | 'dotacion'>;
+type ListaParos = ListaParoReal | 'reflejados';
 
 // Informe de Turno → Mármol Sintético: informe final del turno que antes se escribía a mano en WhatsApp
 export default function FormularioMs() {
@@ -88,25 +89,46 @@ export default function FormularioMs() {
 
     useEffect(() => { leerAuto(fecha); }, [fecha, leerAuto]);
 
+    // Personal del Esquema de Personal MS → meta de piezas del día (fórmula de BD_MS)
+    const [cargandoDotacion, setCargandoDotacion] = useState(false);
+    const [errorDotacion, setErrorDotacion] = useState<string | null>(null);
+    const leerDotacion = async () => {
+        const f = fecha;
+        setCargandoDotacion(true);
+        setErrorDotacion(null);
+        try {
+            const d = await cargarDotacionMs(f);
+            setM(p => ({ ...p, dotacion: d }));
+        } catch (e: any) {
+            setErrorDotacion(e?.message || 'No se pudo leer el Esquema de Personal');
+        } finally {
+            setCargandoDotacion(false);
+        }
+    };
+
     const existente = useMemo(() => informes.find(i => i.fecha === fecha) || null, [informes, fecha]);
 
     // Al cambiar de fecha: si ya hay informe se carga para editar; si no, formulario nuevo
     useEffect(() => {
-        setM(existente?.datos?.manual ? { ...manualVacio(), ...existente.datos.manual } : manualVacio());
+        const base = existente?.datos?.manual ? sinParosNoReportados({ ...manualVacio(), ...existente.datos.manual }) : manualVacio();
+        setM(base);
         setMensaje(null);
+        // Personal del Esquema de Personal y meta: un informe guardado conserva los de ese día; si no los tiene, se leen
+        if (!base.dotacion) void leerDotacion();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fecha, existente?.id]);
 
-    // Meta de kilos de la semana: si no se escribe, se usa la del último informe guardado
-    const metaDefecto = useMemo(() => metaKilosPorDefecto(informes, fecha), [informes, fecha]);
-    // '-' = el supervisor borró la meta para escribir otra: el campo queda vacío (no vuelve a llenarse con la de la semana pasada)
-    const mFinal = useMemo<ManualMs>(() => ({ ...m, metaKilos: m.metaKilos === '-' ? '' : m.metaKilos.trim() !== '' ? m.metaKilos : String(metaDefecto.valor) }), [m, metaDefecto]);
+    // La meta (piezas y kilos) sale del Esquema de Personal: KG OBJETIVO DIA = OBJ PIEZAS × 10,5
+    const mFinal = useMemo<ManualMs>(() => ({ ...m, programado: m.dotacion ? String(m.dotacion.meta) : m.programado, metaKilos: m.dotacion?.metaKilos != null ? String(m.dotacion.metaKilos) : '' }), [m]);
     const aNum = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
-    const metaKilos = aNum(mFinal.metaKilos);
+    const kgObjetivoDia = m.dotacion?.metaKilos ?? null;
+    // Informes guardados antes del 13/12/2026 no traen el tiempo real: se usa la jornada de la fecha
+    const tiempoReal = m.dotacion?.tiempoReal ?? tiempoRealProduccionMs(jornadaMs(fecha));
     const kilosReales = aNum(m.kilos);
-    const minutosKilos = minutosParoKilos(metaKilos, kilosReales);
-    // Los minutos por kilos se calculan solos: son el tiempo que hay que repartir en los paros reflejados (con 5 min de tolerancia)
-    const tiempoReflejar = minutosKilos;
+    // Tiempo a reflejar = TIEMPO A REPORTAR del Excel: (KG OBJETIVO DIA − kg al CEDI) × (tiempo real ÷ KG OBJETIVO DIA)
+    const tiempoReflejar = tiempoAReportarMs(kgObjetivoDia, kilosReales, tiempoReal);
+    // % de productividad del día (% PROD. KILOGRAMOS de BD_MS)
+    const pctProductividad = kgObjetivoDia && kilosReales != null ? Math.round((kilosReales / kgObjetivoDia) * 1000) / 10 : null;
     const sumaReflejados = m.reflejados.reduce((s, p) => s + (aNum(p.minutos) ?? 0), 0);
     const limiteReflejados = tiempoReflejar == null ? null : tiempoReflejar + TOLERANCIA_REFLEJADOS_MIN;
     const excedido = limiteReflejados != null && sumaReflejados > limiteReflejados;
@@ -137,7 +159,7 @@ export default function FormularioMs() {
         return t;
     };
     const usadas = (lista: ListaParos, excepto = -1) => new Set(m[lista].filter((p, j) => j !== excepto && p.causa.trim()).map(p => claveParo(p.causa)));
-    const hayRepetidos = (['parosPintura', 'parosVaciado', 'reflejados'] as ListaParos[])
+    const hayRepetidos = ([...PROCESOS_PARO_REAL.map(x => x.lista), 'reflejados'] as ListaParos[])
         .some(l => m[l].some((p, i) => p.causa.trim() !== '' && usadas(l, i).has(claveParo(p.causa))));
     const avisoRepetidos = () => {
         setMensaje({ ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' });
@@ -150,7 +172,7 @@ export default function FormularioMs() {
     const sugeridosReales = (() => {
         const ya = usadas('reflejados');
         const porCausa = new Map<string, { causa: string; minutos: number }>();
-        for (const p of [...m.parosPintura, ...m.parosVaciado]) {
+        for (const p of PROCESOS_PARO_REAL.flatMap(x => m[x.lista])) {
             const causa = p.causa.trim();
             if (!causa || noSeReflejan(causa) || ya.has(claveParo(causa))) continue;
             const k = claveParo(causa);
@@ -255,7 +277,7 @@ export default function FormularioMs() {
     const copiar = async (cual: 'whatsapp' | 'excel') => {
         if (hayRepetidos) return avisoRepetidos();
         if (excedido) return avisoExcedido();
-        const contenido = cual === 'excel' ? construirTextoExcelMs(fecha, mFinal, auto) : texto;
+        const contenido = cual === 'excel' ? construirTextoExcelMs(fecha, { ...mFinal, reflejados: mFinal.reflejados.map(p => ({ ...p, familia: p.familia || familiaSugerida.get(p.causa.trim().toUpperCase()) || '' })) }, auto) : texto;
         try {
             await navigator.clipboard.writeText(contenido);
         } catch {
@@ -319,6 +341,55 @@ export default function FormularioMs() {
                 {errorAuto && (
                     <p className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /> {errorAuto}</p>
                 )}
+
+                {/* Personal del Esquema de Personal y meta del día */}
+                <div className="rounded-xl border border-[#e2ded5] bg-[#F6F3EE] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <div className="flex items-center gap-2">
+                            <h3 className="text-sm font-black text-[#324354]">Personal y meta del día</h3>
+                            <Auto fuente="Esquema de Personal" />
+                        </div>
+                        <button type="button" onClick={() => void leerDotacion()} disabled={cargandoDotacion} title="Volver a leer el Esquema de Personal MS"
+                            className="h-7 px-2.5 rounded-lg border border-slate-300 bg-white text-[11px] font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1 disabled:opacity-50">
+                            <RefreshCw className={`w-3.5 h-3.5 ${cargandoDotacion ? 'animate-spin' : ''}`} /> Actualizar desde el esquema
+                        </button>
+                    </div>
+                    {errorDotacion && <p className="text-xs font-bold text-rose-800 flex items-center gap-1.5 mb-2"><AlertTriangle className="w-4 h-4 shrink-0" /> {errorDotacion}</p>}
+                    {m.dotacion ? (
+                        <>
+                            <div className="grid grid-cols-2 gap-3 items-stretch">
+                                <div className="bg-white rounded-lg border border-slate-200 px-3 py-2 text-center flex flex-col justify-center">
+                                    <span className="block text-[10px] font-black uppercase text-slate-500">Personal esquema</span>
+                                    <span className="text-2xl font-black text-[#324354] leading-tight">{m.dotacion.totalEsquema}</span>
+                                    <span className="block text-[9px] text-slate-400">personas</span>
+                                    {esSabadoDotacion(m.dotacion) && (
+                                        <div className="mt-2 pt-2 border-t border-slate-200">
+                                            <label className="block text-[10px] font-black uppercase text-amber-800" title="Personas del turno de sábado más quienes vienen en horas extras">Trabajan el sábado</label>
+                                            <InputNumero type="number" inputMode="numeric" min={0} step={1}
+                                                value={String(m.dotacion.personalSabado ?? personasSabado(m.dotacion))}
+                                                onChange={e => { const v = Math.max(0, Math.round(Number(e.target.value) || 0)); setM(p => (p.dotacion ? { ...p, dotacion: conPersonalSabado(p.dotacion, v) } : p)); }}
+                                                className="mt-0.5 w-20 mx-auto h-8 text-center text-lg font-black text-[#324354] bg-white border border-amber-300 rounded-lg focus:ring-2 focus:ring-amber-200 outline-none" />
+                                            <span className="block text-[9px] text-slate-500 mt-0.5">incluye horas extras · 400 min</span>
+                                        </div>
+                                    )}
+                                </div>
+                                <div className="bg-[#324354] text-white rounded-lg px-3 py-2 text-center">
+                                    <span className="block text-[10px] font-black uppercase text-white/70">Meta del día</span>
+                                    {m.dotacion.metaKilos != null && (
+                                        <span className="block text-2xl font-black leading-tight" title={`${m.dotacion.meta} piezas × ${String(m.dotacion.factorKg).replace('.', ',')} kg/pieza`}>
+                                            {m.dotacion.metaKilos.toLocaleString('es-CO', { maximumFractionDigits: 1 })} <span className="text-xs font-bold text-white/70">kg</span>
+                                        </span>
+                                    )}
+                                    <span className={`block text-[11px] text-white/80 ${m.dotacion.metaKilos != null ? 'mt-1 pt-1 border-t border-white/20' : ''}`}>
+                                        <span className="font-black text-white">{m.dotacion.meta.toLocaleString('es-CO')}</span> piezas
+                                    </span>
+                                </div>
+                            </div>
+                        </>
+                    ) : !errorDotacion && (
+                        <p className="text-xs text-slate-500 flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Leyendo el Esquema de Personal…</p>
+                    )}
+                </div>
 
                 {/* 1. Ausentismos */}
                 <div>
@@ -427,29 +498,28 @@ export default function FormularioMs() {
                 <div>
                     <h3 className="text-sm font-black text-[#324354] mb-2">4. Paros reales</h3>
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                        {listaParos('parosPintura', 'Pintura')}
-                        {listaParos('parosVaciado', 'Vaciado')}
+                        {PROCESOS_PARO_REAL.map(x => <div key={x.lista}>{listaParos(x.lista, x.nombre)}</div>)}
                     </div>
                 </div>
                 <div>
                     <h3 className="text-sm font-black text-[#324354] mb-2">5. Paros reflejados</h3>
-                    {/* Paro reflejado por kilos: (meta de la semana - kilos entregados al CEDI) / kg por minuto */}
-                    <div className="rounded-xl border border-slate-200 bg-[#F6F3EE] p-3 mb-3">
-                        <div className="max-w-[180px]">
-                            <label className={etiqueta}>Meta kilos semana (kg)</label>
-                            <InputNumero type="number" inputMode="decimal" min={0} step="any" value={mFinal.metaKilos}
-                                onChange={e => setM(p => ({ ...p, metaKilos: e.target.value === '' ? '-' : e.target.value }))} placeholder="Meta de la semana" className={campo} />
-                        </div>
-                        <p className="text-[11px] text-slate-600 mt-1.5">
-                            {kilosReales == null
-                                ? 'Escriba los kilos vaciados (sección 2) para calcular.'
-                                : `(${metaKilos ?? '-'} − ${kilosReales} kg) ÷ ${String(KG_POR_MINUTO_MS).replace('.', ',')} kg/min = ${minutosKilos ?? '-'} min`}
-                        </p>
-                        {m.metaKilos.trim() === '' && !metaDefecto.mismaSemana && (
-                            <p className="text-[11px] font-bold text-amber-800 mt-1 flex items-center gap-1">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Es la meta de la semana pasada: actualícela si cambió.
-                            </p>
+                    {/* Tiempo a reflejar: columna TIEMPO A REPORTAR de BD_MS (Excel Nivel de productividad) */}
+                    <div className="rounded-xl border border-slate-200 bg-[#F6F3EE] p-3 mb-3 flow-root">
+                        {/* % de productividad = % PROD. KILOGRAMOS del Excel: kg entregados al CEDI ÷ KG OBJETIVO DIA (objetivo 90 %) */}
+                        {pctProductividad != null && (
+                            <div className="float-right ml-3 mb-1 rounded-lg px-3 py-1.5 text-center text-white" style={{ background: pctProductividad >= 90 ? "#59a96a" : pctProductividad >= 80 ? "#deb841" : "#d14747" }}
+                                title={`${kilosReales} kg al CEDI ÷ ${kgObjetivoDia} kg meta del día (objetivo 90 %)`}>
+                                <span className="block text-[9px] font-black uppercase text-white/85">% Productividad</span>
+                                <span className="text-xl font-black leading-tight">{pctProductividad.toLocaleString("es-CO", { maximumFractionDigits: 1 })} %</span>
+                            </div>
                         )}
+                        <p className="text-[11px] text-slate-600">
+                            {kgObjetivoDia == null
+                                ? 'Falta la meta del día en kilos (Personal y meta del día).'
+                                : kilosReales == null
+                                    ? 'Escriba los kilos vaciados (sección 2) para calcular el tiempo a reflejar.'
+                                    : `(${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg meta del día − ${kilosReales.toLocaleString('es-CO')} kg al CEDI) × (${tiempoReal} min ÷ ${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg) = ${tiempoReflejar ?? '-'} min`}
+                        </p>
                         {tiempoReflejar != null && (
                             tiempoReflejar === 0 ? (
                                 <p className="text-[11px] font-bold text-emerald-700 mt-1">Se cumplió la meta de kilos: no hay tiempo para reflejar.</p>

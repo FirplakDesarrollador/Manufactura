@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CamposAusentismoTH } from './ausentismosTH';
+import { jornadaMs, type DotacionMs } from './dotacionMs';
 import { conTamanoCorregido } from '@/lib/tamanoProducto';
 import { calcularResumen, fetchCatalogoDefectosMs, fetchMsReportes, normalizarPiezas } from '@/lib/calidad/msCalidad';
 import { supabaseTH } from '@/lib/mtto-autonomo/supabaseTH';
@@ -57,6 +58,8 @@ export interface ManualMs {
     metaKilos: string;
     parosPintura: FilaParo[];
     parosVaciado: FilaParo[];
+    parosPulido: FilaParo[];
+    parosAcabado: FilaParo[];
     reflejados: FilaParo[];
     reparacion: string;
     desgelcadas: string;
@@ -67,48 +70,40 @@ export interface ManualMs {
     lineaBuffer: string;
     pulido: string;
     automantenimiento: string;
+    dotacion?: DotacionMs;   // personal del Esquema de Personal y meta del día (se guarda con el informe)
 }
 
-// Alistamiento y alimentación se reportan todos los días: vienen puestos y el supervisor solo ajusta los minutos
-const parosBase = (): FilaParo[] => [{ minutos: '10', causa: 'Alistamiento' }, { minutos: '48', causa: 'Alimentación' }];
+// Paros reales por proceso: Pintura, Vaciado, Pulido y Acabado. Alimentación y alistamiento no se reportan.
+export type ListaParoReal = 'parosPintura' | 'parosVaciado' | 'parosPulido' | 'parosAcabado';
+export const PROCESOS_PARO_REAL: { lista: ListaParoReal; nombre: string; proceso: string }[] = [
+    { lista: 'parosPintura', nombre: 'Pintura', proceso: 'PINTURA' },
+    { lista: 'parosVaciado', nombre: 'Vaciado', proceso: 'VACIADO' },
+    { lista: 'parosPulido', nombre: 'Pulido', proceso: 'PULIDO' },
+    { lista: 'parosAcabado', nombre: 'Acabado', proceso: 'ACABADO' }
+];
+export const esAlimentacionOAlistamiento = (causa: string) => /^(alimentaci|alistamiento)/i.test(causa.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
+// Informes guardados antes del 13/12/2026 traían alimentación y alistamiento: se quitan al abrirlos
+export const sinParosNoReportados = (m: ManualMs): ManualMs => ({
+    ...m,
+    ...Object.fromEntries(PROCESOS_PARO_REAL.map(({ lista }) => [lista, (m[lista] || []).filter(p => !esAlimentacionOAlistamiento(p.causa))]))
+});
 
 export const manualVacio = (): ManualMs => ({
     ausentismos: [],
     programado: '', cnc: '', adm: '', ultracaster: '', acabado: '', kilos: '', metaKilos: '',
-    parosPintura: parosBase(), parosVaciado: parosBase(), reflejados: [],
+    parosPintura: [], parosVaciado: [], parosPulido: [], parosAcabado: [], reflejados: [],
     reparacion: '', desgelcadas: '', mesones: '', mesaTrabajo: '', barras: '', linea: '', lineaBuffer: '', pulido: '', automantenimiento: ''
 });
 
-// Paro reflejado por kilos: (meta de kilos de la semana - kilos entregados al CEDI) / kilos por minuto
-export const KG_POR_MINUTO_MS = 9.09;
-export const META_KILOS_MS_INICIAL = 5376;
-// Los paros reflejados reparten ese tiempo: se permite pasarse hasta 5 min
+// Tiempo a reflejar = columna "TIEMPO A REPORTAR" de BD_MS en el Excel "Nivel de productividad":
+//   (KG OBJETIVO DIA − Kg entregados al CEDI) × (TIEMPO_REAL_PRODUCCION ÷ KG OBJETIVO DIA)
+// KG OBJETIVO DIA = OBJ PIEZAS × 10,5 (meta del día en kilos) y TIEMPO_REAL_PRODUCCION = 559 min (L-V) o 400 (sábado).
+// Los paros reflejados reparten ese tiempo (FUNCIONAL + INDUCIDO + EXPLOTACIÓN + AVERÍA = tiempo a reportar): se permite pasarse hasta 5 min
 export const TOLERANCIA_REFLEJADOS_MIN = 5;
 
-const aNumero = (s: string | undefined) => {
-    const v = Number((s ?? '').trim().replace(',', '.'));
-    return (s ?? '').trim() === '' || Number.isNaN(v) ? null : v;
-};
-
-export function minutosParoKilos(meta: number | null, kilos: number | null): number | null {
-    if (meta == null || kilos == null) return null;
-    return Math.max(0, Math.round((meta - kilos) / KG_POR_MINUTO_MS));
-}
-
-// Lunes de la semana de la fecha (YYYY-MM-DD), para saber si dos informes son de la misma semana
-const lunesDe = (f: string) => {
-    const d = new Date(`${f}T12:00:00`);
-    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-};
-
-// La meta cambia cada semana: por defecto se toma la del último informe guardado antes de la fecha
-export function metaKilosPorDefecto(informes: InformeMsGuardado[], fecha: string): { valor: number; mismaSemana: boolean } {
-    const previo = informes
-        .filter(i => i.fecha < fecha && aNumero(i.datos?.manual?.metaKilos) != null)
-        .sort((x, y) => (x.fecha < y.fecha ? 1 : -1))[0];
-    if (!previo) return { valor: META_KILOS_MS_INICIAL, mismaSemana: true };
-    return { valor: aNumero(previo.datos?.manual?.metaKilos)!, mismaSemana: lunesDe(previo.fecha) === lunesDe(fecha) };
+export function tiempoAReportarMs(kgObjetivoDia: number | null | undefined, kgCedi: number | null, tiempoReal: number | null | undefined): number | null {
+    if (kgObjetivoDia == null || kgCedi == null || tiempoReal == null || kgObjetivoDia <= 0) return null;
+    return Math.max(0, Math.round((kgObjetivoDia - kgCedi) * (tiempoReal / kgObjetivoDia)));
 }
 
 export const MOTIVOS_AUSENTISMO = ['Incapacitado', 'Cita médica', 'Se dirige a la EPS', 'Permiso', 'Calamidad doméstica', 'Vacaciones', 'Licencia', 'No se presentó', 'No se ha reportado - no responde'];
@@ -143,7 +138,7 @@ export function causasReflejadoMs(m: ManualMs, a: DatosAutoMs | null): string[] 
     ];
 }
 
-export const CAUSAS_PARO_MS =['Alistamiento', 'Alimentación', 'Lavado de máquina Ultracaster', 'Ausentismo de personas', 'Piezas con no calidad'];
+export const CAUSAS_PARO_MS = ['Lavado de máquina Ultracaster', 'Ausentismo de personas', 'Piezas con no calidad'];
 
 export interface InformeMsGuardado {
     id: number;
@@ -285,7 +280,7 @@ const num = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(','
 const miles = (n: number) => n.toLocaleString('es-CO', { maximumFractionDigits: 1 });
 const deProgramado = (v: number | null, programado: number | null) => `${v == null ? '-' : miles(v)}${programado ? ` de ${miles(programado)}` : ''}`;
 const paro = (p: FilaParo) => `-${p.minutos.trim() ? `${p.minutos.trim()} min ` : ''}${p.causa.trim()}`;
-const conCausa = (arr: FilaParo[]) => arr.filter(p => p.causa.trim());
+const conCausa = (arr: FilaParo[] | undefined) => (arr || []).filter(p => p.causa.trim() && !esAlimentacionOAlistamiento(p.causa));
 
 export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | null): string {
     const prog = num(m.programado);
@@ -298,6 +293,10 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
     l.push(`.AUSENTISMOS: ${String(aus.length).padStart(2, '0')}`);
     aus.forEach(x => l.push(`-${x.nombre.trim()}${x.motivo.trim() ? ` ${x.motivo.trim().toLowerCase()}` : ''}`));
     l.push('');
+    if (m.dotacion) {
+        const d = m.dotacion;
+        l.push(`*PERSONAL ESQUEMA: ${d.totalEsquema}`, `*Meta del día: ${d.metaKilos != null ? `${miles(d.metaKilos)} kg · ` : ''}${miles(d.meta)} piezas`, '');
+    }
 
     l.push(`*PINTURA: ${deProgramado(a?.pintura.total ?? null, prog)}`);
     l.push(`*Línea 1: ${a?.pintura.l1 ?? '-'}`, `*Línea 2: ${a?.pintura.l2 ?? '-'}`, `*Línea 3: ${a?.pintura.l3 ?? '-'}`, '');
@@ -317,8 +316,9 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
     l.push(`*Piezas revisadas en inspección: ${a ? a.revisadas : '-'}`, '');
 
     l.push('*PAROS REALES:');
-    l.push('-Pintura', ...conCausa(m.parosPintura).map(paro), '');
-    l.push('-Vaciado', ...conCausa(m.parosVaciado).map(paro), '');
+    const reales = PROCESOS_PARO_REAL.filter(({ lista }) => conCausa(m[lista]).length);
+    if (!reales.length) l.push('-Sin paros reales', '');
+    reales.forEach(({ lista, nombre }) => l.push(`-${nombre}`, ...conCausa(m[lista]).map(paro), ''));
 
     l.push('*REFLEJADOS:');
     const refl = conCausa(m.reflejados);
@@ -349,10 +349,17 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
     const desgelcadas = m.desgelcadas.trim() === '' && a ? String(a.desgelcadas ?? 0) : n(m.desgelcadas);
     const aus = m.ausentismos.filter(x => x.nombre.trim());
     const limpio = (s: string) => s.replace(/[\t\n]+/g, ' ').trim().toUpperCase();
+    // Horario del día como en BD_MS: lunes a viernes 6:00 a 16:27 (alimentación 48, no producción 20); sábado 6:00 a 13:20 (20 y 20)
+    const j = jornadaMs(fecha);
 
     const bdMs: [string, string][] = [
         ['Dia', dia],
         ['PLANTA', 'MS'],
+        ['Hora_inicio_Produccion', j.inicio],
+        ['Hora_fin_Produccion', j.fin],
+        ['Tiempo_Alimentacion', String(j.alimentacion)],
+        ['Tiempo_NO_Producion', String(j.noProduccion)],
+        ...(m.dotacion ? m.dotacion.turnos.slice(0, 3).flatMap((t, i): [string, string][] => [[`TIEMPO_T${i + 1}`, String(t.minutos)], [`MO_TEORICA_MS_T${i + 1}`, String(t.personas)]]) : []),
         ['OBJ PIEZAS', n(m.programado)],
         ['AUSENTISMO_GENERAL', String(aus.length)],
         ['Real Pintura Linea 1', a ? String(a.pintura.l1) : ''],
@@ -364,12 +371,12 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
         ['Real Acabado', n(m.acabado)],
         ['CALIDAD', a?.calidad == null ? '' : `${Math.round(a.calidad)}%`],
         ['Kg entregados al CEDI', n(m.kilos)],
-        ['Mesones', n(m.mesones)]
+        ['Mesones', n(m.mesones)],
+        ...(m.dotacion ? [['OBJ PHH', String(m.dotacion.objPhh)] as [string, string]] : [])
     ];
 
     const paros = [
-        ...conCausa(m.parosPintura).map(p => ({ proceso: 'PINTURA', p, tipo: 'REAL' })),
-        ...conCausa(m.parosVaciado).map(p => ({ proceso: 'VACIADO', p, tipo: 'REAL' })),
+        ...PROCESOS_PARO_REAL.flatMap(({ lista, proceso }) => conCausa(m[lista]).map(p => ({ proceso, p, tipo: 'REAL' }))),
         ...conCausa(m.reflejados).map(p => ({ proceso: '', p, tipo: 'REFLEJADO' }))
     ];
 
@@ -377,21 +384,24 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
     l.push(`Llena el informe MS del ${dia} en el Excel "Nivel de productividad" (hojas BD_MS y BD_PAROS) con los datos de abajo, siguiendo cómo se han llenado los días anteriores:`);
     l.push(
         '1. BD_MS: agrega una fila nueva para el día. Las columnas en gris son fórmulas: no escribas valores en ellas, cópiales la fórmula de la fila anterior.',
-        '2. La mano de obra teórica (MO_TEORICA_MS_T1, T2, T3 y total) y las demás columnas de personas son las mismas durante toda la semana: tómalas de la fila anterior si es la misma semana. Si cambió la semana, pregúntame antes de llenarlas.',
+        m.dotacion
+            ? '2. La mano de obra teórica (MO_TEORICA_MS_T1, T2, T3) y los tiempos (TIEMPO_T1, T2, T3) vienen en los datos: salen del Esquema de Personal (sin nuevos ni personas con novedad). OBJ PIEZAS ya está calculado con esos datos.'
+            : '2. La mano de obra teórica (MO_TEORICA_MS_T1, T2, T3 y total) y las demás columnas de personas son las mismas durante toda la semana: tómalas de la fila anterior si es la misma semana. Si cambió la semana, pregúntame antes de llenarlas.',
         '3. TOTAL_PERSONAS y PRESENTISMO se calculan con el ausentismo del día, igual que en las filas anteriores.',
-        '4. Horarios, tiempo de alimentación y demás columnas que no vienen en los datos: usa los mismos valores de la fila anterior.',
-        '5. BD_PAROS: una fila por cada paro, con FAMILIA, MODO PERDIDA, EQUIPO, AREA RESPONSABLE y RESPONSABLE2 según cómo se han clasificado paros parecidos en el histórico. Antes de escribir, muéstrame una tabla con la clasificación sugerida de cada paro para revisarla.',
+        '4. Horarios y tiempos vienen en los datos (el sábado es distinto: solo trabaja el T3). Las columnas que no vienen en los datos (OBJ PROD, OBJ TMP, OBJ FPPM…): usa los mismos valores de la fila anterior.',
+        '5. BD_PAROS: una fila por cada paro. Si la FAMILIA viene en los datos, úsala tal cual; si no, y para MODO PERDIDA, EQUIPO, AREA RESPONSABLE y RESPONSABLE2, clasifícalos según cómo se han clasificado paros parecidos en el histórico. Antes de escribir, muéstrame una tabla con la clasificación sugerida de cada paro para revisarla.',
         '6. No modifiques filas de otros días.', ''
     );
     l.push('DATOS PARA BD_MS:');
     l.push(bdMs.map(c => c[0]).join('\t'), bdMs.map(c => c[1]).join('\t'), '');
-    l.push('DATOS PARA BD_PAROS (falta clasificar FAMILIA, MODO PERDIDA, EQUIPO, AREA RESPONSABLE y RESPONSABLE2):');
-    l.push(['FECHA', 'PLANTA', 'PROCESO', 'DESCRIPCIÓN', 'TIEMPO TOTAL (MIN)', 'TIPO DE PARO'].join('\t'));
-    paros.forEach(({ proceso, p, tipo }) => l.push([dia, 'MS', proceso, limpio(p.causa), n(p.minutos), tipo].join('\t')));
+    l.push('DATOS PARA BD_PAROS (falta clasificar MODO PERDIDA, EQUIPO, AREA RESPONSABLE y RESPONSABLE2, y la FAMILIA cuando venga vacía):');
+    l.push(['FECHA', 'PLANTA', 'PROCESO', 'FAMILIA', 'DESCRIPCIÓN', 'TIEMPO TOTAL (MIN)', 'TIPO DE PARO'].join('\t'));
+    paros.forEach(({ proceso, p, tipo }) => l.push([dia, 'MS', proceso, ((p as { familia?: string }).familia || '').toUpperCase(), limpio(p.causa), n(p.minutos), tipo].join('\t')));
     if (!paros.length) l.push('(sin paros)');
     l.push('');
     l.push('DATOS DE REFERENCIA (no tienen columna en BD_MS):');
-    l.push(`Meta de kilos de la semana\t${n(m.metaKilos)}`);
+    if (m.dotacion?.metaKilos != null) l.push(`KG OBJETIVO DIA\t${m.dotacion.metaKilos}`);
+    if (m.dotacion?.tiempoReal != null && m.dotacion.metaKilos != null && num(m.kilos) != null) l.push(`TIEMPO A REPORTAR (min)\t${tiempoAReportarMs(m.dotacion.metaKilos, num(m.kilos), m.dotacion.tiempoReal)}`);
     l.push(`Piezas vaciadas Ultracaster\t${ultracaster}`, `Colores\t${a ? a.colores : ''}`, `Piezas revisadas en inspección\t${a ? a.revisadas : ''}`);
     l.push(`Ausentismos\t${aus.map(x => `${x.nombre.trim()}${x.motivo.trim() ? ` (${x.motivo.trim().toLowerCase()})` : ''}`).join('; ')}`);
     l.push(`Piezas de reparación\t${n(m.reparacion)}`, `Piezas desgelcadas\t${desgelcadas}`, `Mesa de trabajo\t${n(m.mesaTrabajo)}`, `Barras\t${n(m.barras)}`);

@@ -121,6 +121,36 @@ export async function cargarEsquema(plantaId: number): Promise<Esquema> {
     return { secciones: sec.data || [], turnos: tur.data || [], puestos, asignaciones, novedades: nov.data || [], historial: his.data || [] };
 }
 
+// Esquema como estaba al cierre de una fecha (hora Colombia). Como nada se borra, se reconstruye con
+// created_at (cuándo se creó) y, para lo que hoy está inactivo, updated_at (cuándo se quitó).
+// Para hoy o fechas futuras devuelve el esquema actual.
+export async function cargarEsquemaEnFecha(plantaId: number, fecha: string): Promise<Esquema> {
+    const fin = new Date(`${fecha}T23:59:59-05:00`);
+    if (fin.getTime() >= Date.now()) return cargarEsquema(plantaId);
+    const corte = fin.toISOString();
+    // Vigente al corte: creado antes y (sigue activo o se quitó después)
+    const vigente = <T extends { activo: boolean; created_at: string; updated_at: string }>(l: T[]) =>
+        l.filter(x => x.created_at <= corte && (x.activo || x.updated_at > corte));
+    const base = 'activo, created_at, updated_at';
+    const [sec, tur, pue, nov] = await Promise.all([
+        supabase.from('esquema_secciones').select(`id, planta_id, nombre, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('orden'),
+        supabase.from('esquema_turnos').select(`id, planta_id, nombre, horario, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('orden'),
+        supabase.from('esquema_puestos').select(`id, planta_id, seccion_id, nombre, critico, cuenta_fte, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('orden'),
+        supabase.from('esquema_novedades').select(`id, planta_id, empleado_id, observacion, cuenta_fte, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('created_at')
+    ]);
+    for (const r of [sec, tur, pue, nov]) if (r.error) throw errorDe(r.error);
+    const puestos = vigente(pue.data || []);
+    let asignaciones: Asignacion[] = [];
+    if (puestos.length) {
+        const leer = (columnas: string) => supabase.from('esquema_asignaciones').select(columnas).in('puesto_id', puestos.map(p => p.id)).lte('created_at', corte);
+        let r = await leer(`id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad, marca, ${base}`);
+        if (r.error && /marca/.test(r.error.message)) r = await leer(`id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad, ${base}`);
+        if (r.error) throw errorDe(r.error);
+        asignaciones = vigente((r.data || []) as unknown as (Asignacion & { activo: boolean; created_at: string; updated_at: string })[]);
+    }
+    return { secciones: vigente(sec.data || []), turnos: vigente(tur.data || []), puestos, asignaciones, novedades: vigente(nov.data || []), historial: [] };
+}
+
 // Personal activo de Talento Humano (todas las plantas: hay personas que apoyan otras plantas)
 export async function cargarEmpleadosActivos(): Promise<Empleado[]> {
     const { data, error } = await supabaseTH
