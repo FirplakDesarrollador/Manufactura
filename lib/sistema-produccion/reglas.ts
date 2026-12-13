@@ -70,6 +70,7 @@ export const FUENTES_AUTO: Record<string, string> = {
     BIT: 'App · Historial Bitácora (automático)',
     RRC: FUENTE_RRC,
     TE: 'App · HDT por planta (automático): 50 % Cobertura del puesto + 50 % Calidad de la HDT',
+    EE: 'App · HILU de Talento Humano (automático): % de operarios en nivel L o U (HILU en L)',
 }
 export const TRANSVERSAL = 'TRANSVERSAL'
 /** Plantas de una persona según las reglas (lista; acepta el formato viejo de un solo código). */
@@ -106,17 +107,18 @@ export const REGLAS_INICIALES: ReglasSP = {
     limiteSuperior: 80,
     limiteInferior: 60,
     calculo: [
-        'Cumplimiento = auditorías ejecutadas ÷ auditorías programadas (vencidas) en OPT Sistémica → Agendamiento.',
-        'Cada semana vale su porcentaje; un mes o un año es el promedio de sus semanas (como el "PROMEDIO MENSUAL" del Excel ILU).',
+        'Cumplimiento = veces ejecutadas ÷ veces exigidas: cada persona debe hacer cada herramienta las veces de su frecuencia (por rol), y la app lo toma en automático del historial de cada módulo (ya no del agendamiento de OPT Sistémica).',
+        'Cada semana vale su porcentaje; un mes o un año es el promedio de sus semanas.',
         'Meta individual (por herramienta, planta y persona): 90 %.',
         'Cumplimiento colectivo FIRPLAK: límite superior 80 % y límite inferior 60 % (gráficas por mes y de seguimiento).',
         'Frecuencia mínima por semana: Hora-Hora 4 por supervisor (3 en semanas con festivo); OPT Operativa 1 por supervisor; OPT Sistémica 1 por jefe o coordinador. Gerente: OPT Sistémica 1 por mes.',
-        'Hasta la semana del 24/10/2026 se usa el histórico del Excel ILU CONSOLIDADO; desde la semana siguiente calcula la app.',
-        'En el Excel, una planta con 0 % se promediaba igual que las demás: por eso esas casillas quedan "Por definir" hasta que los garantes confirmen si aplica.',
+        'Entrenamiento Estandarizado (HILU): cumplimiento = % de operarios en nivel L o U de la HILU (Talento Humano). La HILU es el ciclo de formación H→I→L→U (acumulativo); el mínimo exigido es L, así que por persona L o U = 100 % y por debajo = 0 %.',
+        'Histórico: hasta la semana 43 de 2026 (del 24/10/2026) el cumplimiento general lo midió Estiven Londoño directamente en Excel; desde la semana siguiente la app lo calcula en automático desde cada módulo.',
+        'Una planta marcada en 0 % se promediaba igual que las demás: por eso esas casillas quedan "Por definir" hasta que los garantes confirmen si aplica.',
     ],
     herramientas: [
-        { codigo: 'TE', nombre: 'Trabajo Estandarizado', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
-        { codigo: 'EE', nombre: 'Entrenamiento Estandarizado', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
+        { codigo: 'TE', nombre: 'Trabajo Estandarizado', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
+        { codigo: 'EE', nombre: 'Entrenamiento Estandarizado', fuente: 'App · HILU de Talento Humano (% de operarios en nivel L o U)', roles: roles('aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
         { codigo: 'AF', nombre: 'Hora-Hora / AF', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica'), plantas: plantas('AAAAA000000'), frecuencia: { 'Supervisor': { semana: 4, festivo: 3 } } },
         { codigo: 'BIT', nombre: 'Bitácora', fuente: 'App · Agendamiento OPT Sistémica', nota: 'En el Excel todas las plantas estaban en 0 %.', roles: roles('aplica', 'aplica', 'aplica'), plantas: plantas('00000000000') },
         { codigo: 'GI', nombre: 'Gestión de Indicadores', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('no_aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAA00AA0') },
@@ -253,6 +255,65 @@ export function personaVisibleSP(nombre: string, reglas: Pick<ReglasSP, 'persona
     return esta && !personaOculta(reglas, r)
 }
 
+// Reglas del cálculo que aplica el código del tablero (lib/sistema-produccion/ejecuciones.ts, trabajoEstandarizado.ts y
+// CumplimientoSPDashboard.tsx). No se editan en pantalla: si cambia el cálculo, se cambia aquí, para que lo que se lee
+// en las Reglas sea siempre lo que se mide.
+export const REGLAS_CALCULO_APP: { titulo: string; reglas: string[] }[] = [
+    {
+        titulo: 'Qué se exige',
+        reglas: [
+            'Solo se mide a las personas de la lista de cada rol en estas Reglas (y que no estén ocultas). Lo que haga alguien que no está en la lista no cuenta.',
+            'A cada persona se le exige cada herramienta que esté en "Sí" para su rol y que tenga frecuencia. Cada vez exigida vale 1 si se hizo y 0 si no.',
+            'La semana va de lunes a domingo. En semanas con festivo en día hábil se exige la frecuencia "con festivo" (ej. Hora-Hora 3 en vez de 4).',
+            'La semana en curso se mide desde el lunes contra la frecuencia completa de la semana: el porcentaje sube a medida que se hacen.',
+            'Herramientas diarias (frecuencia igual o mayor a los días hábiles, ej. Bitácora): cada día hábil es una vez exigida y dos registros el mismo día cuentan como uno.',
+            'Frecuencia mensual (Gerente): los meses terminados exigen la frecuencia completa; el mes en curso solo cuenta lo ya hecho.',
+            'Vacaciones e inactividad: una persona en vacaciones aprobadas (Talento Humano) o marcada como inactiva en "Disponibilidad de personas" no se mide los días que esté ausente.',
+            'Proración por ausencia: si estuvo ausente parte de la semana, se le exige en proporción a los días hábiles disponibles (exigidas = frecuencia × días disponibles ÷ días hábiles, redondeado).',
+            'Ausente toda la semana hábil (lun–vie): esa semana no se le mide nada, ni siquiera el Entrenamiento ni el Trabajo Estandarizado de su planta; la semana desaparece de su cumplimiento y no baja su promedio.',
+        ],
+    },
+    {
+        titulo: 'De dónde sale cada herramienta',
+        reglas: [
+            'Hora-Hora: historial del módulo Hora a Hora (quién la hizo, fecha y planta).',
+            'OPT Operativa y OPT Sistémica: historial de cada módulo (quién la hizo, fecha y planta).',
+            'Bitácora: un día por supervisor con al menos una actividad completada.',
+            'RRC: cada día con asistencia "Presente" en el módulo RRC. Basta que asista una persona del proceso: ese día cuenta para todas las personas de ese proceso. Por ahora solo se mide la asistencia; a futuro, la robustez de la RRC y el cierre de temas abiertos.',
+            'Trabajo Estandarizado: es por planta, no por persona. TE = 50 % cobertura del puesto (cargos de la planta en Talento Humano con HDT vigente) + 50 % calidad de las HDT vigentes. Planta con cargos y sin ninguna HDT: calidad 0. Se guarda una foto por semana (las HDT no guardan historia) y no entra cuando se mira a una persona.',
+            'Entrenamiento Estandarizado (HILU): es el nivel de formación de la HILU (Talento Humano). EE = operarios activos en nivel L o U de la HILU ÷ operarios. El ciclo de la HILU es H→I→L→U (acumulativo, no se saltan pasos); el mínimo exigido es L, así que por persona L o U = 100 % (HILU en L) y por debajo = 0 %. Se toma el estado del cargo actual de cada operario y se guarda una foto por semana (la HILU no guarda historia por fecha). Solo cuenta a los operarios; Moldes queda fuera por ahora.',
+            'Herramientas en "Sí" sin frecuencia o sin fuente automática en la app no entran en el cumplimiento; se avisan en amarillo debajo de esta tabla.',
+        ],
+    },
+    {
+        titulo: 'Hacer de más y recuperar',
+        reglas: [
+            'Hacer más de lo exigido en una semana no pasa de 100 %; lo que sobra no se pierde: recupera semanas atrasadas del mismo mes.',
+            'Recuperación (es acumulativa): cada ejecución de más vale 0,5 y se abona a la semana atrasada más reciente del mismo mes, hasta completarla en 100 %; lo que aún sobre pasa a la siguiente semana atrasada hacia atrás. Ejemplo: una herramienta semanal, no realizada en las semanas 1, 2 y 3, y en la semana 4 realizada 4 veces. La semana 4 queda en 100 % y sobran 3 ejecuciones: 2 completan la semana 3 (100 %), 1 deja la semana 2 en 50 % y la semana 1 sigue en 0 %.',
+            'Dónde SÍ aplica la recuperación: solo en las herramientas de frecuencia semanal — Hora-Hora, OPT, OPT Sistémica y RRC.',
+            'Dónde NO aplica: en Bitácora (es diaria, se mide día a día); en frecuencias mensuales (la recuperación es entre semanas del mismo mes); en Entrenamiento Estandarizado (el nivel de la HILU no se recupera haciendo de más); y en Trabajo Estandarizado (es por planta, no una frecuencia por persona).',
+        ],
+    },
+    {
+        titulo: 'Cómo se suma',
+        reglas: [
+            'Semana: cada herramienta vale su porcentaje (ejecutadas ÷ exigidas; TE con su %) y todas pesan igual, así una herramienta diaria no pesa más que una semanal. La semana es el promedio de sus herramientas.',
+            'Mes y año: promedio de sus semanas.',
+            'Planta: cuenta a las personas de esa planta. Una persona con varias plantas cuenta en cada una, pero en el total FIRPLAK cuenta una sola vez. Solo se le exige en sus plantas donde la herramienta no esté en "No aplica"; si en todas está en "No aplica", no se le exige.',
+            'Entrenamiento Estandarizado: el % de un supervisor es el de sus operarios directos; el de un jefe o coordinador es el promedio de sus plantas (cada planta pesa igual); y el del director el promedio de todas las plantas.',
+            'Versiones: cada semana se mide con la versión de las Reglas vigente en esa fecha; un cambio aplica desde su fecha y no cambia las semanas anteriores.',
+            'Histórico: hasta la semana 43 de 2026 (del 24/10/2026) el cumplimiento general lo midió Estiven Londoño directamente en Excel (por persona no separa herramientas); desde la semana siguiente lo calcula la app en automático.',
+        ],
+    },
+    {
+        titulo: 'Colores (semáforo)',
+        reglas: [
+            'Individual (herramienta, planta o persona): verde desde la meta individual, amarillo hasta 10 puntos por debajo y rojo más abajo.',
+            'Colectivo FIRPLAK: verde desde el límite superior, amarillo entre el límite inferior y el superior, rojo por debajo del límite inferior.',
+        ],
+    },
+]
+
 // Reglas guardadas antes de que existiera un campo: se completan con los valores iniciales (por código de herramienta)
 export function completarReglas(r: ReglasSP): ReglasSP {
     const ini = new Map(REGLAS_INICIALES.herramientas.map(h => [h.codigo, h]))
@@ -264,8 +325,21 @@ export function completarReglas(r: ReglasSP): ReglasSP {
     const guardadas = Object.fromEntries(Object.entries(r.plantaPersona || {}).map(([n, p]) => [ren(n), p]))
     const juntas = { ...(REGLAS_INICIALES.plantaPersona || {}), ...guardadas }
     const plantaPersona: Record<string, string[]> = Object.fromEntries(Object.keys(juntas).map(n => [n, plantasDePersona({ plantaPersona: juntas }, n)]))
-    const calculoG0 = calculo.map(t => t.replace(/OPT (\d+) por supervisor/, 'OPT Operativa $1 por supervisor'))
-    const calculoG = calculoG0.map(t => /Frecuencia mínima por semana/.test(t) && !/Gerente/.test(t) ? `${t.replace(/\.$/, '')}. Gerente: OPT Sistémica 1 por mes.` : t)
+    // El primer texto decía que se medía con el agendamiento de OPT Sistémica; hoy se mide con el historial de cada módulo
+    const calculoG0 = calculo.map(t => t === 'Cumplimiento = auditorías ejecutadas ÷ auditorías programadas (vencidas) en OPT Sistémica → Agendamiento.' ? 'Cumplimiento = veces ejecutadas ÷ veces exigidas: cada persona debe hacer cada herramienta las veces de su frecuencia (por rol), y la app lo toma en automático del historial de cada módulo (ya no del agendamiento de OPT Sistémica).' : t).map(t => t.replace(/OPT (\d+) por supervisor/, 'OPT Operativa $1 por supervisor'))
+    const calculoG1 = calculoG0.map(t => /Frecuencia mínima por semana/.test(t) && !/Gerente/.test(t) ? `${t.replace(/\.$/, '')}. Gerente: OPT Sistémica 1 por mes.` : t)
+    // Limpiar menciones casuales a Excel en textos guardados y dejar una sola nota histórica (con Estiven)
+    const calculoG2 = calculoG1.map(t => {
+        if (/PROMEDIO MENSUAL.*Excel ILU/.test(t)) return 'Cada semana vale su porcentaje; un mes o un año es el promedio de sus semanas.'
+        if (/Hasta la semana del 24\/10\/2026 se usa el histórico del Excel ILU/.test(t)) return 'Histórico: hasta la semana 43 de 2026 (del 24/10/2026) el cumplimiento general lo midió Estiven Londoño directamente en Excel; desde la semana siguiente la app lo calcula en automático desde cada módulo.'
+        if (/En el Excel, una planta con 0 %/.test(t)) return 'Una planta marcada en 0 % se promediaba igual que las demás: por eso esas casillas quedan "Por definir" hasta que los garantes confirmen si aplica.'
+        // Texto viejo de EE (sin el paréntesis "(HILU)" o con "por planta, no por persona") → nueva redacción
+        if (/^Entrenamiento Estandarizado:/.test(t) && /HILU|es por planta/.test(t)) return 'Entrenamiento Estandarizado (HILU): es el nivel de formación de la HILU (Talento Humano). EE = operarios activos en nivel L o U de la HILU ÷ operarios. El ciclo de la HILU es H→I→L→U (acumulativo, no se saltan pasos); el mínimo exigido es L, así que por persona L o U = 100 % (HILU en L) y por debajo = 0 %. Se toma el estado del cargo actual de cada operario y se guarda una foto por semana (la HILU no guarda historia por fecha). Solo cuenta a los operarios; Moldes queda fuera por ahora.'
+        return t
+    })
+    // Asegurar la línea de Entrenamiento Estandarizado (HILU) en "Cómo se mide"
+    const calculoG = calculoG2.some(t => /Entrenamiento Estandarizado \(HILU\)/.test(t)) ? calculoG2
+        : (() => { const i = calculoG2.findIndex(t => /Frecuencia mínima por semana/.test(t)); const ee = 'Entrenamiento Estandarizado (HILU): cumplimiento = % de operarios en nivel L o U de la HILU (Talento Humano). La HILU es el ciclo de formación H→I→L→U (acumulativo); el mínimo exigido es L, así que por persona L o U = 100 % y por debajo = 0 %.'; return i < 0 ? [...calculoG2, ee] : [...calculoG2.slice(0, i + 1), ee, ...calculoG2.slice(i + 1)] })()
     const herramientas = r.herramientas.map(h => {
         const base = ini.get(h.codigo)
         const frecuencia = { ...(h.frecuencia || base?.frecuencia || {}) }
@@ -276,6 +350,8 @@ export function completarReglas(r: ReglasSP): ReglasSP {
         PLANTAS_SP.forEach(p => { if (!plantasH[p.value]) plantasH[p.value] = 'por_definir' })
         const roles = { ...h.roles } as Record<RolSP, EstadoRegla>
         ROLES_SP.forEach(rol => { if (!roles[rol]) roles[rol] = base?.roles[rol] || 'no_aplica' })
+        // EE y TE aplican a todos los niveles del Sistema de Producción, incluido el Gerente/Director (decisión 12/12/2026)
+        if ((h.codigo === 'EE' || h.codigo === 'TE') && roles['Gerente'] !== 'aplica') roles['Gerente'] = 'aplica'
         return { ...h, nombre: h.codigo === 'OPT' ? 'OPT Operativa' : h.nombre, plantas: plantasH, roles, frecuencia, fuente: FUENTES_AUTO[h.codigo] || (h.codigo === 'RRC' && /Solo histórico/i.test(h.fuente) ? FUENTE_RRC : h.fuente) }
     })
     return { ...r, calculo: calculoG, personas, plantaPersona, herramientas }

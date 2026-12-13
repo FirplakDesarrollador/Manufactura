@@ -53,8 +53,8 @@ export const codigoPlantaSP = (c: string | null | undefined) => (c ? RENOMBRE_PL
 
 // Herramientas: código guardado → nombre. OPTS y RRC solo vienen del histórico del Excel por ahora.
 export const HERRAMIENTAS_SP: Record<string, string> = {
-  TE: 'Trabajo Estandarizado',
-  EE: 'Entrenamiento Estandarizado',
+  TE: 'Trabajo Estandarizado (HDT)',
+  EE: 'Entrenamiento Estandarizado (HILU)',
   AF: 'Hora-Hora / AF',
   BIT: 'Bitácora',
   GI: 'Gestión de Indicadores',

@@ -2,9 +2,10 @@
 
 import { HERRAMIENTAS_AUTO, HERRAMIENTAS_POR_PLANTA, plantaSP, reglasSinMedicion } from '@/lib/sistema-produccion/ejecuciones';
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, BarChart3, BookOpenCheck, Eye, EyeOff, Loader2, RefreshCw, Pencil, Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, BookOpenCheck, Eye, EyeOff, Loader2, Plane, RefreshCw, Pencil, Plus, Save, ShieldCheck, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { PLANTAS_SP, cargarPlantasSP } from '@/lib/sistema-produccion/cumplimiento';
+import { cargarVacaciones, enVacaciones, type Rango } from '@/lib/sistema-produccion/ausenciasSP';
 import { actualizarTrabajoEstandarizado } from '@/lib/sistema-produccion/trabajoEstandarizado';
 import { supabaseTalentoHumano } from '@/lib/supabase_talento_humano';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -20,7 +21,7 @@ const PLANTA_TH_A_SP: Record<string, string> = {
 const norm = (x: string) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const limpio = (x: string) => String(x || '').replace(/\s+/g, ' ').trim();
 import {
-    ESTADOS_REGLA, GARANTES_SP, NOMBRE_ROL, ORDEN_ESTADOS, REGLAS_INICIALES, ROLES_SP,
+    ESTADOS_REGLA, GARANTES_SP, NOMBRE_ROL, ORDEN_ESTADOS, REGLAS_CALCULO_APP, REGLAS_INICIALES, ROLES_SP,
     TRANSVERSAL, completarReglas, personaOculta, plantasDePersona, esGaranteSP, type EstadoRegla, type ReglasSP, type RolSP
 } from '@/lib/sistema-produccion/reglas';
 
@@ -39,12 +40,45 @@ export default function ReglasMedicionView() {
     const [aplicaDesde, setAplicaDesde] = useState<string>(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
     const [conFestivo, setConFestivo] = useState(false);
     // Personal activo de Talento Humano: nombre completo y planta
-    const [personal, setPersonal] = useState<{ nombre: string; planta: string }[]>([]);
+    const [personal, setPersonal] = useState<{ nombre: string; planta: string; id: string }[]>([]);
     useEffect(() => {
-        supabaseTalentoHumano.from('empleados').select('nombreCompleto, planta').eq('activo', true).order('nombreCompleto')
-            .then(({ data }) => setPersonal((data || []).map(e => ({ nombre: limpio(e.nombreCompleto), planta: norm(e.planta) }))));
+        supabaseTalentoHumano.from('empleados').select('id, nombreCompleto, planta').eq('activo', true).order('nombreCompleto')
+            .then(({ data }) => setPersonal((data || []).map(e => ({ id: String(e.id), nombre: limpio(e.nombreCompleto), planta: norm(e.planta) }))));
     }, []);
     const enPersonal = new Set(personal.map(p => norm(p.nombre)));
+
+    // Disponibilidad: vacaciones (Talento Humano) e inactividad manual por rangos (tabla propia)
+    type InactRow = { id: number; persona: string; desde: string; hasta: string; motivo: string | null };
+    const [vac, setVac] = useState<Map<string, Rango[]>>(new Map());
+    const [inactRows, setInactRows] = useState<InactRow[]>([]);
+    const [dispError, setDispError] = useState<string | null>(null);
+    const [nuevoRango, setNuevoRango] = useState<Record<string, { desde: string; hasta: string; motivo: string }>>({});
+    const hoyISO = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+    const cargarDisponibilidad = async () => {
+        const [v, ir] = await Promise.all([
+            cargarVacaciones(),
+            supabase.from('sp_inactividad_persona').select('id, persona, desde, hasta, motivo').order('desde', { ascending: false }),
+        ]);
+        setVac(v.porCedula);
+        if (ir.error) setDispError(/sp_inactividad_persona|relation|schema cache/i.test(ir.error.message) ? 'Falta ejecutar sp_inactividad_persona.sql para guardar la inactividad por días.' : ir.error.message);
+        else { setInactRows((ir.data || []) as InactRow[]); setDispError(v.error); }
+    };
+    useEffect(() => { cargarDisponibilidad(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+    const cedulaDe = (n: string) => personal.find(p => norm(p.nombre) === norm(n))?.id || '';
+    const rangosDe = (n: string) => inactRows.filter(x => norm(x.persona) === norm(n));
+    const inactivaHoy = (n: string) => rangosDe(n).some(x => x.desde <= hoyISO && hoyISO <= x.hasta);
+    const vacacionesHoy = (n: string) => { const c = cedulaDe(n); return c ? enVacaciones(vac, c, hoyISO) : false; };
+    const agregarRango = async (n: string) => {
+        const g = nuevoRango[n]; if (!g?.desde || !g?.hasta) return;
+        const { error: e } = await supabase.from('sp_inactividad_persona').insert({ persona: n, desde: g.desde, hasta: g.hasta < g.desde ? g.desde : g.hasta, motivo: g.motivo || null, creado_por: email });
+        if (e) { setDispError(/row-level security|policy/i.test(e.message) ? 'Solo los garantes pueden registrar inactividad.' : e.message); return; }
+        setNuevoRango(s => ({ ...s, [n]: { desde: '', hasta: '', motivo: '' } }));
+        cargarDisponibilidad();
+    };
+    const quitarRango = async (id: number) => {
+        const { error: e } = await supabase.from('sp_inactividad_persona').delete().eq('id', id);
+        if (e) setDispError(e.message); else cargarDisponibilidad();
+    };
     const [nuevaPersona, setNuevaPersona] = useState<Record<RolSP, string>>({ 'Líder': '', 'Supervisor': '', 'Jefe': '', 'Gerente': '', 'Especialista': '' });
 
     useEffect(() => {
@@ -273,21 +307,6 @@ export default function ReglasMedicionView() {
                 {!garante && <span className="text-slate-400">· Usted puede consultar las reglas.</span>}
             </div>
 
-            {/* Metas y cálculo */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-4 grid grid-cols-3 lg:grid-cols-1 gap-2 content-start">
-                    {numero('metaIndividual', 'Meta individual', 'Herramienta, planta y persona')}
-                    {numero('limiteSuperior', 'Colectivo · límite superior', 'Cumplimiento FIRPLAK (verde desde aquí)')}
-                    {numero('limiteInferior', 'Colectivo · límite inferior', 'Cumplimiento FIRPLAK (rojo por debajo)')}
-                </div>
-                <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-[#F6F3EE] p-3">
-                    <h3 className="text-xs font-black uppercase text-[#324354] mb-1.5">Cómo se mide</h3>
-                    <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700">
-                        {r.calculo.map((t, i) => <li key={i}>{t}</li>)}
-                    </ul>
-                </div>
-            </div>
-
             {/* Leyenda */}
             <div className="flex flex-wrap items-center gap-3 text-[11px]">
                 {ORDEN_ESTADOS.map(e => (
@@ -481,6 +500,95 @@ export default function ReglasMedicionView() {
                         )}
                     </div>
                 ))}
+            </div>
+
+            {/* Disponibilidad de personas: vacaciones (automático, Talento Humano) e inactividad manual por días */}
+            <div className="pt-2 mt-2 border-t border-slate-200">
+                <div className="flex items-center justify-between mb-2 gap-2">
+                    <h3 className="text-sm font-black uppercase text-[#324354]">Disponibilidad de personas</h3>
+                    <span className="text-[11px] text-slate-500">Vacaciones automáticas (Talento Humano){editando ? ' · agrega días de inactividad abajo' : ''}</span>
+                </div>
+                {dispError && <div className="rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] px-3 py-2 mb-2">{dispError}</div>}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+                    {(() => {
+                        const vistos = new Set<string>();
+                        const lista: { n: string; rol: RolSP }[] = [];
+                        ROLES_SP.forEach(rol => (r.personas[rol] || []).forEach(n => { if (!vistos.has(norm(n))) { vistos.add(norm(n)); lista.push({ n, rol }); } }));
+                        return lista.sort((a, b) => a.n.localeCompare(b.n)).map(({ n, rol }) => {
+                            const vacHoy = vacacionesHoy(n), inacHoy = inactivaHoy(n), oculta = personaOculta(r, n);
+                            const rangos = rangosDe(n);
+                            const [etq, clase] = oculta ? ['Oculta', 'bg-slate-200 text-slate-600'] : vacHoy ? ['De vacaciones hoy', 'bg-sky-100 text-sky-700'] : inacHoy ? ['Inactiva hoy', 'bg-amber-100 text-amber-800'] : ['Activa', 'bg-emerald-100 text-emerald-700'];
+                            return (
+                                <div key={n} className="rounded-xl border border-slate-200 bg-white p-2 text-[11px]">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                            {vacHoy && <Plane size={12} className="text-sky-600 shrink-0" />}
+                                            <span className="font-bold text-[#324354] truncate">{n}</span>
+                                            <span className="text-slate-400 shrink-0">· {NOMBRE_ROL[rol]?.uno || rol}</span>
+                                        </div>
+                                        <span className={`shrink-0 px-1.5 py-0.5 rounded font-black text-[10px] ${clase}`}>{etq}</span>
+                                    </div>
+                                    {rangos.length > 0 && (
+                                        <div className="mt-1 flex flex-wrap gap-1">
+                                            {rangos.map(x => (
+                                                <span key={x.id} className="inline-flex items-center gap-1 bg-amber-50 border border-amber-200 text-amber-800 rounded px-1.5 py-0.5">
+                                                    {x.desde} → {x.hasta}{x.motivo ? ` · ${x.motivo}` : ''}
+                                                    {editando && <button type="button" onClick={() => quitarRango(x.id)} className="text-amber-700 hover:text-rose-600"><X size={11} /></button>}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
+                                    {editando && (
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                                            <input type="date" value={nuevoRango[n]?.desde || ''} onChange={e => setNuevoRango(s => ({ ...s, [n]: { desde: e.target.value, hasta: s[n]?.hasta || '', motivo: s[n]?.motivo || '' } }))} className="h-6 px-1 border border-amber-300 rounded text-[10px]" />
+                                            <span className="text-slate-400">→</span>
+                                            <input type="date" value={nuevoRango[n]?.hasta || ''} onChange={e => setNuevoRango(s => ({ ...s, [n]: { desde: s[n]?.desde || '', hasta: e.target.value, motivo: s[n]?.motivo || '' } }))} className="h-6 px-1 border border-amber-300 rounded text-[10px]" />
+                                            <input placeholder="motivo" value={nuevoRango[n]?.motivo || ''} onChange={e => setNuevoRango(s => ({ ...s, [n]: { desde: s[n]?.desde || '', hasta: s[n]?.hasta || '', motivo: e.target.value } }))} className="h-6 px-1 border border-amber-300 rounded text-[10px] w-20" />
+                                            <button type="button" onClick={() => agregarRango(n)} className="h-6 px-2 rounded bg-amber-500 text-white font-bold text-[10px] flex items-center gap-1"><Plus size={11} /> Inactivar</button>
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        });
+                    })()}
+                </div>
+                <p className="text-[10px] text-slate-400 mt-1">En vacaciones aprobadas o en días inactivos la persona no se mide. Hoy: {hoyISO}.</p>
+            </div>
+
+            {/* Metas y reglas del cálculo (referencia general, al final) */}
+            <div className="pt-2 mt-2 border-t border-slate-200">
+                <h3 className="text-sm font-black uppercase text-[#324354] mb-2">Metas y reglas del cálculo</h3>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                    <div className="lg:col-span-4 grid grid-cols-3 lg:grid-cols-1 gap-2 content-start">
+                        {numero('metaIndividual', 'Meta individual', 'Herramienta, planta y persona')}
+                        {numero('limiteSuperior', 'Colectivo · límite superior', 'Cumplimiento FIRPLAK (verde desde aquí)')}
+                        {numero('limiteInferior', 'Colectivo · límite inferior', 'Cumplimiento FIRPLAK (rojo por debajo)')}
+                    </div>
+                    <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-[#F6F3EE] p-3">
+                        <h3 className="text-xs font-black uppercase text-[#324354] mb-1.5">Cómo se mide</h3>
+                        <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700">
+                            {r.calculo.map((t, i) => <li key={i}>{t}</li>)}
+                        </ul>
+                    </div>
+                </div>
+
+                {/* Reglas del cálculo: salen del código del tablero (no se editan aquí), para que lo que se lee sea lo que se mide */}
+                <details className="rounded-xl border border-slate-200 bg-white group/calc mt-3" open>
+                    <summary className="px-3 py-2 cursor-pointer select-none flex items-center gap-2 text-xs font-black uppercase text-[#324354] bg-[#F6F3EE] rounded-xl group-open/calc:rounded-b-none">
+                        Reglas del cálculo en la app
+                        <span className="normal-case font-semibold text-slate-500">· así calcula el tablero; si el cálculo cambia, se actualiza aquí</span>
+                    </summary>
+                    <div className="p-3 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                        {REGLAS_CALCULO_APP.map(g => (
+                            <div key={g.titulo}>
+                                <h4 className="text-[11px] font-black uppercase text-[#324354] mb-1">{g.titulo}</h4>
+                                <ul className="list-disc pl-4 space-y-1 text-xs text-slate-700">
+                                    {g.reglas.map(t => <li key={t}>{t}</li>)}
+                                </ul>
+                            </div>
+                        ))}
+                    </div>
+                </details>
             </div>
         </section>
     );
