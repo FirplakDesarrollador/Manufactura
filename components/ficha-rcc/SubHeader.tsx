@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { supabase } from '@/lib/ficha-rcc/supabaseClient';
 import Link from 'next/link';
-import { History, Plus, ShieldAlert, Users, BarChart3, Settings } from 'lucide-react';
+import { History, Plus, ShieldAlert, Users, BarChart3, Settings, CalendarCheck } from 'lucide-react';
 
 export default function SubHeader() {
   const pathname = usePathname();
@@ -65,6 +65,12 @@ export default function SubHeader() {
       label: 'Asistencia Diaria',
       href: '/ficha-rcc/asistencia',
       icon: <Users size={16} />,
+      visible: isAsistenciaAuth
+    },
+    {
+      label: 'Historial Asistencia',
+      href: '/ficha-rcc/asistencia/historial',
+      icon: <CalendarCheck size={16} />,
       visible: isAsistenciaAuth
     },
     {

@@ -6,8 +6,9 @@ import { supabase } from '@/lib/opt-sistemica/supabase';
 import { createExternalClient } from '@/lib/supabase/external';
 import Header from '@/components/opt-sistemica/Header';
 import SubHeader from '@/components/opt-sistemica/SubHeader';
-import { Search, Eye, Edit2, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { Search, Eye, Edit2 } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import FiltroColumnaExcel, { type Orden, NINGUNO } from '@/components/ui/FiltroColumnaExcel';
 
 interface OPTRecord {
   id: string;
@@ -96,10 +97,9 @@ export default function HistorialPage() {
   const router = useRouter();
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [sortConfig, setSortConfig] = useState<{ key: SortKey, direction: 'asc' | 'desc' }>({
-    key: 'created_at',
-    direction: 'desc'
-  });
+  // Filtros de columna estilo Excel (como el Gestor de Mantenimiento): ordenar, buscar y marcar valores por columna
+  const [filtros, setFiltros] = useState<Record<string, string[]>>({});
+  const [orden, setOrden] = useState<Orden>(null);
 
   const [editingRecord, setEditingRecord] = useState<OPTRecord | null>(null);
   const [editPersona, setEditPersona] = useState('');
@@ -177,14 +177,6 @@ export default function HistorialPage() {
     } finally {
       setSavingEdit(false);
     }
-  };
-
-  const requestSort = (key: SortKey) => {
-    let direction: 'asc' | 'desc' = 'asc';
-    if (sortConfig.key === key && sortConfig.direction === 'asc') {
-      direction = 'desc';
-    }
-    setSortConfig({ key, direction });
   };
 
   const fetchRecords = async () => {
@@ -267,59 +259,78 @@ export default function HistorialPage() {
     };
   };
 
-  const filteredAndSortedData = useMemo(() => {
-    const term = searchTerm.toLowerCase();
-    let result = records.filter(record => {
-      const moduleInfo = getModuleInfo(record.modulo_tipo);
-      return (
-        (numeroMap[record.id]?.toString() || '').includes(term) ||
-        record.modulo_tipo.toLowerCase().includes(term) ||
-        moduleInfo.label.toLowerCase().includes(term) ||
-        (record.persona_evaluada || '').toLowerCase().includes(term) ||
-        record.user_email.toLowerCase().includes(term) ||
-        resolveUserName(record.user_email).toLowerCase().includes(term) ||
-        `${record.percentage}%`.includes(term)
-      );
-    });
-
-    result.sort((a, b) => {
-      let valA: any, valB: any;
-      switch (sortConfig.key) {
-        case 'numero':
-          valA = numeroMap[a.id] || 0; valB = numeroMap[b.id] || 0;
-          return sortConfig.direction === 'asc' ? valA - valB : valB - valA;
-        case 'created_at':
-          valA = new Date(a.created_at).getTime(); valB = new Date(b.created_at).getTime();
-          return sortConfig.direction === 'asc' ? valA - valB : valB - valA;
-        case 'percentage':
-          valA = a.percentage || 0; valB = b.percentage || 0;
-          return sortConfig.direction === 'asc' ? valA - valB : valB - valA;
-        case 'modulo_tipo':
-          valA = a.modulo_tipo.toLowerCase(); valB = b.modulo_tipo.toLowerCase();
-          break;
-        case 'persona_evaluada':
-          valA = (a.persona_evaluada || '').toLowerCase(); valB = (b.persona_evaluada || '').toLowerCase();
-          break;
-        case 'realizadoPor':
-          valA = resolveUserName(a.user_email).toLowerCase(); valB = resolveUserName(b.user_email).toLowerCase();
-          break;
-        default:
-          valA = ''; valB = '';
-      }
-      if (valA < valB) return sortConfig.direction === 'asc' ? -1 : 1;
-      if (valA > valB) return sortConfig.direction === 'asc' ? 1 : -1;
-      return 0;
-    });
-
-    return result;
-  }, [records, searchTerm, sortConfig, numeroMap, nameMap]);
-
-  const SortIcon = ({ columnKey }: { columnKey: SortKey }) => {
-    if (sortConfig.key !== columnKey) return <ArrowUpDown size={13} className="opacity-40 ml-1 inline-block align-middle" />;
-    return sortConfig.direction === 'asc'
-      ? <ArrowUp size={13} className="ml-1 text-white inline-block align-middle" />
-      : <ArrowDown size={13} className="ml-1 text-white inline-block align-middle" />;
+  // Valor mostrado de cada columna (lo que se ordena, se filtra y se ve en el embudo)
+  const valorCol = (record: OPTRecord, col: string): string => {
+    switch (col) {
+      case 'numero': return numeroMap[record.id] != null ? String(numeroMap[record.id]) : '—';
+      case 'created_at': return formatDate(record.created_at).date;
+      case 'modulo_tipo': return getModuleInfo(record.modulo_tipo).label;
+      case 'realizadoPor': return resolveUserName(record.user_email);
+      case 'persona_evaluada': return record.persona_evaluada || '—';
+      case 'percentage': return `${record.percentage}%`;
+      default: return '';
+    }
   };
+  // Clave para ordenar (número y fecha de verdad; el resto por texto)
+  const claveOrden = (record: OPTRecord, col: string): number | string => {
+    if (col === 'numero') return numeroMap[record.id] || 0;
+    if (col === 'percentage') return record.percentage || 0;
+    if (col === 'created_at') return new Date(record.created_at).getTime();
+    return valorCol(record, col).toLowerCase();
+  };
+
+  // Una fila pasa el filtro de una columna si no hay selección, o si su valor está marcado (NINGUNO = ninguno)
+  const pasaFiltroCol = (record: OPTRecord, col: string): boolean => {
+    const sel = filtros[col];
+    if (!sel || !sel.length) return true;
+    return sel.includes(valorCol(record, col));
+  };
+  const pasaBusqueda = (record: OPTRecord): boolean => {
+    const term = searchTerm.toLowerCase();
+    if (!term) return true;
+    const moduleInfo = getModuleInfo(record.modulo_tipo);
+    return (
+      (numeroMap[record.id]?.toString() || '').includes(term) ||
+      record.modulo_tipo.toLowerCase().includes(term) ||
+      moduleInfo.label.toLowerCase().includes(term) ||
+      (record.persona_evaluada || '').toLowerCase().includes(term) ||
+      record.user_email.toLowerCase().includes(term) ||
+      resolveUserName(record.user_email).toLowerCase().includes(term) ||
+      `${record.percentage}%`.includes(term)
+    );
+  };
+
+  // Valores posibles de una columna (con su conteo), según la búsqueda y los filtros de las OTRAS columnas, como Excel
+  const valoresCol = (col: string): { valor: string; n: number }[] => {
+    const m = new Map<string, number>();
+    records.forEach(r => {
+      if (!pasaBusqueda(r)) return;
+      for (const c of Object.keys(filtros)) if (c !== col && !pasaFiltroCol(r, c)) return;
+      const v = valorCol(r, col);
+      m.set(v, (m.get(v) || 0) + 1);
+    });
+    const arr = [...m.entries()].map(([valor, n]) => ({ valor, n }));
+    if (col === 'numero' || col === 'percentage') arr.sort((a, b) => parseFloat(a.valor) - parseFloat(b.valor));
+    else if (col === 'created_at') arr.sort((a, b) => a.valor.split('/').reverse().join().localeCompare(b.valor.split('/').reverse().join()));
+    else arr.sort((a, b) => a.valor.localeCompare(b.valor));
+    return arr;
+  };
+
+  const filteredAndSortedData = useMemo(() => {
+    let result = records.filter(record =>
+      pasaBusqueda(record) && Object.keys(filtros).every(col => pasaFiltroCol(record, col))
+    );
+    // Orden: el del embudo si hay; si no, el de created_at descendente por defecto
+    const col = orden?.col || 'created_at';
+    const dir = orden?.dir || 'desc';
+    result = [...result].sort((a, b) => {
+      const va = claveOrden(a, col), vb = claveOrden(b, col);
+      const cmp = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb));
+      return dir === 'asc' ? cmp : -cmp;
+    });
+    return result;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [records, searchTerm, filtros, orden, numeroMap, nameMap]);
 
   const canEdit = (record: OPTRecord) => {
     if (!session?.user) return false;
@@ -395,42 +406,20 @@ export default function HistorialPage() {
                 <table className="w-full border-collapse text-left min-w-[1000px]">
                   <thead>
                     <tr className="bg-[#324354]">
-                      <th
-                        onClick={() => requestSort('numero')}
-                        className="px-6 py-4 text-xs font-bold text-white uppercase tracking-wider cursor-pointer select-none hover:bg-[#3b4e63] transition-colors w-16"
-                      >
-                        # <SortIcon columnKey="numero" />
-                      </th>
-                      <th
-                        onClick={() => requestSort('created_at')}
-                        className="px-6 py-4 text-xs font-bold text-white uppercase tracking-wider cursor-pointer select-none hover:bg-[#3b4e63] transition-colors"
-                      >
-                        Fecha <SortIcon columnKey="created_at" />
-                      </th>
-                      <th
-                        onClick={() => requestSort('modulo_tipo')}
-                        className="px-6 py-4 text-xs font-bold text-white uppercase tracking-wider cursor-pointer select-none hover:bg-[#3b4e63] transition-colors"
-                      >
-                        Módulo <SortIcon columnKey="modulo_tipo" />
-                      </th>
-                      <th
-                        onClick={() => requestSort('realizadoPor')}
-                        className="px-6 py-4 text-xs font-bold text-white uppercase tracking-wider cursor-pointer select-none hover:bg-[#3b4e63] transition-colors"
-                      >
-                        Realizado por <SortIcon columnKey="realizadoPor" />
-                      </th>
-                      <th
-                        onClick={() => requestSort('persona_evaluada')}
-                        className="px-6 py-4 text-xs font-bold text-white uppercase tracking-wider cursor-pointer select-none hover:bg-[#3b4e63] transition-colors"
-                      >
-                        Operario <SortIcon columnKey="persona_evaluada" />
-                      </th>
-                      <th
-                        onClick={() => requestSort('percentage')}
-                        className="px-6 py-4 text-xs font-bold text-white uppercase tracking-wider cursor-pointer select-none hover:bg-[#3b4e63] transition-colors"
-                      >
-                        KPIs <SortIcon columnKey="percentage" />
-                      </th>
+                      {([
+                        { col: 'numero', titulo: '#' },
+                        { col: 'created_at', titulo: 'Fecha' },
+                        { col: 'modulo_tipo', titulo: 'Módulo' },
+                        { col: 'realizadoPor', titulo: 'Realizado por' },
+                        { col: 'persona_evaluada', titulo: 'Operario' },
+                        { col: 'percentage', titulo: 'KPIs' },
+                      ] as const).map(c => (
+                        <th key={c.col} className="px-6 py-4 align-middle">
+                          <FiltroColumnaExcel col={c.col} titulo={c.titulo} valores={valoresCol(c.col)}
+                            seleccion={filtros[c.col] || []} onSeleccion={v => setFiltros(f => ({ ...f, [c.col]: v }))}
+                            orden={orden} onOrden={setOrden} />
+                        </th>
+                      ))}
                       <th className="px-6 py-4 text-right text-xs font-bold text-white uppercase tracking-wider">
                         Acciones
                       </th>

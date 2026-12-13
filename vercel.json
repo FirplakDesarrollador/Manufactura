@@ -29,6 +29,10 @@
       "schedule": "0 4 * * 1"
     },
     {
+      "path": "/api/cron/ee-semanal",
+      "schedule": "0 4 * * 1"
+    },
+    {
       "path": "/api/cron/generar-preventivos",
       "schedule": "0 10 * * *"
     },
