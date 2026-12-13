@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock, FileText, Loader2, Trash2, Upload, X, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Clock, FileText, Loader2, Trash2, Upload, X, AlertTriangle } from 'lucide-react';
 import { ConSugerencias, campo } from './controles';
 import { CamposAusentismoTH, CodigoCie10, TIPOS_INCAPACIDAD, buscarCie10, esIncapacidad, incapacidadCompleta, subirSoporteIncapacidad } from '@/lib/informe-turno/ausentismosTH';
 
@@ -18,6 +18,7 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
     const archivo = useRef<HTMLInputElement>(null);
     const enTH = !!fila.th;
     const incap = esIncapacidad(fila.motivo);
+    const [verDetalle, setVerDetalle] = useState(false);
 
     const subir = async (f?: File) => {
         if (!f) return;
@@ -26,6 +27,24 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
         catch (e: any) { setErrorSubida(e?.message || 'No se pudo subir'); }
         finally { setSubiendo(false); if (archivo.current) archivo.current.value = ''; }
     };
+
+    // Ya registrado en Talento Humano: solo el nombre en una línea (el detalle se abre con la flecha)
+    if (enTH && !verDetalle) {
+        const pendiente = fila.th!.motivo === 'Pendiente';
+        return (
+            <div className="flex items-center gap-2 rounded-lg border border-[#e2ded5] bg-white px-2.5 h-9">
+                {pendiente ? <Clock className="w-4 h-4 text-amber-600 shrink-0" /> : <CheckCircle2 className="w-4 h-4 text-[#3b8f50] shrink-0" />}
+                <span className="font-bold text-sm text-[#324354] truncate">{fila.nombre}</span>
+                <span className="text-xs text-slate-500 truncate hidden sm:inline">· {fila.motivo}</span>
+                <span className={`ml-auto shrink-0 text-[10px] font-black rounded px-1.5 py-0.5 border ${pendiente ? 'text-amber-800 bg-amber-50 border-amber-200' : 'text-[#3b8f50] bg-emerald-50 border-emerald-200'}`}
+                    title={`En Talento Humano como ${fila.th!.motivo} (registro ${fila.th!.id}${fila.th!.existente ? ', ya existía' : ''})`}>
+                    TH · {fila.th!.motivo}
+                </span>
+                <button type="button" onClick={() => setVerDetalle(true)} title="Ver detalle" className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><ChevronDown className="w-4 h-4" /></button>
+                <button type="button" onClick={onQuitar} className="w-7 h-7 flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded-lg" title="Quitar"><Trash2 className="w-4 h-4" /></button>
+            </div>
+        );
+    }
 
     return (
         <div className={`rounded-lg ${incap ? 'border border-[#e2ded5] bg-[#F6F3EE]/60 p-2' : ''}`}>
@@ -84,10 +103,18 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
                 </div>
             )}
 
+            {/* Comentario para Talento Humano: queda en Observaciones del ausentismo */}
+            {fila.nombre.trim() && fila.motivo.trim() && (
+                <input value={fila.comentario || ''} disabled={enTH} maxLength={250} onChange={e => onCambio({ comentario: e.target.value })}
+                    placeholder="Comentario para Talento Humano (opcional), ej.: incapacidad larga, soporte lo trae la próxima semana"
+                    className={`${campo} mt-2 text-[12px] disabled:opacity-60`} />
+            )}
+
             {(fila.th || fila.errorTh) && (
                 <p className={`mt-1 text-[10px] font-bold flex items-center gap-1 ${fila.errorTh ? 'text-rose-700' : fila.th?.motivo === 'Pendiente' ? 'text-amber-700' : 'text-[#3b8f50]'}`}>
                     {fila.errorTh ? <AlertTriangle className="w-3 h-3" /> : fila.th?.motivo === 'Pendiente' ? <Clock className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3" />}
                     {fila.errorTh ? `No se envió a Talento Humano: ${fila.errorTh}` : `En Talento Humano como ${fila.th!.motivo} (registro ${fila.th!.id}${fila.th!.existente ? ', ya existía' : ''})`}
+                    {enTH && <button type="button" onClick={() => setVerDetalle(false)} className="ml-2 text-slate-500 hover:underline">Ocultar detalle</button>}
                 </p>
             )}
         </div>

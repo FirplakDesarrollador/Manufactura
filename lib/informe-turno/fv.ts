@@ -12,6 +12,16 @@ import { calcularParetoFv, calcularResumenFv, type FvPieza } from '@/lib/calidad
 export const PESO_CONVERSION = { sencillas: 1, hidros: 2, multis: 3 } as const;
 export const META_CONVERSION_FV_INICIAL = 27;
 
+// Tiempo a reflejar, como la columna "Ajuste de tiempo" de BD_FV (Excel Nivel de productividad), que debe quedar en 0:
+// T. LABORADO − Σ paros reflejados − Real Acabado conversión × (T. LABORADO ÷ OBJ PIEZAS)
+// → paros a reflejar = (OBJ PIEZAS − conversión de acabado) × T. LABORADO ÷ OBJ PIEZAS (ej. (27 − 14) × 508 ÷ 27 = 245 min)
+export const TIEMPO_LABORADO_FV = 508;
+export const TOLERANCIA_REFLEJADOS_FV_MIN = 5;
+export function tiempoAReportarFv(objPiezas: number | null, conversionAcabado: number | null, tiempoLaborado = TIEMPO_LABORADO_FV): number | null {
+    if (objPiezas == null || conversionAcabado == null || objPiezas <= 0) return null;
+    return Math.max(0, Math.round((objPiezas - conversionAcabado) * (tiempoLaborado / objPiezas)));
+}
+
 export interface FilaAusentismo extends CamposAusentismoTH { nombre: string; motivo: string }
 export interface FilaParo { minutos: string; causa: string }
 export interface ProcesoFv { sencillas: string; hidros: string; multis: string }

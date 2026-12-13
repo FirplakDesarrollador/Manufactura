@@ -2,20 +2,29 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    AlertTriangle, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, ClipboardPaste, History, Loader2, Pencil, Plus, Printer,
+    AlertTriangle, ChevronDown, ClipboardPaste, Download, History, Loader2, Pencil, Plus, Printer,
     Maximize2, RefreshCw, Search, Star, Trash2, UserPlus, Users, ZoomIn, ZoomOut
 } from 'lucide-react';
 import EditorCelda, { BuscadorPersona } from './EditorCelda';
 import MenuCelda from './MenuCelda';
 import PegarExcelModal from './PegarExcelModal';
+import PegarWhatsappModal from './PegarWhatsappModal';
+import EditarEstructuraModal, { type ValoresEstructura } from './EditarEstructuraModal';
+import { descargarEsquemaExcel } from './descargarExcel';
 import {
     Asignacion, ContenidoCelda, Empleado, Esquema, Novedad, PlantaEsquema, Puesto, Seccion, Turno,
     cargarEmpleadosPorId, cargarEsquema, crearEstructura, editarEstructura, guardarCelda, guardarNovedad, intercambiarOrden,
     guardarMarca, liberarEnOtrasPlantas, MARCAS, moverCelda, quitarNovedad, resumenEsquema, ubicacionesEnOtrasPlantas
 } from '@/lib/esquema-personal';
 
-const etiqueta = 'text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-1';
 const campo = 'w-full border border-slate-300 rounded-lg px-2 py-1 text-sm font-bold text-[#324354] outline-none focus:border-[#324354] bg-white';
+// Logo de WhatsApp (botón para pegar el horario que mandan los supervisores)
+const IconoWhatsapp = ({ className = '' }: { className?: string }) => (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+        <path fill="#25D366" d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2z" />
+        <path fill="#fff" d="M17.47 14.38c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.25-.46-2.38-1.47-.88-.79-1.48-1.76-1.65-2.06-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.61-.92-2.21-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48s1.07 2.88 1.21 3.08c.15.2 2.1 3.2 5.08 4.49.71.31 1.26.49 1.69.63.71.23 1.36.19 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.7.25-1.29.17-1.41-.07-.13-.27-.2-.57-.35z" />
+    </svg>
+);
 const clave = (puestoId: number, turnoId: number) => `${puestoId}-${turnoId}`;
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
@@ -82,6 +91,14 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     const [cargando, setCargando] = useState(true);
     const [recarga, setRecarga] = useState(0);
     const [estructura, setEstructura] = useState(false);
+    // Ventana para crear o editar un turno, sección, puesto o los datos de la planta
+    const [editItem, setEditItem] = useState<
+        | { tipo: 'turno'; t?: Turno; i?: number }
+        | { tipo: 'seccion'; s?: Seccion; puestos?: Puesto[]; gi?: number }
+        | { tipo: 'puesto'; p?: Puesto; puestos: Puesto[]; pi?: number; seccion?: Seccion | null }
+        | { tipo: 'planta' }
+        | null>(null);
+    const cerrarEdit = useCallback(() => setEditItem(null), []);
     const [celdaAbierta, setCeldaAbierta] = useState<{ puesto: Puesto; turno: Turno } | null>(null);
     const [menu, setMenu] = useState<{ puesto: Puesto; turno: Turno; rect: DOMRect } | null>(null);
     const cerrarMenu = useCallback(() => setMenu(null), []);
@@ -111,6 +128,8 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     }, [arrastre]);
     const [nuevaNovedad, setNuevaNovedad] = useState(false);
     const [pegarExcel, setPegarExcel] = useState(false);
+    const [pegarWpp, setPegarWpp] = useState(false);
+    const [descargando, setDescargando] = useState(false);
     // Zoom de la tabla, como en Excel: al alejar se reduce todo el esquema (ancho y alto) y queda centrado.
     // Se recuerda en este equipo. "Ver completo" calcula el zoom para que quepa entero en la pantalla.
     const ZOOM_MIN = 0.3, ZOOM_MAX = 1.6;
@@ -315,19 +334,51 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     };
     const siguienteOrden = (l: { orden: number }[]) => (l.length ? Math.max(...l.map(x => x.orden)) + 1 : 1);
 
-    const agregarSeccion = () => {
-        const nombre = prompt('Nombre de la sección (ej. Óvalo 3):')?.trim();
-        if (nombre && esq) hacer(() => crearEstructura(planta.id, 'esquema_secciones', { planta_id: planta.id, nombre, orden: siguienteOrden(esq.secciones) }, email), `Sección ${nombre} creada.`);
-    };
-    const agregarTurno = () => {
-        const nombre = prompt('Nombre del turno (ej. Turno noche):')?.trim();
-        if (!nombre || !esq) return;
-        const horario = prompt('Horario (ej. L-V 10:00 p.m. - 6:00 a.m.):')?.trim() || null;
-        hacer(() => crearEstructura(planta.id, 'esquema_turnos', { planta_id: planta.id, nombre, horario, orden: siguienteOrden(esq.turnos) }, email), `Turno ${nombre} creado.`);
-    };
-    const agregarPuesto = (seccion: Seccion | null, puestos: Puesto[]) => {
-        const nombre = prompt(`Nombre del puesto${seccion ? ` en ${seccion.nombre}` : ''}:`)?.trim();
-        if (nombre) hacer(() => crearEstructura(planta.id, 'esquema_puestos', { planta_id: planta.id, seccion_id: seccion?.id ?? null, nombre, orden: siguienteOrden(puestos) }, email), `Puesto ${nombre} creado.`);
+    const agregarSeccion = () => setEditItem({ tipo: 'seccion' });
+    const agregarTurno = () => setEditItem({ tipo: 'turno' });
+    const agregarPuesto = (seccion: Seccion | null, puestos: Puesto[]) => setEditItem({ tipo: 'puesto', puestos, seccion });
+
+    // Guarda lo de la ventana de edición: crea el elemento o cambia solo lo que se modificó
+    const guardarEstructura = (v: ValoresEstructura) => {
+        const it = editItem;
+        if (!it || !esq) return;
+        setEditItem(null);
+        const nombre = v.nombre;
+        if (it.tipo === 'turno') {
+            const horario = v.horario || null;
+            if (!it.t) { hacer(() => crearEstructura(planta.id, 'esquema_turnos', { planta_id: planta.id, nombre, horario, orden: siguienteOrden(esq.turnos) }, email), `Turno ${nombre} creado.`); return; }
+            const t = it.t;
+            if (nombre === t.nombre && horario === (t.horario || null)) return;
+            hacer(() => editarEstructura(planta.id, 'esquema_turnos', t.id, { nombre, horario }, email, `Turno ${t.nombre}: ${nombre} · ${horario || 'sin horario'}`), `Turno ${nombre} actualizado.`);
+        } else if (it.tipo === 'seccion') {
+            if (!it.s) { hacer(() => crearEstructura(planta.id, 'esquema_secciones', { planta_id: planta.id, nombre, orden: siguienteOrden(esq.secciones) }, email), `Sección ${nombre} creada.`); return; }
+            const s = it.s;
+            if (nombre !== s.nombre) hacer(() => editarEstructura(planta.id, 'esquema_secciones', s.id, { nombre }, email, `Sección ${s.nombre} → ${nombre}`), `Sección ${nombre} actualizada.`);
+        } else if (it.tipo === 'puesto') {
+            const critico = !!v.critico, cuenta_fte = !!v.cuenta_fte, seccion_id = v.seccion_id ?? null;
+            if (!it.p) {
+                hacer(() => crearEstructura(planta.id, 'esquema_puestos', { planta_id: planta.id, seccion_id, nombre, critico, cuenta_fte, orden: siguienteOrden(esq.puestos.filter(x => x.seccion_id === seccion_id)) }, email), `Puesto ${nombre} creado.`);
+                return;
+            }
+            const p = it.p;
+            const cambios: Partial<Puesto> = {};
+            if (nombre !== p.nombre) cambios.nombre = nombre;
+            if (critico !== p.critico) cambios.critico = critico;
+            if (cuenta_fte !== p.cuenta_fte) cambios.cuenta_fte = cuenta_fte;
+            if (seccion_id !== (p.seccion_id ?? null)) { cambios.seccion_id = seccion_id; cambios.orden = siguienteOrden(esq.puestos.filter(x => x.seccion_id === seccion_id)); }
+            if (!Object.keys(cambios).length) return;
+            hacer(() => editarEstructura(planta.id, 'esquema_puestos', p.id, cambios, email, `Puesto ${p.nombre}: ${[
+                cambios.nombre && `nombre ${cambios.nombre}`, cambios.critico != null && (critico ? 'crítico' : 'no crítico'),
+                cambios.cuenta_fte != null && (cuenta_fte ? 'cuenta en FTE' : 'no cuenta en FTE'),
+                cambios.seccion_id !== undefined && `pasó a ${esq.secciones.find(s => s.id === seccion_id)?.nombre || 'sin sección'}`
+            ].filter(Boolean).join(', ')}`), `Puesto ${nombre} actualizado.`);
+        } else {
+            const cambios: Partial<PlantaEsquema> = {};
+            if (nombre !== planta.nombre) cambios.nombre = nombre;
+            if ((v.nota || null) !== (planta.nota || null)) cambios.nota = v.nota || null;
+            if ((v.planta_th || null) !== (planta.planta_th || null)) cambios.planta_th = v.planta_th || null;
+            if (Object.keys(cambios).length) editarPlanta(cambios, 'Editó los datos de la planta');
+        }
     };
     const quitarPuesto = (p: Puesto) => {
         const ocupadas = esq?.asignaciones.filter(a => a.puesto_id === p.id) || [];
@@ -460,10 +511,26 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                             </div>
                             <button type="button" onClick={recargar} title="Actualizar" className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50"><RefreshCw className={`w-4 h-4 ${cargando ? 'animate-spin' : ''}`} /></button>
                             <button type="button" onClick={() => window.print()} title="Imprimir" className="p-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"><Printer className="w-4 h-4" /></button>
+                            <button type="button" disabled={descargando} title="Descargar el esquema en Excel"
+                                onClick={async () => {
+                                    setDescargando(true);
+                                    try { await descargarEsquemaExcel({ planta, esq, turnos: visibles, grupos, colorDe, nombreDe }); }
+                                    catch (e: any) { setAviso({ ok: false, texto: `No se pudo descargar el Excel: ${e?.message || e}` }); }
+                                    finally { setDescargando(false); }
+                                }}
+                                className="px-3 py-1.5 rounded-lg border border-[#3b8f50] text-[#3b8f50] text-xs font-black flex items-center gap-1 hover:bg-emerald-50 disabled:opacity-50">
+                                {descargando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />} Descargar Excel
+                            </button>
                             {editor && !estructura && (
                                 <button type="button" onClick={() => setPegarExcel(true)} title="Actualizar desde Excel (copiar y pegar)"
                                     className="px-3 py-1.5 rounded-lg border border-[#324354] text-[#324354] text-xs font-black flex items-center gap-1 hover:bg-[#324354]/5">
-                                    <ClipboardPaste className="w-4 h-4" /> Excel
+                                    <ClipboardPaste className="w-4 h-4" /> Pegar Excel
+                                </button>
+                                )}
+                                {editor && !estructura && planta.codigo.trim().toUpperCase() === 'MS' && (
+                                <button type="button" onClick={() => setPegarWpp(true)} title="Pegar el horario que mandan los supervisores por WhatsApp" aria-label="Pegar horario de WhatsApp"
+                                    className="p-1.5 rounded-lg border border-[#25D366] hover:bg-emerald-50">
+                                    <IconoWhatsapp className="w-5 h-5" />
                                 </button>
                             )}
                             {editor && (
@@ -476,10 +543,16 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     </div>
 
                     {estructura ? (
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                            <div className="col-span-2"><label className={etiqueta}>Nota (comentarios)</label><TextoEditable valor={planta.nota || ''} onGuardar={v => editarPlanta({ nota: v || null }, 'Editó la nota de la planta')} /></div>
-                            <div className="col-span-2"><label className={etiqueta}>Nombre de la planta</label><TextoEditable valor={planta.nombre} onGuardar={v => v && editarPlanta({ nombre: v }, `Nombre de la planta: ${v}`)} /></div>
-                            <div className="col-span-2"><label className={etiqueta} title="Valor de la columna planta en Talento Humano">Planta en Talento Humano</label><TextoEditable valor={planta.planta_th || ''} placeholder="Ej. Marmol sintetico, Marmol (Calidad)" onGuardar={v => editarPlanta({ planta_th: v || null }, `Planta en TH: ${v || '-'}`)} /></div>
+                        // Barra de edición: solo agregar o editar la estructura (turnos, secciones, puestos y datos de la planta)
+                        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5">
+                            <span className="text-[10px] font-black uppercase text-amber-800 bg-amber-100 border border-amber-300 rounded px-2 py-0.5">Modo edición</span>
+                            <button type="button" onClick={agregarTurno} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-black text-[#324354] flex items-center gap-1 hover:bg-slate-50"><Plus className="w-3.5 h-3.5" /> Turno (columna)</button>
+                            <button type="button" onClick={agregarSeccion} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-black text-[#324354] flex items-center gap-1 hover:bg-slate-50"><Plus className="w-3.5 h-3.5" /> Sección</button>
+                            {!esq.secciones.length && (
+                                <button type="button" onClick={() => agregarPuesto(null, esq.puestos)} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-black text-[#324354] flex items-center gap-1 hover:bg-slate-50"><Plus className="w-3.5 h-3.5" /> Puesto</button>
+                            )}
+                            <button type="button" onClick={() => setEditItem({ tipo: 'planta' })} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-black text-[#324354] flex items-center gap-1 hover:bg-slate-50"><Pencil className="w-3.5 h-3.5" /> Datos de la planta</button>
+                            <span className="text-[11px] text-amber-900">Toque el <Pencil className="w-3 h-3 inline -mt-0.5" /> de un turno, sección o puesto para cambiarlo, moverlo o quitarlo.</span>
                         </div>
                     ) : (
                         <div className="flex flex-wrap gap-1.5 print:justify-center">
@@ -500,100 +573,62 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     <table className={`w-full border-separate border-spacing-0 text-sm table-fixed ${visibles.length === 1 && !estructura ? 'max-w-[860px] mx-auto' : 'min-w-[640px]'}`}>
                         <thead>
                             <tr>
-                                <th className={`text-left px-2 py-1 text-[13px] font-black uppercase tracking-wider text-white sticky left-0 bg-[#324354] z-10 ${estructura ? 'w-[300px]' : 'w-[230px]'}`}>Puesto</th>
+                                <th className={`text-left px-2 py-1 text-[13px] font-black uppercase tracking-wider text-white sticky left-0 bg-[#324354] z-10 w-[230px]`}>Puesto</th>
                                 {visibles.map((t, i) => (
                                     <th key={t.id} className="text-center px-2 py-1 align-middle text-[#324354] border-l border-white" style={{ background: colorDe(t).base }}>
-                                        {estructura ? (
-                                            <div className="space-y-1">
-                                                <TextoEditable valor={t.nombre} className="!text-xs" onGuardar={v => v && hacer(() => editarEstructura(planta.id, 'esquema_turnos', t.id, { nombre: v }, email, `Turno ${t.nombre} → ${v}`))} />
-                                                <TextoEditable valor={t.horario || ''} placeholder="Horario" className="!text-xs !font-medium" onGuardar={v => hacer(() => editarEstructura(planta.id, 'esquema_turnos', t.id, { horario: v || null }, email, `Horario de ${t.nombre}: ${v || '-'}`))} />
-                                                <div className="flex gap-0.5 [&_button]:text-[#324354] [&_button:hover]:bg-white/40">
-                                                    <BotonIcono titulo="Mover a la izquierda" disabled={i === 0} onClick={() => mover('esquema_turnos', esq.turnos, i, -1)}><ArrowLeft className="w-3.5 h-3.5" /></BotonIcono>
-                                                    <BotonIcono titulo="Mover a la derecha" disabled={i === esq.turnos.length - 1} onClick={() => mover('esquema_turnos', esq.turnos, i, 1)}><ArrowRight className="w-3.5 h-3.5" /></BotonIcono>
-                                                    <BotonIcono titulo="Quitar turno" onClick={() => quitarTurno(t)}><Trash2 className="w-3.5 h-3.5" /></BotonIcono>
-                                                </div>
-                                            </div>
-                                        ) : (
-                                            <>
-                                                {/* Encabezado: Turno 1, 2, 3… (el nombre interno queda en el título) y el horario resaltado */}
-                                                <span className="block text-[13px] font-black uppercase leading-tight" title={t.nombre}>Turno {numTurno(t)} <span className="font-bold text-[#324354]/70 normal-case">· {conteoTurno(t)}</span></span>
-                                                <span className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{t.horario || 'Sin horario'}</span>
-                                            </>
-                                        )}
+                                        <div className="relative">
+                                            {/* Encabezado: Turno 1, 2, 3… (el nombre interno queda en el título) y el horario resaltado */}
+                                            <span className="block text-[13px] font-black uppercase leading-tight" title={t.nombre}>Turno {numTurno(t)} <span className="font-bold text-[#324354]/70 normal-case">· {conteoTurno(t)}{t.id === esq.turnos[0]?.id && resumen.conNovedad > 0 ? ` + ${resumen.conNovedad} nov.` : ''}</span></span>
+                                            <span className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{t.horario || 'Sin horario'}</span>
+                                            {estructura && (
+                                                <button type="button" title={`Editar ${t.nombre}`} onClick={() => setEditItem({ tipo: 'turno', t, i })}
+                                                    className="absolute -right-1 top-1/2 -translate-y-1/2 p-1 rounded-md bg-white/70 text-[#324354] hover:bg-white shadow-sm"><Pencil className="w-3.5 h-3.5" /></button>
+                                            )}
+                                        </div>
                                     </th>
                                 ))}
-                                {estructura && (
-                                    <th className="px-2 py-2 align-top w-[110px]">
-                                        <button type="button" onClick={agregarTurno} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-1 whitespace-nowrap"><Plus className="w-3.5 h-3.5" /> Turno</button>
-                                    </th>
-                                )}
                             </tr>
                         </thead>
                         <tbody>
                             {grupos.map(({ seccion, puestos }, gi) => (
                                 <React.Fragment key={seccion?.id ?? 'sin'}>
                                     <tr className={puestos.some(conPersonal) ? '' : 'print:hidden'}>
-                                        <td colSpan={visibles.length + 1 + (estructura ? 1 : 0)} className="px-2 py-0.5 bg-[#e2ded5] text-[#324354]">
-                                            {estructura && seccion ? (
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    <div className="w-56"><TextoEditable valor={seccion.nombre} className="!text-xs" onGuardar={v => v && hacer(() => editarEstructura(planta.id, 'esquema_secciones', seccion.id, { nombre: v }, email, `Sección ${seccion.nombre} → ${v}`))} /></div>
-                                                    <BotonIcono titulo="Subir sección" disabled={gi === 0} onClick={() => mover('esquema_secciones', esq.secciones, gi, -1)}><ArrowUp className="w-3.5 h-3.5" /></BotonIcono>
-                                                    <BotonIcono titulo="Bajar sección" disabled={gi >= esq.secciones.length - 1} onClick={() => mover('esquema_secciones', esq.secciones, gi, 1)}><ArrowDown className="w-3.5 h-3.5" /></BotonIcono>
-                                                    <BotonIcono titulo="Quitar sección" peligro onClick={() => quitarSeccion(seccion, puestos)}><Trash2 className="w-3.5 h-3.5" /></BotonIcono>
-                                                    <button type="button" onClick={() => agregarPuesto(seccion, puestos)} className="ml-1 text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5"><Plus className="w-3.5 h-3.5" /> Puesto</button>
-                                                </div>
-                                            ) : (
+                                        <td colSpan={visibles.length + 1} className="px-2 py-0.5 bg-[#e2ded5] text-[#324354]">
+                                            <div className="flex items-center gap-2">
                                                 <span className="text-[13px] font-black uppercase tracking-wider">{seccion?.nombre || 'Sin sección'}</span>
-                                            )}
+                                                {estructura && (
+                                                    <>
+                                                        {seccion && (
+                                                            <button type="button" title={`Editar sección ${seccion.nombre}`} onClick={() => setEditItem({ tipo: 'seccion', s: seccion, puestos, gi })}
+                                                                className="p-0.5 rounded text-[#324354] hover:bg-white/60"><Pencil className="w-3.5 h-3.5" /></button>
+                                                        )}
+                                                        <button type="button" onClick={() => agregarPuesto(seccion, puestos)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5"><Plus className="w-3.5 h-3.5" /> Puesto</button>
+                                                    </>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
                                     {puestos.map((p, pi) => (
                                         <tr key={p.id} className={`group/fila ${conPersonal(p) ? '' : 'print:hidden'}`}>
-                                            <td className={`border-b border-r border-[#e2ded5] sticky left-0 bg-white z-[1] align-middle ${estructura ? 'px-2 py-1' : 'px-2 p-0'}`}>
-                                                {estructura ? (
-                                                    <div className="space-y-1">
-                                                        <TextoEditable valor={p.nombre} className="!text-xs" onGuardar={v => v && hacer(() => editarEstructura(planta.id, 'esquema_puestos', p.id, { nombre: v }, email, `Puesto ${p.nombre} → ${v}`))} />
-                                                        <div className="flex flex-wrap items-center gap-1">
-                                                            <BotonIcono titulo="Subir" disabled={pi === 0} onClick={() => mover('esquema_puestos', puestos, pi, -1)}><ArrowUp className="w-3.5 h-3.5" /></BotonIcono>
-                                                            <BotonIcono titulo="Bajar" disabled={pi === puestos.length - 1} onClick={() => mover('esquema_puestos', puestos, pi, 1)}><ArrowDown className="w-3.5 h-3.5" /></BotonIcono>
-                                                            <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600" title="Puesto o cargo crítico">
-                                                                <input type="checkbox" checked={p.critico} onChange={e => hacer(() => editarEstructura(planta.id, 'esquema_puestos', p.id, { critico: e.target.checked }, email, `${p.nombre}: ${e.target.checked ? 'crítico' : 'no crítico'}`))} className="accent-[#324354]" /> Crítico
-                                                            </label>
-                                                            <label className="flex items-center gap-1 text-[10px] font-bold text-slate-600" title="Suma al personal real (FTE)">
-                                                                <input type="checkbox" checked={p.cuenta_fte} onChange={e => hacer(() => editarEstructura(planta.id, 'esquema_puestos', p.id, { cuenta_fte: e.target.checked }, email, `${p.nombre}: ${e.target.checked ? 'cuenta' : 'no cuenta'} en FTE`))} className="accent-[#324354]" /> FTE
-                                                            </label>
-                                                            {esq.secciones.length > 1 && (
-                                                                <select value={p.seccion_id ?? ''} title="Pasar a otra sección"
-                                                                    onChange={e => { const s = esq.secciones.find(x => x.id === Number(e.target.value)); if (s) hacer(() => editarEstructura(planta.id, 'esquema_puestos', p.id, { seccion_id: s.id, orden: siguienteOrden(esq.puestos.filter(x => x.seccion_id === s.id)) }, email, `${p.nombre} pasó a ${s.nombre}`)); }}
-                                                                    className="text-[10px] font-bold border border-slate-300 rounded px-1 py-0.5 max-w-[90px]">
-                                                                    {!p.seccion_id && <option value="">Sin sección</option>}
-                                                                    {esq.secciones.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
-                                                                </select>
-                                                            )}
-                                                            <BotonIcono titulo="Quitar puesto" peligro onClick={() => quitarPuesto(p)}><Trash2 className="w-3.5 h-3.5" /></BotonIcono>
-                                                        </div>
-                                                    </div>
-                                                ) : (
-                                                    <span className="h-8 flex items-center gap-1 text-[13px] font-bold text-slate-700 uppercase whitespace-nowrap overflow-hidden" title={p.nombre}>
-                                                        {p.critico && <Star className="w-3 h-3 text-[#d14747] fill-[#d14747] shrink-0" aria-label="Puesto crítico" />}
-                                                        <span className="truncate">{p.nombre}</span>
-                                                        {!p.cuenta_fte && <span className="text-[9px] font-black text-slate-400 shrink-0" title="No suma al personal real">· no FTE</span>}
-                                                        {editor && (
-                                                            <span className="ml-auto hidden group-hover/fila:flex items-center gap-0.5 shrink-0 bg-white pl-1 print:!hidden">
-                                                                <button type="button" title="Agregar fila debajo" disabled={guardando} onClick={() => agregarFila(p, puestos)} className="p-0.5 rounded text-[#324354] hover:bg-slate-100"><Plus className="w-3.5 h-3.5" /></button>
-                                                                {filaVacia(p) && <button type="button" title="Suprimir fila vacía" disabled={guardando} onClick={() => suprimirFila(p)} className="p-0.5 rounded text-rose-600 hover:bg-rose-50"><Trash2 className="w-3.5 h-3.5" /></button>}
-                                                            </span>
-                                                        )}
-                                                    </span>
-                                                )}
+                                            <td className="border-b border-r border-[#e2ded5] sticky left-0 bg-white z-[1] align-middle px-2 p-0">
+                                                <span className="h-8 flex items-center gap-1 text-[13px] font-bold text-slate-700 uppercase whitespace-nowrap overflow-hidden" title={p.nombre}>
+                                                    {p.critico && <Star className="w-3 h-3 text-[#d14747] fill-[#d14747] shrink-0" aria-label="Puesto crítico" />}
+                                                    <span className="truncate">{p.nombre}</span>
+                                                    {!p.cuenta_fte && <span className="text-[9px] font-black text-slate-400 shrink-0" title="No suma al personal real">· no FTE</span>}
+                                                    {estructura ? (
+                                                        <button type="button" title={`Editar puesto ${p.nombre}`} onClick={() => setEditItem({ tipo: 'puesto', p, puestos, pi })}
+                                                            className="ml-auto p-0.5 rounded text-[#324354] hover:bg-slate-100 shrink-0 print:hidden"><Pencil className="w-3.5 h-3.5" /></button>
+                                                    ) : editor && (
+                                                        <span className="ml-auto hidden group-hover/fila:flex items-center gap-0.5 shrink-0 bg-white pl-1 print:!hidden">
+                                                            <button type="button" title="Agregar fila debajo" disabled={guardando} onClick={() => agregarFila(p, puestos)} className="p-0.5 rounded text-[#324354] hover:bg-slate-100"><Plus className="w-3.5 h-3.5" /></button>
+                                                            {filaVacia(p) && <button type="button" title="Suprimir fila vacía" disabled={guardando} onClick={() => suprimirFila(p)} className="p-0.5 rounded text-rose-600 hover:bg-rose-50"><Trash2 className="w-3.5 h-3.5" /></button>}
+                                                        </span>
+                                                    )}
+                                                </span>
                                             </td>
                                             {visibles.map(t => celda(p, t))}
-                                            {estructura && <td className="border-b border-[#e2ded5]" />}
                                         </tr>
                                     ))}
-                                    {estructura && !seccion && (
-                                        <tr><td colSpan={visibles.length + 2} className="px-2 py-1"><button type="button" onClick={() => agregarPuesto(null, puestos)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5"><Plus className="w-3.5 h-3.5" /> Puesto</button></td></tr>
-                                    )}
                                 </React.Fragment>
                             ))}
                             {!esq.puestos.length && !estructura && (
@@ -601,17 +636,6 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                             )}
                         </tbody>
                     </table>
-                    {estructura && (
-                        <div className="flex flex-wrap gap-2 p-2 border-t border-slate-100">
-                            <button type="button" onClick={agregarSeccion} className="px-2.5 py-1 rounded-lg border-2 border-dashed border-slate-300 text-[11px] font-black text-slate-600 hover:border-[#324354] hover:text-[#324354] flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Sección</button>
-                            {!esq.secciones.length && (
-                                <button type="button" onClick={() => agregarPuesto(null, esq.puestos)} className="px-2.5 py-1 rounded-lg border-2 border-dashed border-slate-300 text-[11px] font-black text-slate-600 hover:border-[#324354] hover:text-[#324354] flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Puesto</button>
-                            )}
-                            {!esq.turnos.length && (
-                                <button type="button" onClick={agregarTurno} className="px-2.5 py-1 rounded-lg border-2 border-dashed border-slate-300 text-[11px] font-black text-slate-600 hover:border-[#324354] hover:text-[#324354] flex items-center gap-1"><Plus className="w-3.5 h-3.5" /> Turno</button>
-                            )}
-                        </div>
-                    )}
                 </div>
                 </div>
                 {/* Colores con que se resalta al personal (también salen al imprimir) */}
@@ -744,6 +768,47 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     <span>Toque la celda donde va <b>{porUbicar.e.nombre}</b></span>
                     <button type="button" onClick={() => setPorUbicar(null)} className="px-2 py-0.5 rounded-md bg-white/15 hover:bg-white/25 text-xs font-bold">Cancelar</button>
                 </div>
+            )}
+            {editItem && (
+                <EditarEstructuraModal
+                    key={editItem.tipo + ('t' in editItem ? editItem.t?.id : 's' in editItem ? editItem.s?.id : 'p' in editItem ? editItem.p?.id : '')}
+                    tipo={editItem.tipo}
+                    nuevo={editItem.tipo !== 'planta' && !('t' in editItem ? editItem.t : 's' in editItem ? editItem.s : 'p' in editItem ? editItem.p : null)}
+                    secciones={esq.secciones}
+                    inicial={
+                        editItem.tipo === 'turno' ? { nombre: editItem.t?.nombre || '', horario: editItem.t?.horario || '' }
+                        : editItem.tipo === 'seccion' ? { nombre: editItem.s?.nombre || '' }
+                        : editItem.tipo === 'puesto' ? (editItem.p
+                            ? { nombre: editItem.p.nombre, critico: editItem.p.critico, cuenta_fte: editItem.p.cuenta_fte, seccion_id: editItem.p.seccion_id ?? null }
+                            : { nombre: '', critico: false, cuenta_fte: true, seccion_id: editItem.seccion?.id ?? null })
+                        : { nombre: planta.nombre, nota: planta.nota || '', planta_th: planta.planta_th || '' }
+                    }
+                    puedeAntes={editItem.tipo === 'turno' ? (editItem.i ?? 0) > 0 : editItem.tipo === 'seccion' ? (editItem.gi ?? 0) > 0 : editItem.tipo === 'puesto' ? (editItem.pi ?? 0) > 0 : false}
+                    puedeDespues={editItem.tipo === 'turno' ? (editItem.i ?? 0) < esq.turnos.length - 1
+                        : editItem.tipo === 'seccion' ? (editItem.gi ?? 0) < esq.secciones.length - 1
+                        : editItem.tipo === 'puesto' ? (editItem.pi ?? 0) < editItem.puestos.length - 1 : false}
+                    onMover={editItem.tipo === 'planta' ? undefined : d => {
+                        const it = editItem;
+                        setEditItem(null);
+                        if (it.tipo === 'turno' && it.i != null) mover('esquema_turnos', esq.turnos, it.i, d);
+                        else if (it.tipo === 'seccion' && it.gi != null) mover('esquema_secciones', esq.secciones, it.gi, d);
+                        else if (it.tipo === 'puesto' && it.pi != null) mover('esquema_puestos', it.puestos, it.pi, d);
+                    }}
+                    onQuitar={editItem.tipo === 'planta' ? undefined : () => {
+                        const it = editItem;
+                        setEditItem(null);
+                        if (it.tipo === 'turno' && it.t) quitarTurno(it.t);
+                        else if (it.tipo === 'seccion' && it.s) quitarSeccion(it.s, it.puestos || []);
+                        else if (it.tipo === 'puesto' && it.p) quitarPuesto(it.p);
+                    }}
+                    onGuardar={guardarEstructura}
+                    onCerrar={cerrarEdit}
+                />
+            )}
+            {pegarWpp && (
+                <PegarWhatsappModal planta={planta} esq={esq} empleados={empleados} email={email} nombreDe={nombreDe}
+                    onCerrar={() => setPegarWpp(false)}
+                    onAplicado={t => { setPegarWpp(false); setAviso({ ok: true, texto: t }); recargar(); }} />
             )}
             {pegarExcel && (
                 <PegarExcelModal planta={planta} esq={esq} empleados={empleados} email={email} nombreDe={nombreDe}

@@ -41,9 +41,16 @@ export async function cargarDias(opts: { desde?: string; plantas?: PlantaProd[];
     return filas.map(normalizarDia)
 }
 
+// Los paros no se borran: al volver a guardar un día, los anteriores quedan con activo = false (prod_paros_activo.sql).
+// Mientras no exista la columna se leen todos.
+let columnaActivo: Promise<boolean> | null = null
+const hayActivo = () => (columnaActivo ??= Promise.resolve(supabase.from('prod_paros').select('activo').limit(1)).then(r => !r.error, () => false))
+
 export async function cargarParos(opts: { desde?: string; hasta?: string } = {}): Promise<Paro[]> {
+    const activo = await hayActivo()
     const filas = await todas<Paro>((a, b) => {
         let q = supabase.from('prod_paros').select(COLS_PARO).order('fecha', { ascending: false }).order('id').range(a, b)
+        if (activo) q = q.eq('activo', true)
         if (opts.desde) q = q.gte('fecha', opts.desde)
         if (opts.hasta) q = q.lte('fecha', opts.hasta)
         return q as unknown as PromiseLike<{ data: Paro[] | null; error: { message: string } | null }>
@@ -72,9 +79,12 @@ export async function ultimoDia(planta: PlantaProd, antesDe: string): Promise<Di
 }
 
 export async function diaRegistrado(planta: PlantaProd, fecha: string): Promise<{ dia: DiaPlanta | null; paros: Paro[] }> {
+    const activo = await hayActivo()
+    let qp = supabase.from('prod_paros').select(COLS_PARO).eq('planta', planta).eq('fecha', fecha).order('id')
+    if (activo) qp = qp.eq('activo', true)
     const [d, p] = await Promise.all([
         supabase.from('prod_dia_planta').select(`${COLS_DIA}, detalle, origen, registrado_por, updated_at`).eq('planta', planta).eq('fecha', fecha).maybeSingle(),
-        supabase.from('prod_paros').select(COLS_PARO).eq('planta', planta).eq('fecha', fecha).order('id'),
+        qp,
     ])
     if (d.error) throw new Error(mensajeError(d.error.message))
     if (p.error) throw new Error(mensajeError(p.error.message))
@@ -82,7 +92,7 @@ export async function diaRegistrado(planta: PlantaProd, fecha: string): Promise<
 }
 
 /**
- * Guarda el día de una planta y sus paros (reemplaza los paros de ese día y planta).
+ * Guarda el día de una planta y sus paros. Los paros que tenía ese día no se borran: quedan con activo = false.
  * Calcula los indicadores con las fórmulas del Excel y los minutos de pérdida con los paros.
  */
 export async function guardarDia(dia: DiaPlanta, paros: Paro[], p: ParametrosProd, origen: 'app' | 'informe_turno', email: string | null): Promise<DiaPlanta> {
@@ -90,8 +100,9 @@ export async function guardarDia(dia: DiaPlanta, paros: Paro[], p: ParametrosPro
     const calculado = conMinutosDeParos(calcularDia(dia, p), parosLimpios)
     const { error } = await supabase.from('prod_dia_planta').upsert({ ...calculado, origen, registrado_por: email, updated_at: new Date().toISOString() }, { onConflict: 'fecha,planta' })
     if (error) throw new Error(mensajeError(error.message))
-    const del = await supabase.from('prod_paros').delete().eq('fecha', dia.fecha).eq('planta', dia.planta)
-    if (del.error) throw new Error(mensajeError(del.error.message))
+    if (!(await hayActivo())) throw new Error('Falta ejecutar prod_paros_activo.sql en Supabase: los paros ya no se borran, se marcan como inactivos.')
+    const baja = await supabase.from('prod_paros').update({ activo: false, desactivado_por: email, desactivado_at: new Date().toISOString() }).eq('fecha', dia.fecha).eq('planta', dia.planta).eq('activo', true)
+    if (baja.error) throw new Error(mensajeError(baja.error.message))
     if (parosLimpios.length) {
         const ins = await supabase.from('prod_paros').insert(parosLimpios.map(x => ({
             fecha: x.fecha, planta: x.planta, proceso: x.proceso || null, familia: x.familia || null, modo_perdida: x.modo_perdida || null,
@@ -106,5 +117,10 @@ export async function guardarDia(dia: DiaPlanta, paros: Paro[], p: ParametrosPro
 /** Sugerencias del histórico de paros: familia, modo, equipo y área más usados para una descripción parecida. */
 export async function catalogoParos(planta: PlantaProd): Promise<Paro[]> {
     const desde = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10)
-    return todas<Paro>((a, b) => supabase.from('prod_paros').select(COLS_PARO).eq('planta', planta).gte('fecha', desde).range(a, b) as unknown as PromiseLike<{ data: Paro[] | null; error: { message: string } | null }>)
+    const activo = await hayActivo()
+    return todas<Paro>((a, b) => {
+        let q = supabase.from('prod_paros').select(COLS_PARO).eq('planta', planta).gte('fecha', desde).range(a, b)
+        if (activo) q = q.eq('activo', true)
+        return q as unknown as PromiseLike<{ data: Paro[] | null; error: { message: string } | null }>
+    })
 }

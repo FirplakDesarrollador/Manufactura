@@ -79,11 +79,11 @@ begin
 
     if v_tiene_def then
         insert into ausentismos ("Título", "Nombre Completo", "Cargo", "Planta", "Jefe", "Contrato",
-                                 "Motivo Ausentismo", "FechaInicio", "FechaFinal", "DiasTotales",
+                                 "Motivo Ausentismo", "FechaInicio", "FechaFinal",
                                  "Observaciones", "Codigo Incapacidad", "Datos adjuntos",
                                  "Descontar nomina", "Creado", "Creado por")
         values (p_cedula, v_emp."nombreCompleto", v_emp.cargo, v_emp.planta, v_emp.jefe, v_emp.empresa,
-                p_motivo, p_inicio, p_final, (p_final - p_inicio) + 1,
+                p_motivo, p_inicio, p_final,
                 trim(concat_ws(' · ', nullif(trim(p_observaciones), ''), 'Registrado desde Informe de Turno (Manufactura)')),
                 nullif(trim(p_codigo), ''), nullif(trim(p_adjunto), ''),
                 coalesce(p_descontar, false), now(), p_creado_por)
@@ -92,11 +92,11 @@ begin
         lock table ausentismos in share row exclusive mode;
         select coalesce(max("Id"), 0) + 1 into v_id from ausentismos;
         insert into ausentismos ("Id", "Título", "Nombre Completo", "Cargo", "Planta", "Jefe", "Contrato",
-                                 "Motivo Ausentismo", "FechaInicio", "FechaFinal", "DiasTotales",
+                                 "Motivo Ausentismo", "FechaInicio", "FechaFinal",
                                  "Observaciones", "Codigo Incapacidad", "Datos adjuntos",
                                  "Descontar nomina", "Creado", "Creado por")
         values (v_id, p_cedula, v_emp."nombreCompleto", v_emp.cargo, v_emp.planta, v_emp.jefe, v_emp.empresa,
-                p_motivo, p_inicio, p_final, (p_final - p_inicio) + 1,
+                p_motivo, p_inicio, p_final,
                 trim(concat_ws(' · ', nullif(trim(p_observaciones), ''), 'Registrado desde Informe de Turno (Manufactura)')),
                 nullif(trim(p_codigo), ''), nullif(trim(p_adjunto), ''),
                 coalesce(p_descontar, false), now(), p_creado_por);
