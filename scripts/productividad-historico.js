@@ -1,14 +1,20 @@
 // Uso (desde la carpeta del proyecto): node scripts/productividad-historico.js .
-// Lee "Nivel de productividad.xlsx" y escribe los SQL del histórico en datos-locales/productividad_historico (no se suben a GitHub).
-// Genera los SQL del histórico de productividad desde "Nivel de productividad.xlsx" (valores calculados por Excel)
+// Lee "Nivel de productividad.xlsx" y escribe los SQL del histórico en datos-locales/productividad_historico/<fecha-hora>
+// (no se suben a GitHub). Los valores son los que calculó Excel.
+//
+// Nunca borra ni reemplaza datos (sin DELETE):
+//  - Días (BD_MS, BD_FV…): se agregan los que falten. Si el día ya existe y vino del Excel, se actualiza con el Excel;
+//    si lo registró la app o el informe de turno, no se toca.
+//  - Paros (BD_PAROS): se agregan los de los días y plantas que aún no tienen paros en Supabase (de ningún origen).
+//    Un día nunca queda partido entre dos instrucciones, así que se puede volver a ejecutar sin duplicar.
 const fs = require('fs')
 const path = require('path')
 const XLSX = require('xlsx')
 
 const raiz = process.argv[2]
-const salida = path.join(raiz, 'datos-locales', 'productividad_historico')
+const sello = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-')
+const salida = path.join(raiz, 'datos-locales', 'productividad_historico', sello)
 fs.mkdirSync(salida, { recursive: true })
-for (const f of fs.readdirSync(salida)) fs.unlinkSync(path.join(salida, f))
 
 const wb = XLSX.readFile(path.join(raiz, 'Nivel de productividad.xlsx'), { sheets: ['BD_MS', 'BD_MBL', 'BD_CEFI', 'BD_RTM', 'BD_FV', 'BD_PAROS', 'BD_FPK'] })
 
@@ -66,28 +72,42 @@ for (const [planta, cfg] of Object.entries(MAPAS)) {
   resumen[planta] = valores.length
   const partes = []
   for (let i = 0; i < valores.length; i += 400) {
-    partes.push(`insert into public.prod_dia_planta (fecha, planta, ${COLS.join(', ')}, detalle, origen) values\n${valores.slice(i, i + 400).join(',\n')}\non conflict (fecha, planta) do update set ${[...COLS, 'detalle', 'origen'].map(c => `${c} = excluded.${c}`).join(', ')}, updated_at = now();`)
+    partes.push(`insert into public.prod_dia_planta (fecha, planta, ${COLS.join(', ')}, detalle, origen) values\n${valores.slice(i, i + 400).join(',\n')}\non conflict (fecha, planta) do update set ${[...COLS, 'detalle'].map(c => `${c} = excluded.${c}`).join(', ')}, updated_at = now()\nwhere public.prod_dia_planta.origen = 'excel_historico';`)
   }
-  for (let i = 0, n = 1; i < partes.length; i += 1, n++) escribir(`dias_${planta}${partes.length > 1 ? `_${n}` : ''}`, `-- Histórico ${planta} desde el Excel. Se puede volver a ejecutar: reemplaza por fecha y planta.\n${partes[i]}\n`)
+  for (let i = 0, n = 1; i < partes.length; i += 1, n++) escribir(`dias_${planta}${partes.length > 1 ? `_${n}` : ''}`, `-- Histórico ${planta} desde el Excel. Se puede volver a ejecutar: agrega los días que falten y solo actualiza los que vinieron del Excel.\n${partes[i]}\n`)
 }
 
 // Paros
 {
   const filas = XLSX.utils.sheet_to_json(wb.Sheets['BD_PAROS'], { header: 1, raw: true, defval: null })
-  const vals = []
+  // Paros agrupados por día y planta (en el orden del Excel)
+  const porDia = new Map()
   for (const f of filas.slice(1)) {
     const fe = fecha(f[0]); if (!fe || !f[1]) continue
     const t = v => (v == null || String(v).trim() === '' ? null : String(v).trim())
-    vals.push(`(${[sql(fe), sql(t(f[1])), sql(t(f[2])), sql(t(f[3])), sql(t(f[4])), sql(t(f[5])), sql(t(f[6])), sql(num(f[7]) ?? 0), sql(t(f[8])), sql(t(f[9])), sql(t(f[10])), "'excel_historico'"].join(',')})`)
+    const planta = t(f[1]).toUpperCase()
+    const k = `${fe}|${planta}`
+    if (!porDia.has(k)) porDia.set(k, [])
+    porDia.get(k).push(`(${[`${sql(fe)}::date`, sql(planta), sql(t(f[2])), sql(t(f[3])), sql(t(f[4])), sql(t(f[5])), sql(t(f[6])), `${sql(num(f[7]) ?? 0)}::numeric`, sql(t(f[8])), sql(t(f[9])), sql(t(f[10]))].join(',')})`)
   }
-  resumen.PAROS = vals.length
-  const POR_ARCHIVO = 5000
-  for (let a = 0; a < vals.length; a += POR_ARCHIVO) {
-    const bloque = vals.slice(a, a + POR_ARCHIVO)
-    const partes = []
-    for (let i = 0; i < bloque.length; i += 500) partes.push(`insert into public.prod_paros (fecha, planta, proceso, familia, modo_perdida, equipo, descripcion, minutos, tipo, area_responsable, responsable, origen) values\n${bloque.slice(i, i + 500).join(',\n')};`)
-    const cabeza = a === 0 ? `-- Paros históricos (BD_PAROS). Primero borra solo los cargados antes desde el Excel, para poder volver a ejecutar.\ndelete from public.prod_paros where origen = 'excel_historico';\n` : `-- Paros históricos (continuación). Ejecutar después del archivo anterior.\n`
-    escribir(`paros_${Math.floor(a / POR_ARCHIVO) + 1}`, cabeza + partes.join('\n\n') + '\n')
+  resumen.PAROS = [...porDia.values()].reduce((s, v) => s + v.length, 0)
+  // Instrucciones de ~500 filas sin partir un día: cada una solo inserta los días/plantas que aún no tienen paros
+  const instrucciones = []
+  let actual = []
+  for (const filasDia of porDia.values()) {
+    if (actual.length && actual.length + filasDia.length > 500) { instrucciones.push(actual); actual = [] }
+    actual.push(...filasDia)
+  }
+  if (actual.length) instrucciones.push(actual)
+  const insertar = bloque => `insert into public.prod_paros (fecha, planta, proceso, familia, modo_perdida, equipo, descripcion, minutos, tipo, area_responsable, responsable, origen)
+select v.*, 'excel_historico' from (values
+${bloque.join(',\n')}
+) as v (fecha, planta, proceso, familia, modo_perdida, equipo, descripcion, minutos, tipo, area_responsable, responsable)
+where not exists (select 1 from public.prod_paros p where p.fecha = v.fecha and upper(p.planta) = v.planta);`
+  const POR_ARCHIVO = 10
+  for (let a = 0; a < instrucciones.length; a += POR_ARCHIVO) {
+    const cabeza = `-- Paros históricos (BD_PAROS), parte ${a / POR_ARCHIVO + 1}. No borra nada: solo agrega los días y plantas que aún no tienen paros en Supabase.\n`
+    escribir(`paros_${a / POR_ARCHIVO + 1}`, cabeza + instrucciones.slice(a, a + POR_ARCHIVO).map(insertar).join('\n\n') + '\n')
   }
 }
 
@@ -95,9 +115,10 @@ for (const [planta, cfg] of Object.entries(MAPAS)) {
 {
   const filas = XLSX.utils.sheet_to_json(wb.Sheets['BD_FPK'], { header: 1, raw: true, defval: null })
   const vals = []
+  const vistas = new Set() // una fila por fecha: si se repite, se toma la primera (como BUSCARV en el Excel)
   for (const f of filas.slice(1)) {
     const fe = fecha(f[0]); const p = f[6] == null ? '' : String(f[6]).trim()
-    if (fe && p) vals.push(`(${sql(fe)}, ${sql(p)})`)
+    if (fe && p && !vistas.has(fe)) { vistas.add(fe); vals.push(`(${sql(fe)}, ${sql(p)})`) }
   }
   resumen.PLANTAS_ACTIVAS = vals.length
   escribir('plantas_activas', `insert into public.prod_plantas_activas (fecha, plantas) values\n${vals.join(',\n')}\non conflict (fecha) do update set plantas = excluded.plantas;\n`)
