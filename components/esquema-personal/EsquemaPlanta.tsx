@@ -579,7 +579,10 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                         <div className="relative">
                                             {/* Encabezado: Turno 1, 2, 3… (el nombre interno queda en el título) y el horario resaltado */}
                                             <span className="block text-[13px] font-black uppercase leading-tight" title={t.nombre}>Turno {numTurno(t)} <span className="font-bold text-[#324354]/70 normal-case">· {conteoTurno(t)}{t.id === esq.turnos[0]?.id && resumen.conNovedad > 0 ? ` + ${resumen.conNovedad} nov.` : ''}</span></span>
-                                            <span className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{t.horario || 'Sin horario'}</span>
+                                            {/* Si el horario cambia por sección (ej. "MBL … · CEFI …"), cada parte va en su renglón */}
+                                            {(t.horario || 'Sin horario').split(' · ').map((h, k) => (
+                                                <span key={k} className="block text-[14px] font-black text-[#324354] leading-tight whitespace-nowrap">{h}</span>
+                                            ))}
                                             {estructura && (
                                                 <button type="button" title={`Editar ${t.nombre}`} onClick={() => setEditItem({ tipo: 'turno', t, i })}
                                                     className="absolute -right-1 top-1/2 -translate-y-1/2 p-1 rounded-md bg-white/70 text-[#324354] hover:bg-white shadow-sm"><Pencil className="w-3.5 h-3.5" /></button>

@@ -7008,7 +7008,9 @@ export default function GestionMantenimientoPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F6F3EE] text-[#000000] font-sans flex flex-col selection:bg-[#324354] selection:text-white pb-16">
+    <div className={`min-h-screen bg-[#F6F3EE] text-[#000000] font-sans flex flex-col selection:bg-[#324354] selection:text-white ${
+      // Mis Tareas en PC (md+): la página mide exactamente la pantalla; solo se desplaza cada columna (12/12/2026)
+      (activeTab === 'tecnico' && currentPortalTech) || activeTab === 'planificador' ? 'pb-16 md:pb-0 md:h-dvh md:overflow-hidden' : 'pb-16'}`}>
       {/* Background Orbs */}
       <div className="fixed inset-0 overflow-hidden pointer-events-none z-0">
         <div className="absolute -top-[10%] -left-[10%] w-[40%] h-[40%] rounded-full bg-slate-200/40 blur-[100px]"></div>
@@ -7092,13 +7094,13 @@ export default function GestionMantenimientoPage() {
       {/* Main Content Area: el Header ya deja su espacio (48); aquí se suman el nivel 2 (40) y, en el planificador, el nivel 3 (40) */}
       <main className={`relative z-10 max-w-[1700px] w-full mx-auto px-2 sm:px-4 lg:px-6 flex-1 flex flex-col gap-1.5 transition-all duration-300 ${
         activeTab === 'planificador' && isSubHeaderOpen ? 'pt-[88px]' : 'pt-[48px]'
-      }`}>
+      } ${(activeTab === 'tecnico' && currentPortalTech) || activeTab === 'planificador' ? 'md:min-h-0 md:pb-3' : ''}`}>
 
         {/* ========================================================================= */}
         {/* VIEW 1: PLANIFICADOR (ADMIN PLANNER DASHBOARD) */}
         {/* ========================================================================= */}
         {activeTab === 'planificador' && puedeEditarPlanificador && (
-          <div className="flex flex-col gap-2 animate-in fade-in duration-300">
+          <div className="flex flex-col gap-2 animate-in fade-in duration-300 md:flex-1 md:min-h-0">
             <PlannerTecnicosColumnas
               technicians={technicians}
               tasks={tareasConOrdenes.planificador}
@@ -7134,7 +7136,7 @@ export default function GestionMantenimientoPage() {
 
         {/* Planificador en modo solo vista (permiso "Planificador (solo vista)" y técnicos) */}
         {activeTab === 'planificador' && !puedeEditarPlanificador && (
-          <div className="flex flex-col gap-2 animate-in fade-in duration-300">
+          <div className="flex flex-col gap-2 animate-in fade-in duration-300 md:flex-1 md:min-h-0">
             <PlannerTecnicosColumnas
               technicians={technicians}
               tasks={tareasConOrdenes.planificador}
@@ -7156,7 +7158,7 @@ export default function GestionMantenimientoPage() {
         {/* VIEW 2: PORTAL DE TÉCNICOS */}
         {/* ========================================================================= */}
         {activeTab === 'tecnico' && (
-          <div className={`flex flex-col gap-3 w-full ${!currentPortalTech ? 'max-w-4xl mx-auto' : 'w-full'} animate-in fade-in duration-300`}>
+          <div className={`flex flex-col gap-3 w-full ${!currentPortalTech ? 'max-w-4xl mx-auto' : 'w-full md:flex-1 md:min-h-0'} animate-in fade-in duration-300`}>
             
             {!currentPortalTech ? (
               /* Usuario que no es técnico (jefe, planificador): elige de quién ver el tablero.
@@ -7192,7 +7194,7 @@ export default function GestionMantenimientoPage() {
               </div>
             ) : (
               /* Step 2: Tech Task Execution List - Compact Fused Banner & 4-Column Board */
-              <div className="flex flex-col gap-2.5 animate-in fade-in duration-300">
+              <div className="flex flex-col gap-2.5 animate-in fade-in duration-300 md:flex-1 md:min-h-0">
                 
                 {/* 1. Integrated Compact Tech Profile, Search & Action Banner (se oculta con la flecha de la pestaña) */}
                 <div id="barra-mis-tareas"><div className="bg-[#324354] text-white rounded-2xl px-2 sm:px-3.5 py-1.5 sm:py-2 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-1.5 sm:gap-2.5 shadow-md border border-slate-700/40">
@@ -7334,10 +7336,10 @@ export default function GestionMantenimientoPage() {
 
                 {/* 2. 4-Column Board View: Atrasadas, Hoy, Próximas, Completadas (1 columna por pantalla en celular con scroll lateral, 4 columnas en PC) */}
                 <div
-                  className="flex md:grid md:grid-cols-4 gap-2.5 items-start w-full min-w-0 overflow-x-auto scrollbar-none md:scrollbar-thin pb-2 snap-x snap-mandatory md:snap-none">
+                  className="flex md:grid md:grid-cols-4 gap-2.5 items-start md:items-stretch w-full min-w-0 overflow-x-auto md:overflow-hidden scrollbar-none pb-2 md:pb-0 snap-x snap-mandatory md:snap-none md:flex-1 md:min-h-0">
                   
                   {/* COLUMNA 1: ATRASADAS */}
-                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-rose-200 shadow-2xs overflow-hidden">
+                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(380px,calc(100dvh-186px))] md:h-full md:min-h-0 bg-slate-100/90 rounded-2xl border border-rose-200 shadow-2xs overflow-hidden">
                     <div className="px-3 py-2 bg-rose-100/90 border-b border-rose-200 flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="w-2 h-2 rounded-full bg-rose-600 animate-pulse shrink-0"></span>
@@ -7361,7 +7363,7 @@ export default function GestionMantenimientoPage() {
 
                   {/* COLUMNA 2: HOY (soltar una tarjeta aquí la deja para hoy) */}
                   <div {...zonaDiaMT(hoyIsoMT)}
-                    className={`w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-[#324354]/20 shadow-2xs overflow-hidden transition-all ${arrastreMT && diaSobreMT === hoyIsoMT ? 'ring-4 ring-emerald-400/60' : ''}`}>
+                    className={`w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(380px,calc(100dvh-186px))] md:h-full md:min-h-0 bg-slate-100/90 rounded-2xl border border-[#324354]/20 shadow-2xs overflow-hidden transition-all ${arrastreMT && diaSobreMT === hoyIsoMT ? 'ring-4 ring-emerald-400/60' : ''}`}>
                     <div className="px-3 py-2 bg-[#324354]/10 border-b border-[#324354]/20 flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="w-2 h-2 rounded-full bg-[#324354] shrink-0"></span>
@@ -7387,7 +7389,7 @@ export default function GestionMantenimientoPage() {
                   </div>
 
                   {/* COLUMNA 3: PRÓXIMAS (separadas por día con su carga) */}
-                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-sky-200 shadow-2xs overflow-hidden">
+                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(380px,calc(100dvh-186px))] md:h-full md:min-h-0 bg-slate-100/90 rounded-2xl border border-sky-200 shadow-2xs overflow-hidden">
                     <div className="px-3 py-2 bg-sky-100/90 border-b border-sky-200 flex items-center justify-between gap-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="w-2 h-2 rounded-full bg-sky-600 shrink-0"></span>
@@ -7451,7 +7453,7 @@ export default function GestionMantenimientoPage() {
                   </div>
 
                   {/* COLUMNA 4: COMPLETADAS */}
-                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(500px,calc(100vh-173px))] bg-slate-100/90 rounded-2xl border border-emerald-200 shadow-2xs overflow-hidden">
+                  <div className="w-full sm:w-[340px] md:w-full shrink-0 min-w-0 snap-start snap-always flex flex-col h-[max(380px,calc(100dvh-186px))] md:h-full md:min-h-0 bg-slate-100/90 rounded-2xl border border-emerald-200 shadow-2xs overflow-hidden">
                     <div className="px-3 py-2 bg-emerald-100/90 border-b border-emerald-200 flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
@@ -11330,7 +11332,7 @@ export default function GestionMantenimientoPage() {
       {/* Modal: View & Edit Correctivo Details (Detalle / Ficha de Mantenimiento Correctivo) */}
       {viewingCorrectivo && editingCorrectivoForm && (
         <div
-          className="fixed inset-0 z-[10000] flex items-stretch justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-[10001] flex items-stretch justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !savingCorrectivoModal) {
               setViewingCorrectivo(null);
@@ -11853,7 +11855,7 @@ export default function GestionMantenimientoPage() {
       {/* Modal: Ejecución y Cierre de Mantenimiento Preventivo (PMP) */}
       {executingPreventivo && executingPreventivoForm && (
         <div
-          className="fixed inset-0 z-[10000] flex items-stretch justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in"
+          className="fixed inset-0 z-[10001] flex items-stretch justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm animate-in fade-in"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget && !savingPreventivoModal) {
               setExecutingPreventivo(null);
@@ -11969,10 +11971,38 @@ export default function GestionMantenimientoPage() {
             <form onSubmit={handleSavePreventivoExecution} className="flex flex-col gap-4 min-w-0">
               <fieldset disabled={detalleSoloLectura} className="contents">
               <div className="border-t border-[#e2ded5] pt-4 lg:border-t-0 lg:pt-0">
-                <h4 className="text-xs font-black text-[#324354] uppercase tracking-wider mb-3 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>Reporte de Ejecución y Cierre</span>
-                </h4>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-black text-[#324354] uppercase tracking-wider flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <span>Reporte de Ejecución y Cierre</span>
+                  </h4>
+                  {/* Técnico asignado: se puede asignar/reasignar desde el detalle (solo con permiso de Planificador) */}
+                  {(() => {
+                    const idAct = executingPreventivo.idtecs && executingPreventivo.idtecs !== 9999 ? executingPreventivo.idtecs : null;
+                    const cerrada = ['Completado', 'No ejecutada', 'Cancelada'].includes(String(executingPreventivo.status));
+                    const editable = puedeEditarPlanificador && !detalleSoloLectura && !cerrada;
+                    return (
+                      <label className={`h-8 flex items-center gap-1.5 rounded-lg border px-2 text-[11px] font-bold ${idAct ? 'bg-white border-[#e2ded5] text-[#324354]' : 'bg-amber-50 border-amber-300 text-amber-800'}`}
+                        title={editable ? 'Asignar o reasignar el técnico de esta orden' : 'Técnico asignado'}>
+                        <User className="w-3.5 h-3.5 shrink-0" />
+                        <span className="text-[10px] uppercase text-slate-500">Técnico</span>
+                        <select value={idAct ? String(idAct) : '9999'} disabled={!editable}
+                          onChange={async (e) => {
+                            const nuevo = Number(e.target.value);
+                            const tarea = executingPreventivo;
+                            await handleReasignarTarea(tarea, nuevo);
+                            setExecutingPreventivo(prev => prev ? { ...prev, idtecs: nuevo } : prev);
+                          }}
+                          className="bg-transparent outline-none cursor-pointer max-w-[220px] truncate disabled:cursor-default">
+                          <option value="9999">Sin asignar (Pendientes por Asignar)</option>
+                          {technicians.filter(t => t.id !== 9999 && t.activo !== false).map(t => (
+                            <option key={t.id} value={String(t.id)}>{t.name} ({t.turno || 'Gen'})</option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })()}
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* Estado */}

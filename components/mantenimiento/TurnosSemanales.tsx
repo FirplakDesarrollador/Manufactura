@@ -74,8 +74,10 @@ export type PrevistaSemana = {
   ocultos: number[];
 }
 
-export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated, onDistribucion, onPrevista, semana, onSemana }: {
+export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated, onDistribucion, onPrevista, semana, onSemana, soloLectura = false }: {
   technicians: Tecnico[]; userEmail?: string; onTechsUpdated?: () => void;
+  /** Solo para ver (Esquema de Personal): sin cambiar turnos, ordenar, reorganizar ni actualizar técnicos */
+  soloLectura?: boolean;
   /** Semana que se ve, compartida con la cuadrilla: al cambiarla en cualquier sección cambian todas */
   semana?: 'actual' | 'proxima'; onSemana?: (s: 'actual' | 'proxima') => void;
   /** Distribución prevista de la próxima semana, para que la cuadrilla la muestre */
@@ -159,6 +161,14 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
     setCargando(false);
   }, [semanas]);
   useEffect(() => { void cargar(); }, [cargar]);
+  // En solo vista se recarga al volver a la pestaña y cada 2 minutos, para ver los cambios del Gestor
+  useEffect(() => {
+    if (!soloLectura) return;
+    const alVolver = () => { if (document.visibilityState === 'visible') void cargar(); };
+    document.addEventListener('visibilitychange', alVolver);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') void cargar(); }, 120000);
+    return () => { document.removeEventListener('visibilitychange', alVolver); clearInterval(t); };
+  }, [soloLectura, cargar]);
 
   // Técnicos activos (y los que ya tienen turnos en la semana aunque ahora estén inactivos)
   const { lista, sinTurno } = useMemo(() => {
@@ -326,7 +336,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
 
   // Si la cuadrilla no coincide con lo calculado, se actualiza el técnico (modalidad y activo) y se recarga
   useEffect(() => {
-    if (!ubicacion.listo || reubicando) return;
+    if (soloLectura || !ubicacion.listo || reubicando) return;
     // Se guarda la modalidad y el % del turno en producción (la asignación de preventivos reparte la capacidad con él:
     // tareas NP solo en la parte del turno sin producción, PR en la parte con producción)
     const pct2 = (v: number | null | undefined) => v == null ? null : Math.round(Number(v) * 100) / 100;
@@ -389,7 +399,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
           <CalendarDays className="w-5 h-5 text-[#324354] shrink-0" />
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-black text-[#324354] leading-tight">Turnos de Mantenimiento</h2>
-            <p className="text-[11px] text-slate-500">Semana del {rango} · toque una celda para cambiar el turno · arrastre ⋮⋮ para ordenar los técnicos</p>
+            <p className="text-[11px] text-slate-500">Semana del {rango}{soloLectura ? ' · solo consulta: los turnos se cambian en el Gestor de Mantenimiento → Configuración' : ' · toque una celda para cambiar el turno · arrastre ⋮⋮ para ordenar los técnicos'}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -401,7 +411,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
               </button>
             ))}
           </div>
-          {sinTurno > 0 && (
+          {!soloLectura && sinTurno > 0 && (
             <button type="button" onClick={() => setVerSinTurno(!verSinTurno)}
               title={verSinTurno ? 'Esconder los técnicos que no tienen turnos en la semana actual ni en la próxima' : 'Mostrar los técnicos sin turnos para asignarles uno'}
               className="h-7 px-3 rounded-lg bg-white border border-[#e2ded5] text-slate-600 text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]">
@@ -415,8 +425,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
             </button>
           )}
           {/* Ventana de programación y reorganización de las órdenes de la semana (28/11/2026) */}
-          <ReorganizarSemana etapa={etapa} domingo={claveSemana} userEmail={userEmail} onAplicado={onTechsUpdated} />
-          {etapa === 'proxima' && (
+          {!soloLectura && <ReorganizarSemana etapa={etapa} domingo={claveSemana} userEmail={userEmail} onAplicado={onTechsUpdated} />}
+          {!soloLectura && etapa === 'proxima' && (
             <button type="button" onClick={() => void copiarDeActual()} title="Copiar los turnos de la semana actual a la próxima"
               className="h-7 px-3 rounded-lg bg-white border border-[#e2ded5] text-[#324354] text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#F6F3EE]">
               <Copy size={13} /> Copiar semana actual
@@ -443,7 +453,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                   const esHoy = iso(fechas[i]) === iso(hoy);
                   return <th key={d} className={`border border-slate-300 px-1 pt-1.5 font-black ${esHoy ? 'bg-[#324354] text-white' : 'bg-[#F6F3EE] text-[#324354]'}`}>{d}</th>;
                 })}
-                <th rowSpan={2} className="border border-slate-300 bg-[#F6F3EE] px-1 font-bold text-[10px] text-slate-500 w-[120px]">Toda la semana</th>
+                {!soloLectura && <th rowSpan={2} className="border border-slate-300 bg-[#F6F3EE] px-1 font-bold text-[10px] text-slate-500 w-[120px]">Toda la semana</th>}
               </tr>
               <tr>
                 {fechas.map((f, i) => {
@@ -456,8 +466,8 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
               {lista.map(t => {
                 const dias = diasDe(t.id);
                 return (
-                  <tr key={t.id} draggable
-                    onDragStart={e => { setArrastrando(t.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(t.id)); }}
+                  <tr key={t.id} draggable={!soloLectura}
+                    onDragStart={e => { if (soloLectura) return; setArrastrando(t.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(t.id)); }}
                     onDragOver={e => { if (arrastrando != null) { e.preventDefault(); if (sobre !== t.id) setSobre(t.id); } }}
                     onDrop={e => { e.preventDefault(); if (arrastrando != null) void soltar(arrastrando, t.id); }}
                     onDragEnd={() => { setArrastrando(null); setSobre(null); }}
@@ -465,13 +475,13 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                     <td className="border border-slate-300 px-2 py-1 font-semibold text-[#324354]">
                       <div className="flex items-center justify-between gap-1">
                         <span className="flex items-center gap-1 min-w-0">
-                          <GripVertical size={14} className="text-slate-400 shrink-0 cursor-grab active:cursor-grabbing" aria-label="Arrastrar para mover la fila" />
-                          <span className="truncate" title={`${t.nombre} · arrastre la fila para cambiar el orden`}>{t.nombre}</span>
+                          {!soloLectura && <GripVertical size={14} className="text-slate-400 shrink-0 cursor-grab active:cursor-grabbing" aria-label="Arrastrar para mover la fila" />}
+                          <span className="truncate" title={soloLectura ? t.nombre : `${t.nombre} · arrastre la fila para cambiar el orden`}>{t.nombre}</span>
                         </span>
                         {guardando === t.id ? <Loader2 size={12} className="animate-spin text-slate-400 shrink-0" />
                           : (
                             <span className="flex items-center gap-1 shrink-0">
-                              {dias.some(Boolean) && (
+                              {!soloLectura && dias.some(Boolean) && (
                                 <button type="button" onClick={() => limpiarFila(t.id, t.nombre)} title="Borrar los turnos de la semana"
                                   className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-[#d14747]"><Trash2 size={12} /></button>
                               )}
@@ -480,23 +490,23 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                       </div>
                     </td>
                     {DIAS.map((_, i) => (
-                      <td key={i} className="border border-slate-300 p-0 h-9 relative hover:brightness-95" style={estilo(dias[i])}>
+                      <td key={i} className={`border border-slate-300 p-0 h-9 relative ${soloLectura ? '' : 'hover:brightness-95'}`} style={estilo(dias[i])} title={soloLectura ? (info(dias[i]).sub || 'Sin turno') : undefined}>
                         {/* Se ve el turno y su horario; la lista para cambiarlo queda invisible encima */}
                         <div className="flex items-baseline justify-center gap-1.5 h-9 leading-9 whitespace-nowrap pointer-events-none px-1">
                           <span className="font-black text-sm">{info(dias[i]).cod}</span>
                           {info(dias[i]).sub && <span className="text-[11px] font-semibold opacity-80">{info(dias[i]).sub}</span>}
                         </div>
-                        <select value={dias[i] || ''} onChange={e => cambiar(t.id, t.nombre, i, e.target.value)} disabled={guardando === t.id}
+                        {!soloLectura && <select value={dias[i] || ''} onChange={e => cambiar(t.id, t.nombre, i, e.target.value)} disabled={guardando === t.id}
                           title={info(dias[i]).sub || 'Sin turno'} aria-label={`Turno ${DIAS[i].toLowerCase()} de ${t.nombre}`}
                           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer">
                           <option value="">— Sin turno</option>
                           {turnos.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.horario}</option>)}
                           <option value="D">D · Descanso</option>
                           <option value="V">V · Vacaciones</option>
-                        </select>
+                        </select>}
                       </td>
                     ))}
-                    <td className="border border-slate-300 p-0.5">
+                    {!soloLectura && <td className="border border-slate-300 p-0.5">
                       <select value="" onChange={e => llenarSemana(t.id, t.nombre, e.target.value)} disabled={guardando === t.id}
                         title="Poner el mismo turno de lunes a sábado (domingo descanso), o vacaciones toda la semana"
                         className="w-full h-7 bg-white border border-slate-200 rounded text-[10px] font-bold text-slate-600 outline-none cursor-pointer">
@@ -504,7 +514,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
                         {turnos.map(x => <option key={x.codigo} value={x.codigo}>{x.codigo} · {x.horario}</option>)}
                         <option value="V">V · Vacaciones (toda la semana)</option>
                       </select>
-                    </td>
+                    </td>}
                   </tr>
                 );
               })}
@@ -532,12 +542,13 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
           <span className="px-1.5 py-0.5 bg-[#F6F3EE] text-[#324354]">V</span>
           <span className="px-1.5 py-0.5" style={{ background: VACACIONES.color, color: '#3b0764' }}>Vacaciones</span>
         </span>
-        <button type="button" onClick={() => setEditTurnos(true)} title="Agregar, editar o eliminar turnos"
+        {!soloLectura && <button type="button" onClick={() => setEditTurnos(true)} title="Agregar, editar o eliminar turnos"
           className="h-6 px-2.5 rounded-md bg-[#324354] text-white text-[11px] font-bold flex items-center gap-1 hover:bg-[#254153]">
           <Pencil size={12} /> Editar turnos
-        </button>
+        </button>}
       </div>
     </section>
+    {!soloLectura && <>
     {editTurnos && (
       <EditorTurnos turnos={turnos} userEmail={userEmail} onClose={() => setEditTurnos(false)}
         enUso={c => Object.values(filas).flat().some(f => f.dias.includes(c))}
@@ -701,6 +712,7 @@ export default function TurnosSemanales({ technicians, userEmail, onTechsUpdated
         </div>
       )}
     </section>
+    </>}
     </>
   );
 }

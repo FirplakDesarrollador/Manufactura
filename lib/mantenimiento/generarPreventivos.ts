@@ -40,7 +40,12 @@ export async function leerMargenSobrecarga(supabase: SupabaseClient): Promise<nu
 
 /** Técnicos de un día: la modalidad y el % en producción salen de los turnos de ese día (descanso → INACTIVO) */
 export function tecnicosDelDia(tecnicos: TecnicoAsignable[], dist: ReturnType<typeof distribucionDia>): TecnicoAsignable[] {
-  if (!dist.listo) return tecnicos;
+  if (!dist.listo) {
+    // Día sin horario de plantas (domingo): quien no tiene turno anotado ese día no recibe órdenes (12/12/2026)
+    if (!dist.conTurno) return tecnicos;
+    const trabajan = new Set(dist.conTurno);
+    return tecnicos.map(t => trabajan.has(t.id) ? t : { ...t, turno: 'INACTIVO', activo: false });
+  }
   return tecnicos.map(t => {
     const r = dist.res[t.id];
     if (!r) return t;
@@ -234,6 +239,8 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
     // Lo vencido no se repone hacia atrás: arranca hoy. Se crean todas las del plan que caen en la ventana.
     let fecha = vence < hoy ? hoy : vence;
     while (fecha <= fin) {
+      // Planes diarios: de lunes a sábado (el domingo no se genera; el lunes sigue normal) (12/12/2026)
+      if (freq === 1 && new Date(fecha + 'T12:00:00Z').getUTCDay() === 0) { fecha = sumarDias(fecha, 1); continue; }
       const carga = cargaPorDia[fecha] || (cargaPorDia[fecha] = {});
       const tecnicosHoy = tecnicosPorDia[fecha] || tecnicos;
       const pPlanta = (plantaDeMaquina(p) || p.planta || 'MS').trim();
