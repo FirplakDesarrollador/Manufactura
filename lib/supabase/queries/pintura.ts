@@ -277,8 +277,16 @@ export async function registrarPintura(pinturaData: {
         }
     }
 
-    // 2. Obtener masa teórica (kilos_vaciados es requerido)
-    let masa = orden.molde_masa_teorica || 0
+    // 2. Kilos de la pieza (kilos_vaciados es requerido): primero los de SAP (MEZCLA POLIMERO COLADO de la lista de
+    //    materiales del producto); si SAP no responde o no los tiene, los de la app (Parámetros).
+    let masa = 0
+    if (orden.producto_sku && typeof window !== 'undefined') {
+        try {
+            const r = await fetch(`/api/sap/kilos-ms?skus=${encodeURIComponent(orden.producto_sku)}`, { signal: AbortSignal.timeout(10000) })
+            if (r.ok) masa = Number((await r.json()).kilos?.[orden.producto_sku]) || 0
+        } catch { /* SAP no respondió: se usan los kilos de la app */ }
+    }
+    if (!masa) masa = orden.molde_masa_teorica || orden.producto_masa || 0
     if (!masa && orden.producto_sku) {
         const { data: producto } = await supabase
             .from('query_productos_ms')
