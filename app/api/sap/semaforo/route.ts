@@ -72,7 +72,7 @@ function fallo(error: string, detalle: string, status = 502) {
 
 export async function GET() {
     process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-    const apiUrl = process.env.SEMAFORO_API_URL || "https://bags-julie-vegetarian-ohio.trycloudflare.com/semaforo";
+    const apiUrl = process.env.SEMAFORO_API_URL || "https://surely-efficient-precisely-nov.trycloudflare.com/semaforo";
     const apiKey = process.env.SEMAFORO_API_KEY || '';
     let host = 'desconocido';
     try { host = new URL(apiUrl).host } catch { /* URL inválida: la consulta fallará y se informa */ }
