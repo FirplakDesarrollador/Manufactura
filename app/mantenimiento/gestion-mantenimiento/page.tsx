@@ -6299,10 +6299,11 @@ export default function GestionMantenimientoPage() {
           misTareas.push(tarjeta);
         });
       } else {
+        // Plan sin orden abierta: se muestra igual en las dos vistas. Un plan cumplido (sin nueva orden) se queda
+        // como Completado y va a Completadas en ambas; ya NO se regenera como pendiente/atrasado en el Planificador
+        // (antes se recreaba bajo el técnico sugerido e inflaba las atrasadas vs. Mis Tareas).
         misTareas.push(t);
-        planificador.push(t.ordenId || t.status === 'Completado'
-          ? { ...t, ordenId: null, codigoOT: null, status: 'Pendiente', observations: '', notaSistema: null, fechaApertura: null, fechaCierre: null, fotos: [], tiempoEjecucionMin: null, idtecs: t.idtecsSugerido ?? t.idtecs }
-          : t);
+        planificador.push(t);
       }
     });
     return { planificador, misTareas };

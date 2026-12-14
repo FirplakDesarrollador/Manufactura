@@ -25,6 +25,11 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
     const [reductionValue, setReductionValue] = useState('0.0')
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
     const [saving, setSaving] = useState(false)
+    // Kilos de la receta en SAP (MEZCLA POLIMERO COLADO): se traen con el botón para comparar con los de la app
+    const [kilosSap, setKilosSap] = useState<Record<string, number | null>>({})
+    const [trayendoSap, setTrayendoSap] = useState(false)
+    const [errorSap, setErrorSap] = useState('')
+    const [soloDiferencias, setSoloDiferencias] = useState(false)
 
     useEffect(() => {
         loadData()
@@ -42,6 +47,8 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
         }
     }
 
+    const difiereDeSap = (p: ProductoMS) => p.producto_sku in kilosSap && kilosSap[p.producto_sku] != null && Number(kilosSap[p.producto_sku]) !== Number(p.masa || 0)
+
     const filteredProductos = useMemo(() => {
         const search = searchText.toLowerCase()
         return productos.filter(p =>
@@ -49,8 +56,30 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
             (p.producto_descripcion?.toLowerCase() || '').includes(search) ||
             (p.color?.toLowerCase() || '').includes(search) ||
             (p.masa?.toString() || '').includes(search)
-        )
-    }, [productos, searchText])
+        ).filter(p => !soloDiferencias || difiereDeSap(p) || !(Number(p.masa) > 0))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [productos, searchText, soloDiferencias, kilosSap])
+
+    const traerKilosSap = async () => {
+        const skus = filteredProductos.map(p => p.producto_sku).filter(Boolean)
+        if (!skus.length) return
+        if (skus.length > 150 && !confirm(`Se consultarán ${skus.length} productos en SAP; puede tardar unos minutos. ¿Continuar?`)) return
+        setTrayendoSap(true)
+        setErrorSap('')
+        try {
+            for (let i = 0; i < skus.length; i += 25) {
+                const r = await fetch(`/api/sap/kilos-ms?skus=${encodeURIComponent(skus.slice(i, i + 25).join(','))}`)
+                const d = await r.json()
+                if (!r.ok) throw new Error(d.error || `SAP respondió ${r.status}`)
+                setKilosSap(prev => ({ ...prev, ...d.kilos }))
+            }
+        } catch (e) {
+            setErrorSap((e as Error).message || 'No se pudo consultar SAP')
+        } finally {
+            setTrayendoSap(false)
+        }
+    }
+    const conDiferencia = productos.filter(p => difiereDeSap(p)).length
 
     const handleSelectAll = () => {
         if (selectedIds.size === filteredProductos.length) {
@@ -169,10 +198,22 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
             </div>
 
             {/* Selection Info */}
-            <div className="px-6 py-2 bg-slate-50 flex justify-between border-b border-slate-200">
+            <div className="px-6 py-2 bg-slate-50 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
                 <div className="flex gap-4 text-[10px] font-black uppercase tracking-wider">
                     <span className="text-slate-400">Encontrados: <b className="text-slate-700">{filteredProductos.length}</b></span>
                     <span className="text-green-600 border-l border-slate-200 pl-4">Seleccionados: <b>{selectedIds.size}</b></span>
+                    {Object.keys(kilosSap).length > 0 && <span className="text-[#d14747] border-l border-slate-200 pl-4">Distintos a SAP: <b>{conDiferencia}</b></span>}
+                </div>
+                <div className="flex items-center gap-3">
+                    {errorSap && <span className="text-[10px] font-bold text-[#d14747]">{errorSap}</span>}
+                    <label className="flex items-center gap-1 text-[10px] font-black uppercase text-slate-500 cursor-pointer">
+                        <input type="checkbox" checked={soloDiferencias} onChange={e => setSoloDiferencias(e.target.checked)} className="accent-[#324354]" /> Solo sin kilos o distintos a SAP
+                    </label>
+                    <button onClick={traerKilosSap} disabled={trayendoSap || loading}
+                        title="Consulta en SAP los kilos de MEZCLA POLIMERO COLADO de la lista de materiales de los productos que se ven"
+                        className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#324354] text-white text-[10px] font-black uppercase disabled:opacity-50">
+                        {trayendoSap ? <Loader2 className="animate-spin" size={12} /> : <Weight size={12} />} Comparar con SAP
+                    </button>
                 </div>
             </div>
 
@@ -192,7 +233,8 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                                 </th>
                                 <th className="p-3">Sku</th>
                                 <th className="p-3">Producto</th>
-                                <th className="p-3 text-center">Kg SAP</th>
+                                <th className="p-3 text-center" title="Kilos guardados en la app para el producto">Kg producto</th>
+                                <th className="p-3 text-center" title="Kilos de MEZCLA POLIMERO COLADO en la lista de materiales de SAP (botón Comparar con SAP). Son los que se guardan al pintar.">Kg receta SAP</th>
                                 <th className="p-3 text-center">% Reduc.</th>
                                 <th className="p-3 text-center">Kg Reduc.</th>
                                 <th className="p-3 text-center bg-blue-700">Kg App</th>
@@ -203,11 +245,11 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                         <tbody className="divide-y divide-slate-100">
                             {loading ? (
                                 <tr>
-                                    <td colSpan={9} className="p-20 text-center"><Loader2 className="animate-spin text-blue-500 mx-auto" size={40} /></td>
+                                    <td colSpan={10} className="p-20 text-center"><Loader2 className="animate-spin text-blue-500 mx-auto" size={40} /></td>
                                 </tr>
                             ) : filteredProductos.length === 0 ? (
                                 <tr>
-                                    <td colSpan={9} className="p-20 text-center text-slate-400 font-bold italic">No se encontraron productos</td>
+                                    <td colSpan={10} className="p-20 text-center text-slate-400 font-bold italic">No se encontraron productos</td>
                                 </tr>
                             ) : (
                                 filteredProductos.map((p, idx) => (
@@ -221,8 +263,11 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                                             </button>
                                         </td>
                                         <td className="p-3 text-blue-600 font-black">{p.producto_sku}</td>
-                                        <td className="p-3 max-w-xs truncate">{p.producto_descripcion}</td>
-                                        <td className="p-3 text-center font-black">{p.masa}</td>
+                                        <td className="p-3 min-w-[280px] whitespace-normal break-words leading-snug">{p.producto_descripcion}</td>
+                                        <td className={`p-3 text-center font-black ${!(Number(p.masa) > 0) || difiereDeSap(p) ? 'text-[#d14747] bg-red-50' : ''}`}>{Number(p.masa) > 0 ? p.masa : 'Sin kilos'}</td>
+                                        <td className={`p-3 text-center font-black ${difiereDeSap(p) ? 'text-[#d14747] bg-red-50' : 'text-[#324354]'}`}>
+                                            {!(p.producto_sku in kilosSap) ? <span className="text-slate-300">—</span> : kilosSap[p.producto_sku] == null ? <span className="text-slate-400 text-[10px]">Sin mezcla en SAP</span> : kilosSap[p.producto_sku]}
+                                        </td>
                                         <td className="p-3 text-center text-orange-600">{p.porcentaje_reduccion}%</td>
                                         <td className="p-3 text-center text-orange-600">{p.kilos_reduccion}</td>
                                         <td className="p-3 text-center bg-blue-50 font-black text-blue-700 text-sm">{p.kilos}</td>
