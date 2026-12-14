@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { LayoutGrid, SlidersHorizontal, BarChart3, TrendingUp, ShieldCheck, UserX, Search, Filter, Calendar, Share2, Download, Maximize2, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Edit3, Wrench, Building2, Activity, Users, RefreshCw, CheckCircle2, Clock, Hammer } from "lucide-react";
+import { LayoutGrid, SlidersHorizontal, BarChart3, TrendingUp, ShieldCheck, UserX, Search, Filter, Calendar, Share2, Download, Maximize2, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Edit3, Wrench, Building2, Activity, Users, RefreshCw, CheckCircle2, Clock, Hammer, OctagonPause } from "lucide-react";
 import { ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList } from "recharts";
 import Header from "@/components/opt-sistemica/Header";
 import CarruselPestanas from "@/components/ui/CarruselPestanas";
@@ -11,6 +11,7 @@ import HoraAHoraPlantasView from "@/components/indicadores/HoraAHoraPlantasView"
 import RmoldDashboard from "@/components/indicadores/RmoldDashboard";
 import CumplimientoSPDashboard from "@/components/sistema-produccion/CumplimientoSPDashboard";
 import ProductividadView from "@/components/productividad/ProductividadView";
+import TablaParos from "@/components/productividad/TablaParos";
 import NsPlantasView from "@/components/indicadores/ns-plantas/NsPlantasView";
 import { indicadoresRmoldDia, type IndicadoresRmoldDia } from "@/lib/informe-turno/rmoldTablero";
 import InputNumero from '@/components/ui/InputNumero'
@@ -166,13 +167,14 @@ const POWERBI_URLS = {
 };
 
 // Pestañas del Tablero de Control (segundo nivel), en este orden
-type VistaTablero = "hora-a-hora" | "tablero" | "bi" | "nivel-servicio" | "productividad" | "calidad" | "mantenimiento" | "sistema-produccion" | "rmold" | "variacion" | "ausentismo";
+type VistaTablero = "hora-a-hora" | "tablero" | "bi" | "nivel-servicio" | "productividad" | "paros" | "calidad" | "mantenimiento" | "sistema-produccion" | "rmold" | "variacion" | "ausentismo";
 const PESTANAS_TABLERO: { id: VistaTablero; label: string; icon: React.ReactNode }[] = [
     { id: "hora-a-hora", label: "Tiempo Real", icon: <Clock size={14} /> },
     { id: "tablero", label: "Tablero de Control", icon: <SlidersHorizontal size={14} /> },
     { id: "bi", label: "Control de Piso", icon: <LayoutGrid size={14} /> },
     { id: "nivel-servicio", label: "Nivel de Servicio", icon: <BarChart3 size={14} /> },
     { id: "productividad", label: "Productividad", icon: <TrendingUp size={14} /> },
+    { id: "paros", label: "Paros", icon: <OctagonPause size={14} /> },
     { id: "calidad", label: "Calidad", icon: <ShieldCheck size={14} /> },
     { id: "sistema-produccion", label: "Sistema de Producción", icon: <Building2 size={14} /> },
     { id: "mantenimiento", label: "Mantenimiento", icon: <Wrench size={14} /> },
@@ -477,6 +479,11 @@ export default function IndicadoresProductividadPage() {
                     // Productividad de las plantas desde Supabase (reemplaza el Power BI "Nivel de Productividad")
                     <div className="w-full animate-in fade-in duration-300">
                         <ProductividadView />
+                    </div>
+                ) : viewMode === "paros" ? (
+                    // Tabla de paros (BD_PAROS) para revisar y corregir lo que registran los supervisores
+                    <div className="w-full animate-in fade-in duration-300">
+                        <TablaParos />
                     </div>
                 ) : viewMode === "ausentismo" ? (
                     <div className="w-full h-[750px] bg-white rounded-3xl shadow-sm border border-[#e2ded5] overflow-hidden">

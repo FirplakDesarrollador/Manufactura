@@ -150,8 +150,11 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
     const [familia, setFamilia] = useState<Familia | 'TODAS'>('TODAS')
     const [modoSel, setModoSel] = useState<string | null>(null)
     const [agrupacion, setAgrupacion] = useState<'modo' | 'proceso' | 'equipo'>('modo')
+    // Tipo de semana (como el filtro del Power BI): L-V sin sábados, L-S todos los días laborados
+    const [semana, setSemana] = useState<'LV' | 'LS'>('LV')
+    const diaValido = (f: string) => semana === 'LS' || new Date(`${f}T12:00:00`).getDay() !== 6
     // Columna elegida (día o mes): vale solo para la planta y los filtros con que se eligió
-    const contexto = `${planta}|${JSON.stringify(periodo)}`
+    const contexto = `${planta}|${semana}|${JSON.stringify(periodo)}`
     const [eleccion, setEleccion] = useState<{ contexto: string; clave: string } | null>(null)
     const sel = eleccion?.contexto === contexto ? eleccion.clave : null
     const elegir = (k: string) => setEleccion(e => (e?.contexto === contexto && e.clave === k ? null : { contexto, clave: k }))
@@ -164,7 +167,8 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
     }, [planta, version])
 
     const meta = params.objetivo_productividad
-    const lista = useMemo(() => (dias || []).filter(d => enPeriodo(d.fecha, periodo)), [dias, periodo])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const lista = useMemo(() => (dias || []).filter(d => enPeriodo(d.fecha, periodo) && diaValido(d.fecha)), [dias, periodo, semana])
     const desde = lista[0]?.fecha, hasta = lista[lista.length - 1]?.fecha
 
     // Paros de la planta en el rango del periodo
@@ -195,6 +199,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
             ...(esMs ? [
                 { titulo: 'ADM', r: mejor(d => det(d, 'adm')), dec: 0 },
                 { titulo: 'CNC', r: mejor(d => det(d, 'cnc_pulido')), dec: 0 },
+                { titulo: 'Mesones', r: mejor(d => det(d, 'mesones')), dec: 0 },
                 { titulo: 'Kilogramos', r: mejor(d => d.kg_real), dec: 0 },
             ] : []),
             { titulo: 'PHH', r: mejor(d => d.real_phh), dec: 2 },
@@ -202,7 +207,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
     }, [dias, esMs, esFv])
 
     // Paros: periodo (o columna elegida), tipo, familia y modo
-    const enVista = (f: string) => !sel || (g.porDia ? f === sel : f.startsWith(sel))
+    const enVista = (f: string) => diaValido(f) && (!sel || (g.porDia ? f === sel : f.startsWith(sel)))
     const parosTipo = (paros || []).filter(p => enVista(p.fecha) && (tipo === 'TODOS' || (p.tipo || '').toUpperCase() === tipo) && (familia === 'TODAS' || (p.familia || '').toUpperCase() === familia))
     const agrupar = (arr: Paro[], campo: (p: Paro) => string | null, top = 0) => {
         const m = new Map<string, number>()
@@ -244,15 +249,14 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                             className={`h-7 px-2.5 rounded-lg text-[11px] font-black ${planta === p ? 'bg-[#324354] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{p} <span className="font-semibold hidden md:inline">· {NOMBRE_PLANTA_PROD[p]}</span></button>
                     ))}
                 </div>
-                {/* La columna elegida se quita tocándola otra vez (sin botón aparte) */}
-                {lista.length > 0 && (sel ? null : (
-                    <span className="text-[11px] font-bold text-slate-500">{vista.length} día(s) laborado(s) · toque una columna para ver ese {g.porDia ? 'día' : 'mes'}</span>
-                ))}
+                <div className="flex flex-wrap items-center gap-2">
+                    <span title="L-V: lunes a viernes (sin sábados) · L-S: lunes a sábado"><Selector<'LV' | 'LS'> valor={semana} onChange={setSemana} opciones={[{ id: 'LV', label: 'L-V' }, { id: 'LS', label: 'L-S' }]} /></span>
+                </div>
             </div>
                     {/* 1. Indicadores en una franja (promedio por día de lo que se está viendo) */}
                     {dias && lista.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-12 gap-1.5">
-                        <Kpi destacado titulo={`Productividad ${enKg ? 'kg' : 'piezas'}`} valor={pct(prom(d => prodPlanta(d, params)), 0)} detalle={`meta ${pct(meta, 0)}`} />
+                        <Kpi destacado titulo={esMs ? "Productividad KG" : "Productividad"} valor={pct(prom(d => prodPlanta(d, params)), 0)} detalle={`meta ${pct(meta, 0)}`} />
                         <Kpi titulo={esFv ? 'Acabado (conv.)' : 'Piezas'} valor={numero(prom(d => d.real_piezas), esFv ? 1 : 0)} detalle={`obj. ${numero(prom(d => d.obj_piezas))}`} />
                         {esFv && <Kpi titulo="Pintura (conv.)" valor={numero(prom(d => det(d, 'real_pintura_conversion')), 1)} detalle={`obj. ${numero(prom(d => d.obj_piezas))}`} />}
                         {esFv && <Kpi titulo="Sencillas" valor={numero(prom(d => det(d, 'real_acabado_sencillas')), 1)} detalle="acabado" />}
@@ -261,14 +265,13 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                         {esMs && <Kpi titulo="Kg" valor={numero(prom(d => d.kg_real))} detalle={`obj. ${numero(prom(d => d.kg_objetivo))}`} />}
                         {esMs && <Kpi titulo="Kg / pieza" valor={numero(totPiezas ? totKg / totPiezas : null, 1)} />}
                         {esMs && <Kpi titulo="% ADM" valor={pct(totPiezas ? totAdm / totPiezas : null, 0)} detalle="ADM ÷ acabado" />}
+                        {esMs && <Kpi titulo="Mesones" valor={numero(sumaV(d => det(d, 'mesones')))} detalle={`prom. ${numero(prom(d => det(d, 'mesones')), 0)} / día · incluye mesas y barras`} />}
                         <Kpi titulo="PHH" valor={numero(prom(d => d.real_phh), 2)} detalle={`obj. ${numero(prom(d => d.obj_phh), 2)}`} />
                         {esMs && <Kpi titulo="KG/HH" valor={numero(prom(d => d.kghh_real), 2)} detalle={`obj. ${numero(prom(d => d.kghh_objetivo), 1)}`} />}
                         <Kpi titulo="Prod. piezas" valor={pct(prom(d => d.pct_prod_piezas), 0)} color={semaforo(prom(d => d.pct_prod_piezas), meta)} />
                         <Kpi titulo="Prod. PHH" valor={pct(prom(d => d.prod_phh), 0)} color={semaforo(prom(d => d.prod_phh), meta)} />
-                        {esMs && <Kpi titulo="Prod. KG" valor={pct(prom(d => d.pct_prod_kg), 0)} color={semaforo(prom(d => d.pct_prod_kg), meta)} />}
                         {esMs && <Kpi titulo="Prod. KG/HH" valor={pct(prom(d => d.pct_prod_kghh), 0)} color={semaforo(prom(d => d.pct_prod_kghh), meta)} />}
                         <Kpi titulo="MOD" valor={numero(prom(d => d.mo_real))} detalle={`teórica ${numero(prom(d => d.mo_teorica))}`} />
-                        <Kpi titulo="Pérdidas" valor={pct(perdTotal, 0)} color={perdTotal != null && perdTotal > params.objetivos_perdidas.total ? '#d14747' : '#59a96a'} detalle={`obj. ${pct(params.objetivos_perdidas.total, 0)}`} />
                     </div>
                     )}
             </div>
@@ -306,7 +309,8 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                     {/* 3. Paros reflejados y reales */}
                     <div className="bg-[#F6F3EE] rounded-xl border border-[#e2ded5] p-2.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h3 className="text-sm font-black text-[#324354]">Paros {tipo === 'REFLEJADO' ? 'reflejados' : tipo === 'REAL' ? 'reales' : '(reales y reflejados)'} · {numero(minutosParos)} min{sel ? ` · ${g.titulo(sel)}` : ''}{modoSel ? ` · ${modoSel.toLowerCase()}` : ''}</h3>
+                            <h3 className="text-sm font-black text-[#324354]">Paros {tipo === 'REFLEJADO' ? 'reflejados' : tipo === 'REAL' ? 'reales' : '(reales y reflejados)'} · {numero(minutosParos)} min{sel ? ` · ${g.titulo(sel)}` : ''}{modoSel ? ` · ${modoSel.toLowerCase()}` : ''}
+                                {perdTotal != null && <span className={`ml-2 align-middle inline-block px-2 py-0.5 rounded-md text-[11px] font-black ${perdTotal > params.objetivos_perdidas.total ? 'bg-rose-50 text-[#d14747]' : 'bg-emerald-50 text-[#3b8f50]'}`} title="Minutos de paros reflejados ÷ tiempo laborado">Pérdidas {pct(perdTotal, 0)} · obj. {pct(params.objetivos_perdidas.total, 0)}</span>}</h3>
                             <div className="flex flex-wrap items-center gap-2">
                                 <Selector<TipoParo> valor={tipo} onChange={v => { setTipo(v); setModoSel(null) }} opciones={[{ id: 'REFLEJADO', label: 'Reflejados' }, { id: 'REAL', label: 'Reales' }, { id: 'TODOS', label: 'Todos' }]} />
                                 <Selector<Familia | 'TODAS'> valor={familia} onChange={v => { setFamilia(v); setModoSel(null) }} opciones={[{ id: 'TODAS', label: 'Todas' }, ...FAMILIAS.map(f => ({ id: f, label: NOMBRE_FAMILIA[f] }))]} />
@@ -340,7 +344,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                                 <Recuadro titulo={`CNC pulido por ${gran}`} alto={190}>
                                     <RealVsObjetivo datos={realObj(d => det(d, 'cnc_pulido'), () => null)} nombreReal="CNC" nombreObj="" {...clic} />
                                 </Recuadro>
-                                <Recuadro titulo={`Mesones por ${gran}`} alto={190}>
+                                <Recuadro titulo={`Mesones (con mesas de trabajo y barras) por ${gran}`} alto={190}>
                                     <RealVsObjetivo datos={realObj(d => det(d, 'mesones'), () => null)} nombreReal="Mesones" nombreObj="" {...clic} />
                                 </Recuadro>
                             </div>

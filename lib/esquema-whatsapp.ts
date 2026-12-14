@@ -169,8 +169,12 @@ export function puestosDeSeccion(encabezado: string, esq: Esquema): Puesto[] {
 }
 
 // ---------------------------------------------------------------------------
-// Plan: dónde queda cada persona
+// Plan: el mensaje manda. Cada sección del mensaje se vuelve a llenar, turno por turno, con las personas
+// del mensaje (quien está hoy en esas celdas no cuenta). Quien ocupaba esas celdas y no aparece en el
+// mensaje sale del esquema (queda en "Sin ubicar"). Si no alcanzan las filas de la sección, se crean filas nuevas.
 // ---------------------------------------------------------------------------
+
+export interface NuevaFila { id: number; nombre: string; seccion_id: number | null; critico: boolean; cuenta_fte: boolean; orden: number }
 
 export interface FilaPlan {
     i: number;                          // posición en el mensaje
@@ -181,22 +185,41 @@ export interface FilaPlan {
     exacto: boolean;                    // el horario coincide con el turno (si no, es el más cercano)
     puestosSugeridos: Puesto[];
     actual: Asignacion | null;          // dónde está hoy en este esquema
-    destino: { puesto: Puesto; turno: Turno } | null;
-    ocupadaPor: Asignacion | null;      // la celda destino tiene a otra persona que no se mueve
+    destino: { puesto: Puesto; turno: Turno; filaNueva: boolean } | null;
     estado: 'sin_cambio' | 'mover' | 'nuevo' | 'conflicto' | 'sin_persona' | 'sin_turno' | 'sin_puesto' | 'repetido';
+}
+
+export interface PlanHorario {
+    filas: FilaPlan[];
+    nuevasFilas: NuevaFila[];           // puestos (filas) que se crean porque no alcanzan las celdas
+    salen: Asignacion[];                // personas que estaban en esas celdas y no aparecen en el mensaje
 }
 
 export interface Ajustes { empleado?: Record<number, number | null>; puesto?: Record<number, number | null> }
 
-export function planificar(leido: MensajeLeido, esq: Esquema, empleados: Empleado[], plantaTh: string | null, ajustes: Ajustes = {}): FilaPlan[] {
+// "Acabado 4" → "Acabado 5", "Acabado 6"…; si el puesto no termina en número se repite el nombre
+function nombresNuevos(puestos: Puesto[], cuantos: number): string[] {
+    const ult = puestos[puestos.length - 1];
+    const m = ult.nombre.match(/^(.*?)(\s*)(\d+)$/);
+    if (!m) return Array.from({ length: cuantos }, () => ult.nombre);
+    const nums = puestos.map(p => p.nombre.match(/^(.*?)\s*(\d+)$/)).filter((x): x is RegExpMatchArray => !!x && x[1] === m[1]).map(x => Number(x[2]));
+    const max = Math.max(Number(m[3]), ...nums);
+    return Array.from({ length: cuantos }, (_, k) => `${m[1]}${m[2] || ' '}${max + k + 1}`);
+}
+
+export function planificar(leido: MensajeLeido, esq: Esquema, empleados: Empleado[], plantaTh: string | null, ajustes: Ajustes = {}): PlanHorario {
     const plantas = (plantaTh || '').split(',').map(normalizar).filter(Boolean);
     const enEsquema = new Set(esq.asignaciones.map(a => a.empleado_id).filter((x): x is number => x != null));
     const clave = (p: number, t: number) => `${p}-${t}`;
-    const celdas = new Map(esq.asignaciones.map(a => [clave(a.puesto_id, a.turno_id), a]));
     const puestoPorId = new Map(esq.puestos.map(p => [p.id, p]));
+    const ordenPuesto = (p: Puesto) => {
+        const s = esq.secciones.findIndex(x => x.id === p.seccion_id);
+        return (s < 0 ? 999 : s) * 10000 + p.orden;
+    };
 
-    // 1. Persona, turno y puestos posibles de cada línea
-    const filas = leido.personas.map((linea, i) => {
+    // 1. Persona, turno y puestos de la sección de cada línea
+    const vistos = new Set<number>();
+    const filas: FilaPlan[] = leido.personas.map((linea, i) => {
         const opciones = candidatos(linea.nombre, empleados, plantaTh);
         let empleadoId: number | null;
         if (ajustes.empleado && i in ajustes.empleado) empleadoId = ajustes.empleado[i];
@@ -206,103 +229,135 @@ export function planificar(leido: MensajeLeido, esq: Esquema, empleados: Emplead
             empleadoId = opciones.length === 1 ? opciones[0].id : yaEsta.length === 1 ? yaEsta[0].id : dePlanta.length === 1 ? dePlanta[0].id : null;
         }
         const t = turnoDeHorario(linea, esq.turnos);
-        return { i, linea, opciones, empleadoId, turno: t?.turno ?? null, exacto: t?.exacto ?? false, puestosSugeridos: puestosDeSeccion(linea.seccion, esq) };
-    });
-
-    // 2. Quiénes se mueven: sus celdas actuales quedan libres para los demás
-    const actualDe = (id: number | null) => (id == null ? null : esq.asignaciones.find(a => a.empleado_id === id && a.estado === 'ocupado') || null);
-    // Dos pasadas: en la segunda, quienes quedan igual conservan su celda y no cuentan como libres
-    const pasada = (seMueven: Set<number>, fijas: Set<string>) => {
-    const vistos = new Set<number>();
-    const tomadas = new Set<string>(fijas);
-
-    return filas.map<FilaPlan>(f => {
-        const actual = actualDe(f.empleadoId);
-        const base = { ...f, actual, destino: null, ocupadaPor: null };
-        if (f.empleadoId == null) return { ...base, estado: 'sin_persona' };
-        if (vistos.has(f.empleadoId)) return { ...base, estado: 'repetido' };
-        vistos.add(f.empleadoId);
-        if (!f.turno) return { ...base, estado: 'sin_turno' };
-        const turno = f.turno;
-
-        // Celda libre: vacía, con vacante o de alguien que también se mueve (y que nadie más tomó)
-        const libre = (p: Puesto) => {
-            const k = clave(p.id, turno.id);
-            if (tomadas.has(k)) return false;
-            const a = celdas.get(k);
-            return !a || a.estado !== 'ocupado' || a.empleado_id === f.empleadoId || (a.empleado_id != null && seMueven.has(a.empleado_id));
+        const actual = empleadoId == null ? null : esq.asignaciones.find(a => a.empleado_id === empleadoId && a.estado === 'ocupado') || null;
+        const fila: FilaPlan = {
+            i, linea, opciones, empleadoId, turno: t?.turno ?? null, exacto: t?.exacto ?? false,
+            puestosSugeridos: puestosDeSeccion(linea.seccion, esq).sort((a, b) => ordenPuesto(a) - ordenPuesto(b)),
+            actual, destino: null, estado: 'sin_persona'
         };
-        let puesto: Puesto | null = null;
-        const elegido = ajustes.puesto?.[f.i];
-        if (elegido != null) puesto = puestoPorId.get(elegido) || null;
-        else {
-            const actualPuesto = actual ? puestoPorId.get(actual.puesto_id) || null : null;
-            // Se queda en su puesto si es de su sección (o si la sección no se reconoce); si no, el primer puesto libre de la sección
-            if (actualPuesto && (!f.puestosSugeridos.length || f.puestosSugeridos.some(p => p.id === actualPuesto.id))) puesto = actualPuesto;
-            else puesto = f.puestosSugeridos.find(libre) || f.puestosSugeridos[0] || null;
-        }
-        if (!puesto) return { ...base, estado: 'sin_puesto' };
-        const destino = { puesto, turno };
-        const k = clave(puesto.id, turno.id);
-        if (actual && actual.puesto_id === puesto.id && actual.turno_id === turno.id) { tomadas.add(k); return { ...base, destino, estado: 'sin_cambio' }; }
-        if (!libre(puesto)) {
-            const a = celdas.get(k);
-            return { ...base, destino, ocupadaPor: a && a.estado === 'ocupado' && a.empleado_id !== f.empleadoId && !tomadas.has(k) ? a : null, estado: 'conflicto' };
-        }
-        tomadas.add(k);
-        return { ...base, destino, estado: actual ? 'mover' : 'nuevo' };
+        if (empleadoId == null) return fila;
+        if (vistos.has(empleadoId)) return { ...fila, estado: 'repetido' };
+        vistos.add(empleadoId);
+        if (!fila.turno) return { ...fila, estado: 'sin_turno' };
+        return { ...fila, estado: 'mover' };   // provisional: se define al ubicar
     });
+    const validas = filas.filter(f => f.estado === 'mover');
+    const enMensaje = new Set(validas.map(f => f.empleadoId!));
+
+    // 2. Ubicar: celdas tomadas solo por personas del mensaje (quien está hoy no cuenta)
+    const tomadas = new Set<string>();
+    const nuevasPorSeccion = new Map<string, NuevaFila[]>();
+    const nuevasFilas: NuevaFila[] = [];
+    let idNuevo = -1;
+    const ubicar = (f: FilaPlan, puesto: Puesto, filaNueva = false) => {
+        tomadas.add(clave(puesto.id, f.turno!.id));
+        f.destino = { puesto, turno: f.turno!, filaNueva };
+        f.estado = f.actual && f.actual.puesto_id === puesto.id && f.actual.turno_id === f.turno!.id ? 'sin_cambio' : f.actual ? 'mover' : 'nuevo';
     };
-    const todos = new Set<number>(filas.filter(f => f.empleadoId != null && f.turno).map(f => f.empleadoId!));
-    const primera = pasada(todos, new Set());
-    const quedan = primera.filter(f => f.estado === 'sin_cambio');
-    if (!quedan.length) return primera;
-    const fijas = new Set(quedan.map(f => clave(f.destino!.puesto.id, f.destino!.turno.id)));
-    const quedanIds = new Set(quedan.map(f => f.empleadoId!));
-    return pasada(new Set([...todos].filter(id => !quedanIds.has(id))), fijas);
+    // Fila nueva de la sección con la celda de ese turno libre (una fila nueva sirve para todos los turnos)
+    const filaNuevaPara = (f: FilaPlan): Puesto => {
+        const k = f.puestosSugeridos.map(p => p.id).join(',');
+        const lista = nuevasPorSeccion.get(k) || [];
+        let n = lista.find(x => !tomadas.has(clave(x.id, f.turno!.id)));
+        if (!n) {
+            const base = f.puestosSugeridos[f.puestosSugeridos.length - 1];
+            const nombre = nombresNuevos([...f.puestosSugeridos, ...lista.map(x => ({ ...base, id: x.id, nombre: x.nombre }))], 1)[0];
+            const ordenMax = Math.max(...esq.puestos.filter(p => p.seccion_id === base.seccion_id).map(p => p.orden), ...nuevasFilas.filter(x => x.seccion_id === base.seccion_id).map(x => x.orden), 0);
+            n = { id: idNuevo--, nombre, seccion_id: base.seccion_id, critico: base.critico, cuenta_fte: base.cuenta_fte, orden: ordenMax + 1 };
+            lista.push(n); nuevasPorSeccion.set(k, lista); nuevasFilas.push(n);
+        }
+        return { id: n.id, planta_id: base0(f).planta_id, seccion_id: n.seccion_id, nombre: n.nombre, critico: n.critico, cuenta_fte: n.cuenta_fte, orden: n.orden };
+    };
+    const base0 = (f: FilaPlan) => f.puestosSugeridos[0];
+
+    // 2a. Puesto elegido a mano en la revisión
+    for (const f of validas) {
+        const elegido = ajustes.puesto?.[f.i];
+        if (elegido == null) continue;
+        const p = puestoPorId.get(elegido);
+        if (!p) continue;
+        if (tomadas.has(clave(p.id, f.turno!.id))) { f.destino = { puesto: p, turno: f.turno!, filaNueva: false }; f.estado = 'conflicto'; }
+        else ubicar(f, p);
+    }
+    // 2b. Quien ya está en un puesto de su sección se queda en ese puesto (si la celda de su turno sigue libre)
+    for (const f of validas) {
+        if (f.destino) continue;
+        const p = f.actual ? puestoPorId.get(f.actual.puesto_id) : undefined;
+        if (p && (!f.puestosSugeridos.length || f.puestosSugeridos.some(x => x.id === p.id)) && !tomadas.has(clave(p.id, f.turno!.id))) ubicar(f, p);
+    }
+    // 2c. Los demás: primer puesto libre de su sección (en el orden del esquema); si no hay, fila nueva
+    for (const f of validas) {
+        if (f.destino) continue;
+        if (!f.puestosSugeridos.length) { f.estado = 'sin_puesto'; continue; }
+        const libre = f.puestosSugeridos.find(p => !tomadas.has(clave(p.id, f.turno!.id)));
+        if (libre) ubicar(f, libre);
+        else ubicar(f, filaNuevaPara(f), true);
+    }
+
+    // 3. Salen: personas en las celdas de las secciones y turnos del mensaje (o en las celdas destino) que no aparecen en el mensaje
+    const celdasMensaje = new Set<string>();
+    for (const f of validas) {
+        if (!f.turno) continue;
+        for (const p of f.puestosSugeridos) celdasMensaje.add(clave(p.id, f.turno.id));
+        if (f.destino) celdasMensaje.add(clave(f.destino.puesto.id, f.turno.id));
+    }
+    const salen = esq.asignaciones.filter(a => a.estado === 'ocupado' && a.empleado_id != null && !enMensaje.has(a.empleado_id) && celdasMensaje.has(clave(a.puesto_id, a.turno_id)));
+
+    return { filas, nuevasFilas, salen };
 }
 
 // ---------------------------------------------------------------------------
-// Aplicar
+// Aplicar (nada se borra: lo que cambia queda activo = false)
 // ---------------------------------------------------------------------------
 
-export async function aplicarHorario(plantaId: number, esq: Esquema, filas: FilaPlan[], nombreDe: (id: number | null) => string, email?: string) {
-    const mov = filas.filter(f => (f.estado === 'mover' || f.estado === 'nuevo') && f.destino && f.empleadoId != null);
-    if (!mov.length) return 0;
+export async function aplicarHorario(plantaId: number, esq: Esquema, plan: PlanHorario, omitidas: Set<number>, nombreDe: (id: number | null) => string, email?: string) {
+    const mov = plan.filas.filter(f => (f.estado === 'mover' || f.estado === 'nuevo') && f.destino && f.empleadoId != null && !omitidas.has(f.i));
+    if (!mov.length && !plan.salen.length) return { movidos: 0, salen: 0, filas: 0 };
     const clave = (p: number, t: number) => `${p}-${t}`;
     const celdas = new Map(esq.asignaciones.map(a => [clave(a.puesto_id, a.turno_id), a]));
-    const destinos = new Set(mov.map(f => clave(f.destino!.puesto.id, f.destino!.turno.id)));
     const ahora = new Date().toISOString();
 
-    // Se liberan las celdas de origen y las de destino que tenían una vacante
+    // 1. Filas nuevas que de verdad se usan
+    const usadas = new Set(mov.filter(f => f.destino!.puesto.id < 0).map(f => f.destino!.puesto.id));
+    const idReal = new Map<number, number>();
+    for (const n of plan.nuevasFilas.filter(x => usadas.has(x.id))) {
+        const { data, error } = await supabase.from('esquema_puestos')
+            .insert({ planta_id: plantaId, seccion_id: n.seccion_id, nombre: n.nombre, critico: n.critico, cuenta_fte: n.cuenta_fte, orden: n.orden })
+            .select('id').single();
+        if (error) throw new Error(error.message);
+        idReal.set(n.id, data.id);
+    }
+    const puestoId = (id: number) => (id < 0 ? idReal.get(id)! : id);
+
+    // 2. Se liberan: donde estaban quienes se mueven, quienes salen y las vacantes de las celdas destino
     const quitar = new Set<number>();
-    const vacantesAlOrigen: { puesto_id: number; turno_id: number; estado: string }[] = [];
     for (const f of mov) {
         if (f.actual) quitar.add(f.actual.id);
-        const d = celdas.get(clave(f.destino!.puesto.id, f.destino!.turno.id));
-        if (d && d.estado !== 'ocupado') {
-            quitar.add(d.id);
-            // La vacante pasa a la celda que la persona dejó (si nadie más llega ahí)
-            if (f.actual && !destinos.has(clave(f.actual.puesto_id, f.actual.turno_id))) vacantesAlOrigen.push({ puesto_id: f.actual.puesto_id, turno_id: f.actual.turno_id, estado: d.estado });
-        }
+        const d = f.destino!.puesto.id > 0 ? celdas.get(clave(f.destino!.puesto.id, f.destino!.turno.id)) : undefined;
+        if (d) quitar.add(d.id);
     }
+    for (const a of plan.salen) quitar.add(a.id);
     if (quitar.size) {
         const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: ahora, usuario_email: email || null }).in('id', [...quitar]);
         if (error) throw new Error(error.message);
     }
-    const nuevas = [
-        ...mov.map(f => ({
-            puesto_id: f.destino!.puesto.id, turno_id: f.destino!.turno.id, estado: 'ocupado', empleado_id: f.empleadoId,
+    // 3. Cada persona en su celda nueva (conserva si es nuevo, la novedad y el color)
+    if (mov.length) {
+        const { error } = await supabase.from('esquema_asignaciones').insert(mov.map(f => ({
+            puesto_id: puestoId(f.destino!.puesto.id), turno_id: f.destino!.turno.id, estado: 'ocupado', empleado_id: f.empleadoId,
             nuevo: f.actual?.nuevo ?? false, novedad: f.actual?.novedad ?? null,
             ...(f.actual?.marca ? { marca: f.actual.marca } : {}), usuario_email: email || null
-        })),
-        ...vacantesAlOrigen.map(v => ({ ...v, empleado_id: null, nuevo: false, novedad: null, usuario_email: email || null }))
-    ];
-    const { error } = await supabase.from('esquema_asignaciones').insert(nuevas);
-    if (error) throw new Error(error.message);
+        })));
+        if (error) throw new Error(error.message);
+    }
 
     const turnoNum = (t: Turno) => `T${esq.turnos.findIndex(x => x.id === t.id) + 1}`;
-    const detalle = `Actualizó horario desde WhatsApp (${mov.length}): ` + mov.map(f => `${nombreDe(f.empleadoId)} → ${f.destino!.puesto.nombre} · ${turnoNum(f.destino!.turno)}`).join('; ');
-    await supabase.from('esquema_historial').insert({ planta_id: plantaId, accion: 'pegar_whatsapp', detalle: detalle.slice(0, 4000), usuario_email: email || null });
-    return mov.length;
+    const partes = [
+        `Actualizó horario desde WhatsApp: ${mov.length} cambio(s)`,
+        ...mov.map(f => `${nombreDe(f.empleadoId)} → ${f.destino!.puesto.nombre} · ${turnoNum(f.destino!.turno)}`),
+        ...(idReal.size ? [`Filas nuevas: ${plan.nuevasFilas.filter(x => idReal.has(x.id)).map(x => x.nombre).join(', ')}`] : []),
+        ...(plan.salen.length ? [`Salen del esquema: ${plan.salen.map(a => nombreDe(a.empleado_id)).join(', ')}`] : [])
+    ];
+    await supabase.from('esquema_historial').insert({ planta_id: plantaId, accion: 'pegar_whatsapp', detalle: partes.join('; ').slice(0, 4000), usuario_email: email || null });
+    return { movidos: mov.length, salen: plan.salen.length, filas: idReal.size };
 }
