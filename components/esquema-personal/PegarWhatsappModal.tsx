@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, MessageCircle, X } from 'lucide-react';
 import type { Empleado, Esquema, PlantaEsquema, Turno } from '@/lib/esquema-personal';
-import { Ajustes, FilaPlan, MensajeLeido, aplicarHorario, leerMensaje, planificar, textoHora } from '@/lib/esquema-whatsapp';
+import { Ajustes, FilaPlan, MensajeLeido, PlanHorario, aplicarHorario, leerMensaje, planificar, textoHora } from '@/lib/esquema-whatsapp';
 
 // Pegar el horario que mandan los supervisores por WhatsApp: cada persona pasa al turno de su horario,
 // en el puesto de su sección. Primero se revisa y luego se aplica.
@@ -38,7 +38,8 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
         setLeido(l);
     };
 
-    const filas = useMemo(() => (leido ? planificar(leido, esq, empleados, planta.planta_th, ajustes) : []), [leido, esq, empleados, planta.planta_th, ajustes]);
+    const plan = useMemo<PlanHorario | null>(() => (leido ? planificar(leido, esq, empleados, planta.planta_th, ajustes) : null), [leido, esq, empleados, planta.planta_th, ajustes]);
+    const filas = plan?.filas ?? [];
     const aplicables = filas.filter(f => (f.estado === 'mover' || f.estado === 'nuevo') && !omitidas.has(f.i));
     const turnoNum = (t: Turno | null | undefined) => (t ? `T${esq.turnos.findIndex(x => x.id === t.id) + 1}` : '-');
     const puestoNombre = (id: number) => esq.puestos.find(p => p.id === id)?.nombre || '';
@@ -50,8 +51,9 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
         setAplicando(true);
         setError(null);
         try {
-            const n = await aplicarHorario(planta.id, esq, aplicables, nombreDe, email);
-            onAplicado(`Horario de WhatsApp aplicado: ${n} persona(s) cambiaron de turno o de puesto.`);
+            if (!plan) return;
+            const r = await aplicarHorario(planta.id, esq, plan, omitidas, nombreDe, email);
+            onAplicado(`Horario de WhatsApp aplicado: ${r.movidos} persona(s) reubicadas${r.filas ? `, ${r.filas} fila(s) nueva(s)` : ''}${r.salen ? `, ${r.salen} salen del esquema (quedan en Sin ubicar)` : ''}.`);
         } catch (e) {
             setError((e as Error).message || 'No se pudo aplicar el horario');
         } finally {
@@ -63,7 +65,7 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
         sin_cambio: { t: 'Sin cambio', c: 'text-slate-500 bg-slate-100' },
         mover: { t: 'Se mueve', c: 'text-[#324354] bg-[#324354]/10' },
         nuevo: { t: 'Entra al esquema', c: 'text-emerald-800 bg-emerald-50' },
-        conflicto: { t: 'Celda ocupada', c: 'text-rose-700 bg-rose-50' },
+        conflicto: { t: 'Puesto repetido', c: 'text-rose-700 bg-rose-50' },
         sin_persona: { t: 'Elegir persona', c: 'text-amber-800 bg-amber-50' },
         sin_turno: { t: 'Sin turno', c: 'text-rose-700 bg-rose-50' },
         sin_puesto: { t: 'Elegir puesto', c: 'text-amber-800 bg-amber-50' },
@@ -74,6 +76,8 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
         igual: filas.filter(f => f.estado === 'sin_cambio').length,
         revisar: filas.filter(f => !['mover', 'nuevo', 'sin_cambio', 'repetido'].includes(f.estado) || !f.exacto).length
     };
+    const activos = useMemo(() => empleados.filter(e => e.activo).sort((a, b) => a.nombre.localeCompare(b.nombre)), [empleados]);
+    const etiquetaEmp = (e: Empleado) => `${e.nombre}${e.planta ? ` · ${e.planta}` : ''}`;
     const sel = 'w-full border border-slate-300 rounded-md px-1.5 py-1 text-[12px] font-bold text-[#324354] bg-white outline-none focus:border-[#324354]';
 
     return (
@@ -84,7 +88,7 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                     <div>
                         <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">{planta.codigo} · Pegar horario</span>
                         <h3 className="text-xl font-black text-[#324354] mt-1.5 flex items-center gap-2"><MessageCircle className="w-5 h-5 text-[#59a96a]" /> Horario desde WhatsApp</h3>
-                        <p className="text-[11px] text-slate-500 mt-0.5">Cada persona pasa al turno de su horario (misma duración de jornada y, si hay varios, el que empieza más cerca) y al puesto de su sección.</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5">Cada persona pasa al turno de su horario (misma duración de jornada y, si hay varios, el que empieza más cerca) y a un puesto de su sección; si no alcanzan, se crean filas.</p>
                     </div>
                     <button type="button" onClick={onCerrar} disabled={aplicando} title="Cerrar" className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"><X className="w-5 h-5" /></button>
                 </div>
@@ -108,6 +112,7 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                                 {resumen.revisar > 0 && <span className="px-2 py-1 rounded-md bg-amber-50 text-amber-800 flex items-center gap-1"><AlertTriangle className="w-3.5 h-3.5" /> {resumen.revisar} por revisar</span>}
                                 <button type="button" onClick={() => setLeido(null)} className="ml-auto px-2.5 py-1 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-50">Cambiar el mensaje</button>
                             </div>
+                            <datalist id="wpp-empleados">{activos.map(e => <option key={e.id} value={etiquetaEmp(e)} />)}</datalist>
                             <div className="border border-slate-200 rounded-xl overflow-x-auto">
                                 <table className="w-full text-[12px] min-w-[900px]">
                                     <thead className="bg-[#324354] text-white text-[10px] uppercase tracking-wider">
@@ -142,7 +147,15 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                                                                 <option value="">Elegir… ({f.opciones.length} opciones)</option>
                                                                 {f.opciones.map(e => <option key={e.id} value={e.id}>{e.nombre}{e.planta ? ` · ${e.planta}` : ''}</option>)}
                                                             </select>
-                                                        ) : <span className="text-rose-700 font-bold">No está en Talento Humano</span>}
+                                                        ) : (
+                                                            <>
+                                                                {f.empleadoId != null
+                                                                    ? <span className="block font-semibold text-[#324354]">{empleados.find(e => e.id === f.empleadoId)?.nombre}</span>
+                                                                    : <span className="block text-[10px] text-rose-700 font-bold">No se encontró con ese nombre en Talento Humano</span>}
+                                                                <input list="wpp-empleados" placeholder="Buscar persona…" className={`${sel} mt-1 font-semibold`}
+                                                                    onChange={e => { const v = e.target.value.trim(); const emp = activos.find(x => etiquetaEmp(x) === v); if (emp) cambiar('empleado', f.i, emp.id); else if (!v) cambiar('empleado', f.i, null); }} />
+                                                            </>
+                                                        )}
                                                     </td>
                                                     <td className="px-2 py-1.5 whitespace-nowrap">
                                                         <span className="text-slate-600">{textoHora(f.linea.inicio)} – {textoHora(f.linea.fin)}</span>
@@ -156,6 +169,7 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                                                         {f.empleadoId != null && f.turno && f.estado !== 'repetido' ? (
                                                             <select value={f.destino?.puesto.id ?? ''} onChange={e => cambiar('puesto', f.i, e.target.value ? Number(e.target.value) : null)} className={sel}>
                                                                 {!f.destino && <option value="">Elegir puesto…</option>}
+                                                                {f.destino?.filaNueva && <option value={f.destino.puesto.id}>{f.destino.puesto.nombre} (fila nueva)</option>}
                                                                 {f.puestosSugeridos.length > 0 && (
                                                                     <optgroup label={`Sección «${f.linea.seccion}»`}>
                                                                         {f.puestosSugeridos.map(p => <option key={p.id} value={p.id}>{p.nombre}</option>)}
@@ -170,7 +184,7 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                                                     <td className="px-2 py-1.5">
                                                         <span className={`inline-block px-2 py-0.5 rounded-md text-[10px] font-black ${est.c}`}>{est.t}</span>
                                                         {f.estado === 'conflicto' && (
-                                                            <span className="block text-[10px] text-rose-700 mt-0.5">{f.ocupadaPor ? `Ahí está ${nombreDe(f.ocupadaPor.empleado_id)}: elija otro puesto` : 'Otra persona del mensaje ya va ahí'}</span>
+                                                            <span className="block text-[10px] text-rose-700 mt-0.5">Otra persona del mensaje ya va en ese puesto y turno: elija otro</span>
                                                         )}
                                                         {f.estado === 'repetido' && <span className="block text-[10px] text-slate-500 mt-0.5">Ya aparece antes en el mensaje</span>}
                                                     </td>
@@ -185,7 +199,18 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                                     <b>Líneas que no se pudieron leer</b> (no tienen hora de entrada y de salida): {leido.sinLeer.join(' · ')}
                                 </div>
                             )}
-                            <p className="text-[10px] text-slate-500">Quienes no aparecen en el mensaje se quedan donde están. Si alguien llega a una vacante, la vacante pasa a la celda que esa persona dejó. Nada se borra: queda en el historial.</p>
+                            {plan && plan.nuevasFilas.length > 0 && (
+                                <div className="rounded-xl border border-[#324354]/20 bg-[#324354]/5 px-3 py-2 text-[11px] text-[#324354]">
+                                    <b>Filas nuevas</b> (no alcanzan las celdas de la sección): {plan.nuevasFilas.map(n => `${n.nombre}${n.seccion_id ? ` · ${esq.secciones.find(x => x.id === n.seccion_id)?.nombre || ''}` : ''}`).join(' · ')}
+                                </div>
+                            )}
+                            {plan && plan.salen.length > 0 && (
+                                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] text-rose-900">
+                                    <b>Salen del esquema ({plan.salen.length})</b>: estaban en esas secciones y turnos pero no aparecen en el mensaje; quedan en «Sin ubicar».
+                                    <span className="block mt-0.5 font-semibold">{plan.salen.map(a => `${nombreDe(a.empleado_id)} (${puestoNombre(a.puesto_id)} · ${turnoNum(esq.turnos.find(t => t.id === a.turno_id))})`).join(' · ')}</span>
+                                </div>
+                            )}
+                            <p className="text-[10px] text-slate-500">El mensaje manda: cada sección se vuelve a llenar con las personas del mensaje, sin importar quién esté hoy. Las demás secciones y turnos no cambian. Nada se borra: queda en el historial.</p>
                         </>
                     )}
                     {error && <p className="text-xs font-bold text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 flex items-center gap-1.5"><AlertTriangle className="w-4 h-4 shrink-0" /> {error}</p>}
@@ -196,8 +221,8 @@ export default function PegarWhatsappModal({ planta, esq, empleados, email, nomb
                     {!leido ? (
                         <button type="button" onClick={revisar} disabled={!texto.trim()} className="px-4 py-2 rounded-lg bg-[#324354] text-white text-sm font-black hover:bg-[#254153] disabled:opacity-40">Revisar</button>
                     ) : (
-                        <button type="button" onClick={aplicar} disabled={aplicando || !aplicables.length} className="px-4 py-2 rounded-lg bg-[#324354] text-white text-sm font-black hover:bg-[#254153] disabled:opacity-40 flex items-center gap-1.5">
-                            {aplicando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Aplicar {aplicables.length} cambio(s)
+                        <button type="button" onClick={aplicar} disabled={aplicando || (!aplicables.length && !plan?.salen.length)} className="px-4 py-2 rounded-lg bg-[#324354] text-white text-sm font-black hover:bg-[#254153] disabled:opacity-40 flex items-center gap-1.5">
+                            {aplicando ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />} Aplicar {aplicables.length} cambio(s){plan?.salen.length ? ` y ${plan.salen.length} salida(s)` : ''}
                         </button>
                     )}
                 </div>

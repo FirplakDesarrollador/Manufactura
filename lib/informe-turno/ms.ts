@@ -277,6 +277,12 @@ export async function cargarDatosAutoMs(client: SupabaseClient, fecha: string): 
 // ---------------------------------------------------------------------------
 
 const num = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
+
+// Mesones del día: las mesas de trabajo y las barras también cuentan como mesones (columna Mesones de BD_MS)
+export function totalMesones(m: Pick<ManualMs, 'mesones' | 'mesaTrabajo' | 'barras'>): number | null {
+    const v = [m.mesones, m.mesaTrabajo, m.barras].map(x => num(x ?? ''));
+    return v.every(x => x == null) ? null : v.reduce<number>((t, x) => t + (x ?? 0), 0);
+}
 const miles = (n: number) => n.toLocaleString('es-CO', { maximumFractionDigits: 1 });
 const deProgramado = (v: number | null, programado: number | null) => `${v == null ? '-' : miles(v)}${programado ? ` de ${miles(programado)}` : ''}`;
 const paro = (p: FilaParo) => `-${p.minutos.trim() ? `${p.minutos.trim()} min ` : ''}${p.causa.trim()}`;
@@ -330,7 +336,7 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
 
     l.push('*OTROS:');
     l.push(`*Piezas de reparación: ${valor(m.reparacion)}`, `*Piezas desgelcadas: ${m.desgelcadas.trim() === '' && a ? miles(a.desgelcadas ?? 0) : valor(m.desgelcadas)}`, `*Mesones: ${valor(m.mesones)}`,
-        `*Mesa de trabajo: ${valor(m.mesaTrabajo)}`, `*Barras: ${valor(m.barras)}`, '');
+        `*Mesa de trabajo: ${valor(m.mesaTrabajo)}`, `*Barras: ${valor(m.barras)}`, `*Total mesones: ${totalMesones(m) ?? '-'}`, '');
     l.push(`*Línea: ${valor(m.linea)}`, `*Línea buffer: ${valor(m.lineaBuffer)}`, `*Pulido: ${valor(m.pulido)}`);
 
     return l.join('\n');
@@ -371,7 +377,7 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
         ['Real Acabado', n(m.acabado)],
         ['CALIDAD', a?.calidad == null ? '' : `${Math.round(a.calidad)}%`],
         ['Kg entregados al CEDI', n(m.kilos)],
-        ['Mesones', n(m.mesones)],
+        ['Mesones', totalMesones(m) == null ? '' : String(totalMesones(m))],   // mesones + mesas de trabajo + barras
         ...(m.dotacion ? [['OBJ PHH', String(m.dotacion.objPhh)] as [string, string]] : [])
     ];
 

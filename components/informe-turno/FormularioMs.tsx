@@ -7,7 +7,7 @@ import { supabase } from '@/lib/supabase';
 import AusentismoFila from './AusentismoFila';
 import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
-    CAUSAS_PARO_MS, PROCESOS_PARO_REAL, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
+    CAUSAS_PARO_MS, PROCESOS_PARO_REAL, totalMesones, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
     TOLERANCIA_REFLEJADOS_MIN, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
     manualVacio, tiempoAReportarMs
 } from '@/lib/informe-turno/ms';
@@ -547,6 +547,8 @@ export default function FormularioMs() {
                         {numero('mesaTrabajo', 'Mesa de trabajo')}
                         {numero('barras', 'Barras')}
                     </div>
+                    {/* Las mesas de trabajo y las barras cuentan como mesones */}
+                    {totalMesones(m) != null && <p className="-mt-1 mb-2.5 text-xs font-black text-[#324354]">Total mesones: {totalMesones(m)} <span className="font-semibold text-slate-500">(mesones + mesas de trabajo + barras)</span></p>}
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         {numero('linea', 'Línea')}
                         {numero('lineaBuffer', 'Línea buffer')}
