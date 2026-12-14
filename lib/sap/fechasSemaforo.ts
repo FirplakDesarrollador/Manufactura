@@ -29,7 +29,7 @@ const iso = (raw: unknown): string | null => {
 }
 
 export async function fechasSemaforoPorOf(): Promise<Map<string, FechasSemaforo>> {
-    const apiUrl = process.env.SEMAFORO_API_URL || 'https://bags-julie-vegetarian-ohio.trycloudflare.com/semaforo'
+    const apiUrl = process.env.SEMAFORO_API_URL || 'https://surely-efficient-precisely-nov.trycloudflare.com/semaforo'
     const apiKey = process.env.SEMAFORO_API_KEY || ''
     if (!apiUrl || !apiKey) throw new Error('Falta configurar SEMAFORO_API_URL / SEMAFORO_API_KEY en el servidor.')
 
