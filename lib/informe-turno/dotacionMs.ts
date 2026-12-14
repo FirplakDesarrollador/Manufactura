@@ -1,4 +1,4 @@
-import { cargarEsquemaEnFecha, cargarPlantas, resumenEsquema } from '@/lib/esquema-personal';
+import { cargarEsquemaEnFecha, cargarPlantas, resumenEsquema, type Esquema } from '@/lib/esquema-personal';
 import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
 
 // Personal del Esquema de Personal MS y meta de piezas del día (11/12/2026), igual que la hoja BD_MS del Excel
@@ -63,7 +63,15 @@ export async function cargarDotacionMs(fecha: string): Promise<DotacionMs> {
     const planta = (await cargarPlantas()).find(p => p.codigo.trim().toUpperCase() === 'MS');
     if (!planta) throw new Error('No se encontró la planta MS en el Esquema de Personal');
     const [esq, previo, params] = await Promise.all([cargarEsquemaEnFecha(planta.id, fecha), ultimoDia('MS', fecha).catch(() => null), cargarParametros().catch(() => null)]);
+    const objPhh = previo?.obj_phh != null && Number(previo.obj_phh) > 0 ? Number(previo.obj_phh) : OBJ_PHH_MS;
+    const factorKg = Number(params?.factor_kg_ms) > 0 ? Number(params!.factor_kg_ms) : FACTOR_KG_MS;
     const jornada = jornadaMs(fecha);
+    const { turnos, meta } = dotacionDeEsquema(esq, jornada, objPhh);
+    return { turnos, totalEsquema: resumenEsquema(planta, esq).real, objPhh, meta, factorKg, metaKilos: Math.round(meta * factorKg * 10) / 10, tiempoReal: tiempoRealProduccionMs(jornada), leido: new Date().toISOString() };
+}
+
+// Personas por turno y meta de piezas a partir de un esquema (lo usa también el Esquema de Personal para mostrar la meta en vivo)
+export function dotacionDeEsquema(esq: Esquema, jornada: JornadaMs, objPhh: number): { turnos: TurnoDotacion[]; meta: number } {
     const fte = new Set(esq.puestos.filter(p => p.cuenta_fte).map(p => p.id));
     const turnos: TurnoDotacion[] = esq.turnos.map((t, i) => {
         const ubicados = esq.asignaciones.filter(a => a.turno_id === t.id && a.estado === 'ocupado' && a.empleado_id != null && fte.has(a.puesto_id));
@@ -78,8 +86,5 @@ export async function cargarDotacionMs(fecha: string): Promise<DotacionMs> {
     // Personal con novedades que cuenta FTE: siempre en el T1
     const novFte = esq.novedades.filter(n => n.cuenta_fte).length;
     if (turnos[0] && novFte) { turnos[0].novedadesFte = novFte; turnos[0].personas += novFte; }
-    const objPhh = previo?.obj_phh != null && Number(previo.obj_phh) > 0 ? Number(previo.obj_phh) : OBJ_PHH_MS;
-    const meta = metaDotacion(turnos, objPhh);
-    const factorKg = Number(params?.factor_kg_ms) > 0 ? Number(params!.factor_kg_ms) : FACTOR_KG_MS;
-    return { turnos, totalEsquema: resumenEsquema(planta, esq).real, objPhh, meta, factorKg, metaKilos: Math.round(meta * factorKg * 10) / 10, tiempoReal: tiempoRealProduccionMs(jornada), leido: new Date().toISOString() };
+    return { turnos, meta: metaDotacion(turnos, objPhh) };
 }

@@ -40,7 +40,7 @@ export async function descargarEsquemaExcel({ planta, esq, turnos, grupos, color
     enc.getCell(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
     turnos.forEach((tu, i) => {
         const c = enc.getCell(i + 2);
-        const n = esq.asignaciones.filter(a => a.turno_id === tu.id && a.estado === 'ocupado').length;
+        const n = esq.asignaciones.filter(a => a.turno_id === tu.id && a.estado === 'ocupado' && a.empleado_id != null && esq.puestos.some(p => p.id === a.puesto_id && p.cuenta_fte)).length;
         const nov = esq.turnos.indexOf(tu) === 0 ? esq.novedades.filter(x => x.cuenta_fte).length : 0;
         c.value = `TURNO ${esq.turnos.indexOf(tu) + 1} · ${n}${nov ? ` + ${nov} nov.` : ''}${tu.horario ? `\n${tu.horario}` : ''}`;
         c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: argb(colorDe(tu).base) } };
