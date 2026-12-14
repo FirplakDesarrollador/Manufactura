@@ -1,8 +1,9 @@
 import type { DatosAutoMs, ManualMs } from '@/lib/informe-turno/ms'
-import { PROCESOS_PARO_REAL, esAlimentacionOAlistamiento, personasAusentes } from '@/lib/informe-turno/ms'
+import { PROCESOS_PARO_REAL, esAlimentacionOAlistamiento, personasAusentes, totalMesones } from '@/lib/informe-turno/ms'
 import { jornadaMs } from '@/lib/informe-turno/dotacionMs'
 import type { DiaPlanta, Paro } from './calculo'
-import { cargarParametros, diaRegistrado, guardarDia, ultimoDia } from './datos'
+import { cargarParametros, catalogoParos, diaRegistrado, guardarDia, ultimoDia } from './datos'
+import { crearClasificador } from './clasificarParo'
 
 // Informe de Turno MS → Productividad (prod_dia_planta y prod_paros), como antes se llenaban BD_MS y BD_PAROS del Excel.
 // Lo que el informe no trae (horarios, mano de obra teórica por turno, objetivo PHH) se toma del día ya registrado
@@ -12,7 +13,7 @@ const num = (s: string | undefined) => { const v = Number(String(s ?? '').trim()
 const SE_ARRASTRAN = ['hora_inicio_produccion', 'hora_fin_produccion', 'tiempo_alimentacion', 'tiempo_no_producion', 'mo_teorica_ms_t1', 'mo_teorica_ms_t2', 'mo_teorica_ms_t3', 'tiempo_t1', 'tiempo_t2', 'tiempo_t3']
 
 export async function registrarProductividadDesdeInformeMs(fecha: string, m: ManualMs, a: DatosAutoMs | null, email: string | null) {
-    const [params, reg, ult] = await Promise.all([cargarParametros(), diaRegistrado('MS', fecha), ultimoDia('MS', fecha)])
+    const [params, reg, ult, historico] = await Promise.all([cargarParametros(), diaRegistrado('MS', fecha), ultimoDia('MS', fecha), catalogoParos('MS').catch(() => [] as Paro[])])
     const base = reg.dia || ult
     if (!base) throw new Error('No hay días anteriores de MS en productividad para tomar horarios y mano de obra teórica.')
     const detBase = (base.detalle || {}) as Record<string, unknown>
@@ -27,7 +28,7 @@ export async function registrarProductividadDesdeInformeMs(fecha: string, m: Man
         ausentismo_general: personasAusentes(m),
         real_pintura_linea_1: a?.pintura.l1 ?? null, real_pintura_linea_2: a?.pintura.l2 ?? null, real_pintura_linea_3: a?.pintura.l3 ?? null,
         real_pintura: a?.pintura.total ?? null, real_vaciado: a?.vaciado.total ?? null,
-        adm: num(m.adm), cnc_pulido: num(m.cnc), mesones: num(m.mesones),
+        adm: num(m.adm), cnc_pulido: num(m.cnc), mesones: totalMesones(m), mesones_solo: num(m.mesones), mesa_trabajo: num(m.mesaTrabajo), barras: num(m.barras),   // mesones = mesones + mesas de trabajo + barras
         calidad: a?.calidad == null ? null : a.calidad / 100,
     })
     // Tiempo real de producción: (fin − inicio) − alimentación − no producción, igual que la hoja BD_MS
@@ -45,12 +46,14 @@ export async function registrarProductividadDesdeInformeMs(fecha: string, m: Man
 
     // Paros: los reflejados (con su familia) cuentan en las pérdidas; los reales de pintura y vaciado quedan como registro
     const conCausa = (l: { minutos: string; causa: string; familia?: string }[]) => l.filter(p => p.causa.trim() && (num(p.minutos) ?? 0) > 0)
+    // Proceso, familia, modo, equipo, área y responsable: con el histórico de MS, como se llenaba BD_PAROS (lo del informe manda)
+    const clasificar = crearClasificador(historico)
     const paros: Paro[] = [
         ...PROCESOS_PARO_REAL.flatMap(({ lista, proceso }) => conCausa(m[lista] || []).filter(p => !esAlimentacionOAlistamiento(p.causa)).map(p => ({ proceso, tipo: 'REAL', p }))),
         ...conCausa(m.reflejados).map(p => ({ proceso: '', tipo: 'REFLEJADO', p })),
     ].map(({ proceso, tipo, p }) => ({
         fecha, planta: 'MS', proceso: proceso || null, familia: (p as { familia?: string }).familia || null, modo_perdida: null, equipo: null,
         descripcion: p.causa.trim().toUpperCase(), minutos: num(p.minutos) ?? 0, tipo, area_responsable: null, responsable: null,
-    }))
+    } as Paro)).map(p => ({ ...p, ...clasificar('MS', p.descripcion || '', p) }))
     return guardarDia(dia, paros, params, 'informe_turno', email)
 }
