@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-    AlertTriangle, ChevronDown, ClipboardPaste, Download, History, Loader2, Pencil, Plus, Printer,
+    AlertCircle, AlertTriangle, ChevronDown, ClipboardPaste, Download, History, Loader2, Pencil, Plus, Printer,
     Maximize2, RefreshCw, Search, Star, Trash2, UserPlus, Users, ZoomIn, ZoomOut
 } from 'lucide-react';
 import EditorCelda, { BuscadorPersona } from './EditorCelda';
@@ -11,6 +11,8 @@ import PegarExcelModal from './PegarExcelModal';
 import PegarWhatsappModal from './PegarWhatsappModal';
 import EditarEstructuraModal, { type ValoresEstructura } from './EditarEstructuraModal';
 import { descargarEsquemaExcel } from './descargarExcel';
+import { dotacionDeEsquema, FACTOR_KG_MS, JORNADA_MS_SEMANA, OBJ_PHH_MS } from '@/lib/informe-turno/dotacionMs';
+import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
 import {
     Asignacion, ContenidoCelda, Empleado, Esquema, Novedad, PlantaEsquema, Puesto, Seccion, Turno,
     cargarEmpleadosPorId, cargarEsquema, crearEstructura, editarEstructura, guardarCelda, guardarNovedad, intercambiarOrden,
@@ -53,14 +55,17 @@ function BotonIcono({ titulo, onClick, children, peligro = false, disabled = fal
 }
 
 // Indicador en una línea: etiqueta, valor y detalle
-function Dato({ t, v, sub, tono = 'normal' }: { t: string; v: React.ReactNode; sub?: string; tono?: 'normal' | 'malo' | 'bueno' }) {
-    const color = tono === 'malo' ? 'text-[#d14747]' : tono === 'bueno' ? 'text-emerald-700' : 'text-[#324354]';
+function Dato({ t, v, sub, tono = 'normal', onClick, activo, titulo }: { t: string; v: React.ReactNode; sub?: string; tono?: 'normal' | 'malo' | 'bueno' | 'repetido'; onClick?: () => void; activo?: boolean; titulo?: string }) {
+    const color = tono === 'malo' ? 'text-[#d14747]' : tono === 'bueno' ? 'text-emerald-700' : tono === 'repetido' ? 'text-blue-700' : 'text-[#324354]';
+    const Caja = onClick ? 'button' : 'div';
     return (
-        <div className="flex items-baseline gap-1.5 bg-[#F6F3EE] rounded-lg px-2.5 py-1">
+        <Caja type={onClick ? 'button' : undefined} onClick={onClick} title={titulo}
+            className={`flex items-baseline gap-1.5 rounded-lg px-2.5 py-1 ${tono === 'repetido' ? 'bg-blue-50 border border-blue-300' : 'bg-[#F6F3EE]'} ${activo ? 'ring-2 ring-blue-500' : ''} ${onClick ? 'hover:brightness-95' : ''}`}>
+            {tono === 'repetido' && <AlertCircle className="w-3.5 h-3.5 text-blue-700 self-center" />}
             <span className="text-[10px] font-black uppercase text-slate-500 whitespace-nowrap">{t}</span>
             <span className={`text-base font-black leading-none ${color}`}>{v}</span>
             {sub && <span className="text-[10px] text-slate-500 whitespace-nowrap">{sub}</span>}
-        </div>
+        </Caja>
     );
 }
 
@@ -105,6 +110,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     const [guardando, setGuardando] = useState(false);
     const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
     const [buscar, setBuscar] = useState('');
+    const [soloRepetidos, setSoloRepetidos] = useState(false);
     const [arrastre, setArrastre] = useState<Arrastre | null>(null);
     const [sobre, setSobre] = useState<string | null>(null);
     // Ubicar con clic: se toca la persona (Sin ubicar o Novedades) y luego la celda donde va
@@ -210,13 +216,21 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
 
     // Personas del esquema que no están en la lista de activos: se leen de TH por id (retiradas o inexistentes)
     const [otros, setOtros] = useState<Empleado[]>([]);
+    const [buscadosEnTh, setBuscadosEnTh] = useState<Set<number> | null>(null);   // ids ya consultados en TH (null = aún no se sabe)
     useEffect(() => {
         if (!esq || !empleados.length) return;
         const ids = [...new Set([...esq.asignaciones.map(a => a.empleado_id), ...esq.novedades.map(n => n.empleado_id)])]
             .filter((id): id is number => id != null && !activosTh.has(id));
-        cargarEmpleadosPorId(ids).then(setOtros).catch(() => setOtros([]));
+        cargarEmpleadosPorId(ids).then(l => { setOtros(l); setBuscadosEnTh(new Set(ids)); }).catch(() => { setOtros([]); setBuscadosEnTh(null); });
     }, [esq, empleados.length, activosTh]);
     const personas = useMemo(() => new Map([...otros, ...empleados].map(e => [e.id, e])), [otros, empleados]);
+    // Ids que no existen en TH (ni activos ni retirados): no se muestran ni cuentan; la celda queda libre
+    const noExisteEnTh = useCallback((id: number | null | undefined) => id != null && !!buscadosEnTh?.has(id) && !personas.has(id), [buscadosEnTh, personas]);
+    const esqCuenta = useMemo(() => (esq ? {
+        ...esq,
+        asignaciones: esq.asignaciones.filter(a => !(a.estado === 'ocupado' && noExisteEnTh(a.empleado_id))),
+        novedades: esq.novedades.filter(n => !noExisteEnTh(n.empleado_id))
+    } : null), [esq, noExisteEnTh]);
     const nombreDe = useCallback((id: number | null) => (id == null ? '' : personas.get(id)?.nombre || (empleados.length ? `Id TH ${id}` : 'Cargando…')), [personas, empleados.length]);
     const motivoFuera = useCallback((id: number) => (personas.get(id) ? 'Retirado / inactivo en TH' : 'No existe en TH'), [personas]);
     // Personal de la planta según Talento Humano (planta_th admite varias, separadas por coma)
@@ -228,16 +242,68 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         if (!esq || !empleados.length) return [];
         const l: { nombre: string; donde: string }[] = [];
         esq.asignaciones.forEach(a => {
-            if (a.estado !== 'ocupado' || a.empleado_id == null || activosTh.has(a.empleado_id)) return;
+            if (a.estado !== 'ocupado' || a.empleado_id == null || activosTh.has(a.empleado_id) || noExisteEnTh(a.empleado_id)) return;
             l.push({ nombre: nombreDe(a.empleado_id), donde: `${puestoPorId.get(a.puesto_id)?.nombre} · ${turnoPorId.get(a.turno_id)?.nombre} · ${motivoFuera(a.empleado_id)}` });
         });
-        esq.novedades.forEach(n => { if (!activosTh.has(n.empleado_id)) l.push({ nombre: nombreDe(n.empleado_id), donde: `Novedades · ${motivoFuera(n.empleado_id)}` }); });
+        esq.novedades.forEach(n => { if (!activosTh.has(n.empleado_id) && !noExisteEnTh(n.empleado_id)) l.push({ nombre: nombreDe(n.empleado_id), donde: `Novedades · ${motivoFuera(n.empleado_id)}` }); });
         return l;
-    }, [esq, empleados.length, activosTh, puestoPorId, turnoPorId, nombreDe, motivoFuera]);
+    }, [esq, empleados.length, activosTh, puestoPorId, turnoPorId, nombreDe, motivoFuera, noExisteEnTh]);
 
-    const resumen = esq ? resumenEsquema(planta, esq) : null;
+    const resumen = esqCuenta ? resumenEsquema(planta, esqCuenta) : null;
+
+    // Meta de producción del día según el personal (solo MS): mismo cálculo del Informe de Turno MS
+    const PZ_PERSONA_FV = 1.4;
+    const esMs = planta.codigo.trim().toUpperCase() === 'MS';
+    const [paramsMs, setParamsMs] = useState<{ objPhh: number; factorKg: number } | null>(null);
+    useEffect(() => {
+        if (!esMs) return;
+        let vivo = true;
+        Promise.all([ultimoDia('MS', new Date().toLocaleDateString('en-CA')).catch(() => null), cargarParametros().catch(() => null)]).then(([previo, params]) => {
+            if (!vivo) return;
+            setParamsMs({
+                objPhh: previo?.obj_phh != null && Number(previo.obj_phh) > 0 ? Number(previo.obj_phh) : OBJ_PHH_MS,
+                factorKg: Number(params?.factor_kg_ms) > 0 ? Number(params!.factor_kg_ms) : FACTOR_KG_MS
+            });
+        });
+        return () => { vivo = false; };
+    }, [esMs]);
+    const metaMs = useMemo(() => {
+        if (!esMs || !esq) return null;
+        const { objPhh, factorKg } = paramsMs || { objPhh: OBJ_PHH_MS, factorKg: FACTOR_KG_MS };
+        const { turnos, meta } = dotacionDeEsquema(esqCuenta || esq, JORNADA_MS_SEMANA, objPhh);
+        const detalle = turnos.map((t, i) => `T${i + 1}: ${t.personas} personas × ${Math.round(t.minutos / 6) / 10} h`).join(' · ');
+        return { meta, kilos: Math.round(meta * factorKg * 10) / 10, objPhh, factorKg, detalle };
+    }, [esMs, esq, esqCuenta, paramsMs]);
+    // FV: meta de piezas del día = personas del esquema (Real, sin supervisor) × 1,4
+    const esFv = planta.codigo.trim().toUpperCase() === 'FV';
+    const metaFv = esFv && resumen ? Math.round(resumen.real * PZ_PERSONA_FV) : null;
     const q = sinTildes(buscar.trim());
     const resaltada = (a?: Asignacion) => !!q && a?.empleado_id != null && sinTildes(nombreDe(a.empleado_id)).includes(q);
+
+    // Personas repetidas: una persona solo puede estar en una celda del esquema (o en Novedades)
+    const repetidos = useMemo(() => {
+        const veces = new Map<number, string[]>();
+        if (!esq) return veces;
+        const sumar = (id: number, donde: string) => veces.set(id, [...(veces.get(id) || []), donde]);
+        (esqCuenta || esq).asignaciones.forEach(a => {
+            if (a.estado !== 'ocupado' || a.empleado_id == null) return;
+            sumar(a.empleado_id, `${puestoPorId.get(a.puesto_id)?.nombre ?? 'Puesto'} · ${turnoPorId.get(a.turno_id)?.nombre ?? 'Turno'}`);
+        });
+        (esqCuenta || esq).novedades.forEach(n => sumar(n.empleado_id, 'Novedades'));
+        [...veces.keys()].forEach(id => { if ((veces.get(id) || []).length < 2) veces.delete(id); });
+        return veces;
+    }, [esq, esqCuenta, puestoPorId, turnoPorId]);
+    const esRepetida = (a?: Asignacion) => a?.estado === 'ocupado' && a.empleado_id != null && repetidos.has(a.empleado_id);
+    const verRepetidos = soloRepetidos && repetidos.size > 0;
+
+    // Búsqueda por persona, puesto o sección: solo quedan las filas que coinciden
+    const filaVisible = (p: Puesto, seccion: Seccion | null) => {
+        const celdasFila = esq ? esq.turnos.map(t => celdas.get(clave(p.id, t.id))) : [];
+        if (verRepetidos && !celdasFila.some(esRepetida)) return false;
+        if (!q) return true;
+        if (sinTildes(p.nombre).includes(q) || (seccion && sinTildes(seccion.nombre).includes(q))) return true;
+        return celdasFila.some(resaltada);
+    };
 
     // Secciones con sus puestos (los puestos sin sección van al final)
     const grupos = useMemo(() => {
@@ -279,7 +345,14 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         if (!celdaAbierta) return;
         if (c?.estado === 'ocupado' && c.empleado && !(await traerDeOtraPlanta(c.empleado.id, c.empleado.nombre))) return;
         const actual = celdas.get(clave(celdaAbierta.puesto.id, celdaAbierta.turno.id)) || null;
-        const ok = await hacer(() => guardarCelda(planta.id, celdaAbierta.puesto, celdaAbierta.turno, actual, c, email, nombreDe(actual?.empleado_id ?? null)));
+        // Sin repetidos: si la persona ya está en otra celda de la planta, se mueve (su celda anterior queda vacía)
+        const per = c?.estado === 'ocupado' ? c.empleado : null;
+        const anterior = per ? esq?.asignaciones.find(a => a.empleado_id === per.id && a.estado === 'ocupado' && a.id !== actual?.id) : undefined;
+        const pAnt = anterior && puestoPorId.get(anterior.puesto_id), tAnt = anterior && turnoPorId.get(anterior.turno_id);
+        const ok = await hacer(async () => {
+            if (per && anterior && pAnt && tAnt) await guardarCelda(planta.id, pAnt, tAnt, anterior, null, email, per.nombre);
+            await guardarCelda(planta.id, celdaAbierta.puesto, celdaAbierta.turno, actual, c, email, nombreDe(actual?.empleado_id ?? null));
+        }, per && anterior && pAnt && tAnt ? `${per.nombre} pasó de ${pAnt.nombre} · ${tAnt.nombre} a ${celdaAbierta.puesto.nombre} · ${celdaAbierta.turno.nombre}.` : undefined);
         if (ok) setCeldaAbierta(null);
     };
 
@@ -437,20 +510,24 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     // Al imprimir solo salen los puestos con personal en los turnos que se ven
     const conPersonal = (p: Puesto) => visibles.some(t => celdas.get(clave(p.id, t.id))?.estado === 'ocupado');
     const colorDe = (t: Turno) => colorTurno(esq.turnos.findIndex(x => x.id === t.id));
-    const conteoTurno = (t: Turno) => esq.asignaciones.filter(a => a.turno_id === t.id && a.estado === 'ocupado').length;
+    // Solo suman los puestos que cuentan al personal (FTE): el supervisor y los puestos 'no FTE' no entran en el conteo
+    const puestosFte = new Set(esq.puestos.filter(p => p.cuenta_fte).map(p => p.id));
+    const conteoTurno = (t: Turno) => (esqCuenta || esq).asignaciones.filter(a => a.turno_id === t.id && a.estado === 'ocupado' && a.empleado_id != null && puestosFte.has(a.puesto_id)).length;
 
     // Celda como en el Excel: una línea, con relleno según el estado
     const celda = (puesto: Puesto, turno: Turno) => {
         const k = clave(puesto.id, turno.id);
         const a = celdas.get(k);
-        const arrastrable = editor && !estructura && !!a;
+        const sinTh = a?.estado === 'ocupado' && noExisteEnTh(a.empleado_id);
+        const arrastrable = editor && !estructura && !!a && !sinTh;
         // Recuadros sin relleno ni convenciones de color: solo se resalta el que se está editando
         const editando = menu?.puesto.id === puesto.id && menu?.turno.id === turno.id;
-        const fuera = a?.estado === 'ocupado' && a.empleado_id != null && fueraDeTh(a.empleado_id);
-        const nombre = a?.estado === 'ocupado' ? nombreDe(a.empleado_id) : '';
-        const titulo = [nombre, a?.nuevo && 'Nuevo', a?.novedad && `Novedad: ${a.novedad}`, fuera && a?.empleado_id != null && motivoFuera(a.empleado_id)].filter(Boolean).join(' · ');
+        const fuera = !sinTh && a?.estado === 'ocupado' && a.empleado_id != null && fueraDeTh(a.empleado_id);
+        const nombre = a?.estado === 'ocupado' && !sinTh ? nombreDe(a.empleado_id) : '';
+        const repetida = esRepetida(a);
+        const titulo = [nombre, repetida && a?.empleado_id != null && `Repetido: está en ${(repetidos.get(a.empleado_id) || []).join(' y ')}`, a?.nuevo && 'Nuevo', a?.novedad && `Novedad: ${a.novedad}`, fuera && a?.empleado_id != null && motivoFuera(a.empleado_id)].filter(Boolean).join(' · ');
         return (
-            <td key={turno.id} className="p-0 border-b border-r" style={{ background: editando ? '#E4EAF1' : (a?.estado === 'ocupado' && a.marca ? MARCAS.find(m => m.id === a.marca)?.color : undefined) || '#FFFFFF', borderColor: colorDe(turno).base }}>
+            <td key={turno.id} className="p-0 border-b border-r" style={{ background: editando ? '#E4EAF1' : repetida ? '#DBEAFE' : (a?.estado === 'ocupado' && !sinTh && a.marca ? MARCAS.find(m => m.id === a.marca)?.color : undefined) || '#FFFFFF', borderColor: colorDe(turno).base }}>
                 <div
                     draggable={arrastrable}
                     onDragStart={() => a && setArrastre({ tipo: 'celda', a })}
@@ -467,12 +544,13 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     className={`group h-8 px-2 flex items-center gap-1 text-[14px] leading-none whitespace-nowrap overflow-hidden
                         ${editor && !estructura ? 'cursor-pointer hover:bg-[#F2F5F8] hover:outline hover:outline-1 hover:outline-[#324354] hover:-outline-offset-1' : ''}
                         ${editando ? 'outline outline-2 outline-[#324354] -outline-offset-2' : ''}
-                        ${sobre === k ? 'outline outline-2 outline-sky-500 -outline-offset-2' : ''} ${resaltada(a) ? 'outline outline-2 outline-[#324354] -outline-offset-2' : ''}`}>
-                    {!a ? (editor && !estructura && <Plus className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 print:hidden" />)
+                        ${sobre === k ? 'outline outline-2 outline-sky-500 -outline-offset-2' : ''} ${resaltada(a) ? 'outline outline-2 outline-[#324354] -outline-offset-2' : ''} ${repetida && !editando && sobre !== k && !resaltada(a) ? 'outline outline-2 outline-blue-500 -outline-offset-2' : ''}`}>
+                    {!a || sinTh ? (editor && !estructura && <Plus className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 print:hidden" />)
                         : a.estado === 'vacante' ? <span className="w-full text-center font-black text-[#324354] text-[12px] uppercase">Vacante</span>
                         : a.estado === 'vacante_no_activa' ? <span className="w-full text-center font-bold text-slate-500 text-[12px]">Vacante no activa</span>
                         : <>
-                            <span className={`truncate font-semibold ${fuera ? 'text-rose-700 line-through' : 'text-[#324354]'}`}>{nombre}</span>
+                            {repetida && <AlertCircle className="w-4 h-4 text-blue-700 shrink-0" aria-label="Persona repetida" />}
+                            <span className={`truncate font-semibold ${fuera ? 'text-rose-700 line-through' : repetida ? 'text-blue-800' : 'text-[#324354]'}`}>{nombre}</span>
                         </>}
                 </div>
             </td>
@@ -491,7 +569,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         <div className="flex flex-wrap items-center gap-2 print:hidden">
                             <div className="relative">
                                 <Search className="w-4 h-4 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
-                                <input value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Buscar persona…" className="border border-slate-300 rounded-lg pl-7 pr-2 py-1.5 text-sm w-44 outline-none focus:border-[#324354]" />
+                                <input value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Buscar persona o puesto…" title="Escriba un nombre, un puesto (ej. acabado) o una sección" className="border border-slate-300 rounded-lg pl-7 pr-2 py-1.5 text-sm w-52 outline-none focus:border-[#324354]" />
                             </div>
                             {esq.turnos.length > 1 && !estructura && (
                                 <div className="flex items-center rounded-lg border border-slate-300 overflow-hidden text-xs font-black" title="Ver todos los turnos o uno solo (para imprimir o compartir)">
@@ -514,7 +592,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                             <button type="button" disabled={descargando} title="Descargar el esquema en Excel"
                                 onClick={async () => {
                                     setDescargando(true);
-                                    try { await descargarEsquemaExcel({ planta, esq, turnos: visibles, grupos, colorDe, nombreDe }); }
+                                    try { await descargarEsquemaExcel({ planta, esq: esqCuenta || esq, turnos: visibles, grupos, colorDe, nombreDe }); }
                                     catch (e: any) { setAviso({ ok: false, texto: `No se pudo descargar el Excel: ${e?.message || e}` }); }
                                     finally { setDescargando(false); }
                                 }}
@@ -556,10 +634,22 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         </div>
                     ) : (
                         <div className="flex flex-wrap gap-1.5 print:justify-center">
+                            {metaFv != null && resumen && (
+                                <Dato t="Meta día" v={`${metaFv.toLocaleString('es-CO')} pz`}
+                                    titulo={`Meta de piezas del día = personas del esquema × ${PZ_PERSONA_FV.toLocaleString('es-CO')}\n${resumen.real} personas × ${PZ_PERSONA_FV.toLocaleString('es-CO')} = ${(resumen.real * PZ_PERSONA_FV).toLocaleString('es-CO', { maximumFractionDigits: 1 })}\nNo cuenta el supervisor ni los puestos que no suman al personal.`} />
+                            )}
+                            {metaMs && (
+                                <Dato t="Meta día" v={`${metaMs.meta.toLocaleString('es-CO')} pz`} sub={`${metaMs.kilos.toLocaleString('es-CO')} kg`}
+                                    titulo={`Meta de lunes a viernes con el personal del esquema (igual que el Informe de Turno):\nOBJ PHH ${metaMs.objPhh} × Σ personas × horas del turno\n${metaMs.detalle}\nKilos = piezas × ${metaMs.factorKg}\nNo cuentan los nuevos ni quienes tienen novedad en su celda.`} />
+                            )}
                             <Dato t="Real" v={resumen.real} sub={`${resumen.enEsquema} + ${resumen.conNovedad} nov.`} />
                             <Dato t="Vacantes" v={resumen.vacantes} tono={resumen.vacantes ? 'malo' : 'normal'} />
                             <Dato t="Nuevos" v={resumen.nuevos} />
                             <Dato t="Críticos sin cubrir" v={resumen.criticosSinCubrir} tono={resumen.criticosSinCubrir ? 'malo' : 'normal'} />
+                            {repetidos.size > 0 && (
+                                <Dato t="Repetidos" v={repetidos.size} tono="repetido" activo={verRepetidos} titulo="Personas que están en más de una celda o también en Novedades"
+                                    sub={verRepetidos ? 'ver todo' : 'ver solo repetidos'} onClick={() => setSoloRepetidos(v => !v)} />
+                            )}
                         </div>
                     )}
                 </div>
@@ -593,7 +683,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                             </tr>
                         </thead>
                         <tbody>
-                            {grupos.map(({ seccion, puestos }, gi) => (
+                            {grupos.map(({ seccion, puestos: todos }, gi) => { const puestos = estructura ? todos : todos.filter(p => filaVisible(p, seccion)); return (!puestos.length ? null :
                                 <React.Fragment key={seccion?.id ?? 'sin'}>
                                     <tr className={puestos.some(conPersonal) ? '' : 'print:hidden'}>
                                         <td colSpan={visibles.length + 1} className="px-2 py-0.5 bg-[#e2ded5] text-[#324354]">
@@ -611,7 +701,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                             </div>
                                         </td>
                                     </tr>
-                                    {puestos.map((p, pi) => (
+                                    {puestos.map(p => { const pi = todos.indexOf(p); return (
                                         <tr key={p.id} className={`group/fila ${conPersonal(p) ? '' : 'print:hidden'}`}>
                                             <td className="border-b border-r border-[#e2ded5] sticky left-0 bg-white z-[1] align-middle px-2 p-0">
                                                 <span className="h-8 flex items-center gap-1 text-[13px] font-bold text-slate-700 uppercase whitespace-nowrap overflow-hidden" title={p.nombre}>
@@ -631,9 +721,12 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                                             </td>
                                             {visibles.map(t => celda(p, t))}
                                         </tr>
-                                    ))}
+                                    ); })}
                                 </React.Fragment>
-                            ))}
+                            ); })}
+                            {!estructura && (q || verRepetidos) && !grupos.some(g => g.puestos.some(p => filaVisible(p, g.seccion))) && (
+                                <tr><td colSpan={visibles.length + 1} className="px-3 py-6 text-center text-sm text-slate-400">Ningún puesto ni persona coincide con “{buscar.trim()}”.</td></tr>
+                            )}
                             {!esq.puestos.length && !estructura && (
                                 <tr><td colSpan={visibles.length + 1} className="px-3 py-8 text-center text-sm text-slate-400">Esta planta aún no tiene puestos. {editor ? 'Use “Editar estructura” para crear secciones, turnos y puestos.' : ''}</td></tr>
                             )}
@@ -657,7 +750,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                 <div className="bg-white rounded-2xl border border-[#e2ded5] p-3">
                     <div className="flex items-center justify-between gap-2">
                         <button type="button" onClick={() => setVerNovedades(v => !v)} className="flex items-center gap-1 text-xs font-black text-[#324354] uppercase tracking-wider hover:underline">
-                            <ChevronDown className={`w-4 h-4 transition-transform ${verNovedades ? '' : '-rotate-90'}`} /> Personal con novedades ({esq.novedades.length})
+                            <ChevronDown className={`w-4 h-4 transition-transform ${verNovedades ? '' : '-rotate-90'}`} /> Personal con novedades ({(esqCuenta || esq).novedades.length})
                         </button>
                         {verNovedades && editor && !nuevaNovedad && <button type="button" onClick={() => setNuevaNovedad(true)} className="text-[11px] font-black text-[#324354] hover:underline flex items-center gap-0.5 print:hidden"><Plus className="w-3.5 h-3.5" /> Agregar</button>}
                     </div>
@@ -672,7 +765,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         </div>
                     )}
                     {verNovedades && <div className="divide-y divide-slate-100 mt-1">
-                        {esq.novedades.map(n => <FilaNovedad key={n.id} n={n} nombre={nombreDe(n.empleado_id)} editor={editor} fuera={fueraDeTh(n.empleado_id)}
+                        {(esqCuenta || esq).novedades.map(n => <FilaNovedad key={n.id} n={n} nombre={nombreDe(n.empleado_id)} editor={editor} fuera={fueraDeTh(n.empleado_id)}
                             elegida={porUbicar?.novedad?.id === n.id}
                             onUbicar={() => { const e = personas.get(n.empleado_id) || { id: n.empleado_id, nombre: nombreDe(n.empleado_id), cargo: null, planta: null, activo: true }; setPorUbicar(p => (p?.novedad?.id === n.id ? null : { e, novedad: n })); }}
                             onArrastrar={() => { const e = personas.get(n.empleado_id) || { id: n.empleado_id, nombre: nombreDe(n.empleado_id), cargo: null, planta: null, activo: true }; setArrastre({ tipo: 'empleado', e, novedad: n }); }}

@@ -288,7 +288,10 @@ export async function GET() {
                     modificado_por: 'Sistema SAP'
                 };
             });
-        } else {
+        } else if (process.env.MS_RESPALDO_LISTA_GENERAL === '1') {
+            // La lista general trae las órdenes de TODAS las plantas (muebles, espejos, herrajes, fibra…) y el filtro por
+            // prefijo no alcanza: si la consulta de Mármol (SAP ordenes_marmol_sl136 o el túnel de Sistemas) no responde,
+            // NO se usa salvo que se active a propósito. Así el Control de Piso MS no se llena con órdenes de otras plantas.
             msUpsertBatch = mappedRows
                 .filter(r => !isNonMarmolSku(r.producto_sku, r.producto_descripcion) && !esRtm(r.producto_sku))
                 .map(r => {
@@ -313,6 +316,8 @@ export async function GET() {
                         modificado_por: 'Sistema SAP'
                     };
                 });
+        } else {
+            console.warn('[ordenes-liberadas] La consulta de órdenes de Mármol no respondió: no se actualiza ordenes_fabricacion (MS) en esta corrida.');
         }
 
         // Sincronizar catálogo de productos en 'productos' para asegurar que el join en query_ordenes_fabricacion siempre funcione
