@@ -103,7 +103,7 @@ export default function SupervisoresDashboard() {
     const aniosDisponibles = Array.from({ length: Number(mesHoy.slice(0, 4)) - PRIMER_ANIO + 1 }, (_, i) => String(PRIMER_ANIO + i)).reverse();
     const planta = (p: Persona) => {
         const x = plantasDe(config.asignaciones, p.id, periodo[periodo.length - 1]) ?? plantasDe(config.asignaciones, p.id, [...meses].reverse().find(m => ev.evaluada(p, m)) || '');
-        return !x ? '' : x.length > 1 ? 'Todas las plantas' : NOMBRE_PLANTA_VAR[x[0] as PlantaVar] ?? x[0];
+        return !x ? '' : x.length > 1 ? 'Todas las plantas' : x[0] === 'FV' ? 'Fibra de Vidrio y RTM' : NOMBRE_PLANTA_VAR[x[0] as PlantaVar] ?? x[0];
     };
     const elegirMes = (m?: string) => { if (m) setMesesSel(s => (s.length === 1 && s[0] === m.slice(5, 7) ? [] : [m.slice(5, 7)])); };
     const cerrados = meses.filter(m => m < mesHoy);

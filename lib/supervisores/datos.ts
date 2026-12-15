@@ -23,6 +23,17 @@ export const puedeVerSupervisores = (correo: string | null | undefined) => !!cor
 
 const META_CALIDAD_FV = 0.35
 // De febrero a mayo de 2026 casi no hay OPT en la app (10, 3, 0 y 4): no se puede calificar con 0 a quien no aparece
+/** Quien responde por FV también responde por RTM: su nivel de servicio es 80 % FV + 20 % RTM (los demás indicadores, solo FV). */
+const PONDERADAS: Record<string, [string, number][] | undefined> = { FV: [['FV', 0.8], ['RTM', 0.2]] }
+/** Promedio ponderado; si una planta no tiene dato ese mes, cuenta solo la otra (el detalle lo dice). */
+function ponderar(una: string, valor: (planta: string) => number | null | undefined): { valor: number | null; detalle: string } {
+    const partes = (PONDERADAS[una] || [[una, 1] as [string, number]]).map(([planta, peso]) => ({ planta, peso, v: valor(planta) ?? null }))
+    const con = partes.filter(x => x.v != null), base = con.reduce((s, x) => s + x.peso, 0)
+    return {
+        valor: base ? con.reduce((s, x) => s + x.v! * x.peso, 0) / base : null,
+        detalle: partes.length < 2 ? '' : `. ${partes.map(x => `${x.planta} (${pct(x.peso)}): ${x.v == null ? 'sin dato' : pct(x.v, 1)}`).join('; ')}`,
+    }
+}
 const OPT_INCOMPLETO = ['2026-02', '2026-03', '2026-04', '2026-05']
 const mensaje = (m: string) => {
     if (/sup_(personas|plantas|hora_hora|pesos|valores)/.test(m) && /(does not exist|schema cache|not find)/i.test(m)) return 'Falta ejecutar supervisores.sql en Supabase (y cargar el histórico).'
@@ -284,7 +295,10 @@ export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp 
         const una = plantas.length === 1 ? plantas[0] : null
 
         const ns = f.ns.get(mes)
-        if (ns) poner('ns', una ? ns.plantas.get(una) : ns.general, una ? 'Órdenes cerradas a tiempo de la planta' : 'Todas las plantas')
+        if (ns) {
+            const x = una ? ponderar(una, pl => ns.plantas.get(pl)) : { valor: ns.general, detalle: '' }
+            poner('ns', x.valor, (una ? 'Órdenes cerradas a tiempo de la planta' : 'Todas las plantas') + x.detalle)
+        }
 
         if (f.parametros) {
             const v = una ? f.dias.filter(d => d.planta === (una as PlantaProd) && d.fecha.startsWith(mes)).map(d => prodPlanta(d, f.parametros!)) : firplak.filter(d => d.fecha.startsWith(mes)).map(d => d.prod)
