@@ -6,6 +6,7 @@ import { ResponsiveContainer, ComposedChart, BarChart, Bar, Line, XAxis, YAxis, 
 import { supabase } from '@/lib/supabase';
 import FiltroPbi from '@/components/calidad/FiltroPbi';
 import { BODEGA, CONCEPTOS_SAP, NOMBRE_PLANTA_VAR, PLANTAS_VAR, type ConceptoSap, type PlantaVar } from '@/lib/variacion/reglas';
+import { escalaColor } from '@/lib/escalaColor';
 import { UNIDADES, Variacion, colorVariacion, leerValor, type Concepto, type FilaVariacion, type Medida, type PlantaOEmpresa, type Produccion } from '@/lib/variacion/calculo';
 import { cargarDetalle, cargarProduccion, cargarVariacion, guardarManuales, puedeEditarVariacion, type FilaDetalle } from '@/lib/variacion/datos';
 import { AYUDA, MESES, conMeta, ent, esCantidad, mesCorto, mesLargo, nombreMedida, pesos, pesosTotal, signo, texto } from '@/lib/variacion/formato';
@@ -272,6 +273,9 @@ export default function VariacionDashboard() {
     );
 }
 
+// Resumen: solo estas filas van sombreadas, de rojo (el peor mes) a verde (el mejor), como la escala de color de Excel
+const SOMBREADAS: Medida[] = ['total', 'ind_piezas'];
+
 interface Bloque { id: string; titulo: string; ps: readonly PlantaVar[]; planta: PlantaOEmpresa | null; filas: Medida[] }
 
 // Tabla como la hoja "Resumen" del Excel. Clic en un valor: de dónde sale. "Editar valores": todas las casillas se
@@ -333,11 +337,12 @@ function Resumen({ v, meses, periodo, plantas, variosAnios, mesHoy, onCelda, edi
                             {b.filas.map(m => {
                                 if (m.endsWith('metros') && !meses.some(x => v.mes('metros', x, b.ps))) return null;
                                 const meta = conMeta(m) ? v.meta(m, b.ps) : null, prom = v.periodo(m, periodo, b.ps);
-                                const fuerte = !editable(m) && !m.startsWith('ind_');
-                                const color = (n: number | null) => (meta == null || n == null ? undefined : n >= meta ? '#2f7a43' : n >= meta - Math.abs(meta) * 0.1 ? '#8a6d00' : '#b03535');
+                                const fuerte = m === 'ind_piezas' || (!editable(m) && !m.startsWith('ind_'));
+                                // El mes en curso va sin sombra: está incompleto y correría la escala
+                                const fondo = SOMBREADAS.includes(m) ? escalaColor(meses.filter(x => x !== mesHoy).map(x => v.mes(m, x, b.ps))) : () => undefined;
                                 return (
                                     <tr key={m} className={`border-b border-slate-100 ${fuerte ? 'font-black bg-slate-50' : ''}`}>
-                                        <td className={`sticky left-0 z-10 py-0.5 pr-2 whitespace-nowrap text-slate-700 ${fuerte ? 'bg-slate-50' : 'bg-white'}`} title={AYUDA[m]}>{nombreMedida(m, b.ps.length === 1 ? b.ps[0] : undefined)}</td>
+                                        <td className={`sticky left-0 z-10 py-0.5 pr-2 whitespace-nowrap text-black ${fuerte ? 'bg-slate-50' : 'bg-white'}`} title={AYUDA[m]}>{nombreMedida(m, b.ps.length === 1 ? b.ps[0] : undefined)}</td>
                                         {meses.map(x => {
                                             const n = v.mes(m, x, b.ps), destino = editable(m) ? b.planta : null;
                                             const f = destino ? v.fila(x, destino, m as Concepto) : null;
@@ -352,15 +357,15 @@ function Resumen({ v, meses, periodo, plantas, variosAnios, mesHoy, onCelda, edi
                                                 );
                                             }
                                             return (
-                                                <td key={x} title={f?.nota || undefined} style={{ color: color(n) }}
+                                                <td key={x} title={f?.nota || undefined} style={{ backgroundColor: x === mesHoy ? undefined : fondo(n) }}
                                                     onClick={destino ? () => onCelda({ mes: x, planta: destino, concepto: m as Concepto }) : undefined}
-                                                    className={`text-right px-1.5 tabular-nums whitespace-nowrap ${periodo.includes(x) || x === mesHoy ? '' : 'opacity-50'} ${destino ? 'cursor-pointer hover:bg-[#F6F3EE]' : ''}`}>
+                                                    className={`text-right px-1.5 tabular-nums whitespace-nowrap text-black ${periodo.includes(x) || x === mesHoy ? '' : 'opacity-50'} ${destino ? 'cursor-pointer hover:bg-[#F6F3EE]' : ''}`}>
                                                     {f && (f.nota || f.valor_manual != null) && <span className={f.valor_manual != null ? 'text-amber-600' : 'text-sky-600'}>• </span>}{numero(m, n) || <span className="text-slate-300">—</span>}
                                                 </td>
                                             );
                                         })}
-                                        <td className="text-right px-1.5 tabular-nums whitespace-nowrap bg-[#F6F3EE] font-bold" style={{ color: color(prom) }}>{numero(m, prom) || '—'}</td>
-                                        <td className="text-right px-1.5 tabular-nums whitespace-nowrap bg-[#F6F3EE] text-slate-600">{numero(m, meta) || '—'}</td>
+                                        <td className="text-right px-1.5 tabular-nums whitespace-nowrap bg-[#F6F3EE] font-bold text-black">{numero(m, prom) || '—'}</td>
+                                        <td className="text-right px-1.5 tabular-nums whitespace-nowrap bg-[#F6F3EE] text-black">{numero(m, meta) || '—'}</td>
                                     </tr>
                                 );
                             })}
@@ -368,7 +373,7 @@ function Resumen({ v, meses, periodo, plantas, variosAnios, mesHoy, onCelda, edi
                     ))}
                 </table>
             </div>
-            <p className="text-[9.5px] text-slate-500 mt-1"><span className="text-amber-600">•</span> escrito a mano <span className="text-sky-600 ml-2">•</span> con nota{meses.includes(mesHoy) && <span className="ml-2">* mes en curso: no entra en los promedios</span>}</p>
+            <p className="text-[9.5px] text-slate-500 mt-1"><span className="text-amber-600">•</span> escrito a mano <span className="text-sky-600 ml-2">•</span> con nota{meses.includes(mesHoy) && <span className="ml-2">* mes en curso: no entra en los promedios ni en el sombreado</span>}<span className="ml-2">Variación total e indirectos por pieza: rojo, el peor mes de la fila; verde, el mejor</span></p>
         </div>
     );
 }
