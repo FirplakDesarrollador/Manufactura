@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2, Lock, Pencil, Settings } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList, ReferenceLine } from 'recharts';
 import { supabase } from '@/lib/supabase';
 import FiltroPbi from '@/components/calidad/FiltroPbi';
+import { ESCALA_BARRAS, escalaColor } from '@/lib/escalaColor';
 import { NOMBRE_PLANTA_VAR, type PlantaVar } from '@/lib/variacion/reglas';
 import { MESES, mesCorto, mesLargo } from '@/lib/variacion/formato';
 import { Evaluacion, INDICADORES, META_NOTA, colorNota, defIndicador, notaMetaAjuste, pct, plantasDe, promedio, type Config, type Indicador, type Persona } from '@/lib/supervisores/calculo';
@@ -121,6 +122,7 @@ export default function SupervisoresDashboard() {
     const suyos = persona ? INDICADORES.filter(i => periodo.some(m => ev.celda(persona, m, i.id).peso > 0)) : [];
     const columnas = INDICADORES.filter(i => personas.some(p => ev.indicadorPeriodo(p, periodo, i.id) != null));
     const orden = personas.map(p => ({ p, prom: ev.periodo(p, periodo) })).sort((x, y) => (y.prom ?? -1) - (x.prom ?? -1));
+    const fondoPromedio = escalaColor(orden.map(x => x.prom)), barraPromedio = escalaColor(orden.map(x => x.prom), ESCALA_BARRAS);
 
     return (
         <section className="bg-white rounded-2xl p-3.5 sm:p-4 border border-[#e2ded5] space-y-2">
@@ -196,11 +198,11 @@ export default function SupervisoresDashboard() {
                                     <span className="w-[124px] sm:w-[225px] shrink-0 truncate text-[11px] text-slate-700 group-hover:underline"><b className="text-[#324354]">{p.nombre}</b> <span className="hidden sm:inline text-[10px] text-slate-500">{planta(p)}</span></span>
                                     <span className="relative flex-1 self-stretch flex items-center">
                                         <span className="w-full h-[55%] max-h-[18px] rounded bg-slate-100 overflow-hidden">
-                                            <span className="block h-full rounded" style={{ width: `${Math.min(100, (prom ?? 0) * 100)}%`, backgroundColor: colorNota(prom, META_NOTA) }} />
+                                            <span className="block h-full rounded" style={{ width: `${Math.min(100, (prom ?? 0) * 100)}%`, backgroundColor: barraPromedio(prom) ?? colorNota(prom, META_NOTA) }} />
                                         </span>
                                         <span className="absolute inset-y-0 border-l-[1.5px] border-dashed" style={{ left: `${META_NOTA * 100}%`, borderColor: COLOR_META }} />
                                     </span>
-                                    <span className="w-[50px] shrink-0 text-right text-[12px] font-black tabular-nums whitespace-nowrap" style={{ color: tinta(prom, META_NOTA) }}>{prom == null ? <span className="text-[9px] font-medium text-slate-500">sin nota</span> : pct(prom, 1)}</span>
+                                    <span className="w-[50px] shrink-0 text-right text-[12px] font-black tabular-nums whitespace-nowrap text-black">{prom == null ? <span className="text-[9px] font-medium text-slate-500">sin nota</span> : pct(prom, 1)}</span>
                                 </button>
                             ))}
                             <p className="shrink-0 h-4 text-[9px] font-bold flex gap-2" style={{ color: COLOR_META }}><span className="w-[124px] sm:w-[225px] shrink-0" /><span className="relative flex-1"><span className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${META_NOTA * 100}%` }}>Meta {pct(META_NOTA)}</span></span><span className="w-[50px] shrink-0" /></p>
@@ -215,14 +217,14 @@ export default function SupervisoresDashboard() {
                             <thead><tr className="text-[9.5px] uppercase text-slate-500 border-b border-slate-200">
                                 <th className="sticky left-0 bg-white text-left font-black py-1 pr-2 min-w-[140px]">Supervisor</th>
                                 {columnas.map(i => <th key={i.id} title={i.ayuda} className="font-black px-1.5 whitespace-nowrap">{i.corto}</th>)}
-                                <th className="font-black px-1.5">Nota</th>
+                                <th className="font-black px-1.5" title="Promedio ponderado de los indicadores en el periodo">Promedio</th>
                             </tr></thead>
                             <tbody>
                                 {orden.map(({ p, prom }) => (
                                     <tr key={p.id} onClick={() => setElegida(p.id)} className="border-b border-slate-100 cursor-pointer hover:bg-slate-50">
                                         <td className="sticky left-0 bg-white py-1.5 pr-2 whitespace-nowrap font-bold text-slate-700">{p.nombre}</td>
-                                        {columnas.map(i => { const v = ev.indicadorPeriodo(p, periodo, i.id); return <td key={i.id} className={`text-center tabular-nums whitespace-nowrap font-bold ${v == null ? 'text-slate-300' : ''}`} style={{ color: tinta(v, i.meta) }}>{pct(v, 1)}</td>; })}
-                                        <td className="text-center tabular-nums whitespace-nowrap font-black" style={{ color: tinta(prom, META_NOTA) }}>{pct(prom, 1)}</td>
+                                        {columnas.map(i => { const v = ev.indicadorPeriodo(p, periodo, i.id); return <td key={i.id} className={`text-center tabular-nums whitespace-nowrap font-bold ${v == null ? 'text-slate-300' : 'text-black'}`}>{pct(v, 1)}</td>; })}
+                                        <td className="text-center tabular-nums whitespace-nowrap font-black text-black" style={{ backgroundColor: fondoPromedio(prom) }}>{pct(prom, 1)}</td>
                                     </tr>
                                 ))}
                                 <tr className="text-slate-500"><td className="sticky left-0 bg-white py-1 pr-2 font-bold">Meta</td>{columnas.map(i => <td key={i.id} className="text-center tabular-nums whitespace-nowrap">{pct(i.meta)}</td>)}<td className="text-center tabular-nums whitespace-nowrap">{pct(META_NOTA)}</td></tr>
@@ -241,6 +243,8 @@ export default function SupervisoresDashboard() {
 
 interface PuntoMes { mes: string; label: string; titulo: string; valor: number | null; cubierto: number }
 function NotaPorMes({ titulo, serie, elegido, onMes, className }: { titulo: string; serie: PuntoMes[]; elegido: (m: string) => boolean; onMes: (m?: string) => void; className: string }) {
+    // El mes en curso se pinta con la escala, pero no la corre
+    const cerrados = serie.filter(x => !x.label.endsWith('*')), color = escalaColor((cerrados.length ? cerrados : serie).map(x => x.valor), ESCALA_BARRAS);
     return (
         <div className={`${className} bg-white rounded-xl p-2.5 border border-slate-200 min-w-0`}>
             <h3 className="text-xs sm:text-sm font-black text-[#324354] truncate">{titulo}</h3>
@@ -253,7 +257,7 @@ function NotaPorMes({ titulo, serie, elegido, onMes, className }: { titulo: stri
                         <Tooltip content={<DetalleMes />} />
                         <ReferenceLine y={META_NOTA} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} />
                         <Bar dataKey="valor" isAnimationActive={false} maxBarSize={56}>
-                            {serie.map(x => <Cell key={x.mes} fill={colorNota(x.valor, META_NOTA)} fillOpacity={elegido(x.mes) ? 1 : 0.3} />)}
+                            {serie.map(x => <Cell key={x.mes} fill={color(x.valor) ?? colorNota(x.valor, META_NOTA)} fillOpacity={elegido(x.mes) ? 1 : 0.3} />)}
                             <LabelList dataKey="valor" position="top" formatter={(n: any) => (n == null ? '' : (n * 100).toLocaleString('es-CO', { maximumFractionDigits: 1 }))} style={{ fontSize: 10, fontWeight: 800, fill: '#334155', stroke: '#fff', strokeWidth: 3, paintOrder: 'stroke' }} />
                         </Bar>
                     </BarChart>
