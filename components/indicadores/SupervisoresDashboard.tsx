@@ -131,7 +131,6 @@ export default function SupervisoresDashboard() {
                         {!persona && <button onClick={() => setVentana('cerrar')} disabled={cargandoApp} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold bg-[#324354] hover:bg-[#25323f] text-white cursor-pointer disabled:opacity-50"><Lock className="w-3.5 h-3.5" /> Cerrar mes</button>}
                         {!persona && <button onClick={() => setVentana('configurar')} className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 cursor-pointer"><Settings className="w-3.5 h-3.5" /> Configurar</button>}
                         {!persona && hayAnteriores && <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer"><input type="checkbox" checked={anteriores} onChange={e => setAnteriores(e.target.checked)} /> Ver supervisores anteriores</label>}
-                        {cargandoApp && <span className="flex items-center gap-1 text-[11px] text-slate-500"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Calculando con los datos de la app…</span>}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5 first-letter:uppercase">{periodo.length === 1 ? mesLargo(periodo[0]) : `promedio de ${periodo.length} meses`}, meta {pct(META_NOTA)}{persona && `. ${planta(persona)}`}</p>
                 </div>
@@ -142,9 +141,16 @@ export default function SupervisoresDashboard() {
                 </div>
             </div>
 
-            {avisos.length > 0 && <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">No se pudo leer todo lo de la app. {avisos.join('. ')}</p>}
+            {!cargandoApp && avisos.length > 0 && <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">No se pudo leer todo lo de la app. {avisos.join('. ')}</p>}
 
-            {persona ? <>
+            {/* Mientras faltan los datos de la app no se muestran notas: con solo lo del Excel saldrían incompletas */}
+            {cargandoApp ? (
+                <div role="status" className="min-h-[320px] flex flex-col items-center justify-center gap-2 text-center">
+                    <Loader2 className="w-6 h-6 animate-spin text-[#324354]" />
+                    <p className="text-sm font-bold text-[#324354]">Calculando los indicadores…</p>
+                    <p className="text-[11px] text-slate-500">Las notas aparecen cuando estén todos los datos.</p>
+                </div>
+            ) : persona ? <>
                 {/* Solo la persona elegida */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 lg:[grid-template-columns:1.5fr_repeat(var(--n),minmax(0,1fr))]" style={{ '--n': suyos.length } as React.CSSProperties}>
                     <div className="px-2.5 py-1.5 rounded-xl border border-[#324354] bg-[#324354] text-white min-w-0">
