@@ -8,7 +8,7 @@ import FiltroPbi from '@/components/calidad/FiltroPbi';
 import { NOMBRE_PLANTA_VAR, type PlantaVar } from '@/lib/variacion/reglas';
 import { MESES, mesCorto, mesLargo } from '@/lib/variacion/formato';
 import { Evaluacion, INDICADORES, META_NOTA, colorNota, defIndicador, notaMetaAjuste, pct, plantasDe, promedio, type Config, type Indicador, type Persona } from '@/lib/supervisores/calculo';
-import { calcularApp, cargarConfig, cargarFuentes, guardarValores, puedeVerSupervisores, type Fuentes } from '@/lib/supervisores/datos';
+import { calcularApp, cargarConfig, conLimite, cargarFuentes, guardarValores, puedeVerSupervisores, type Fuentes } from '@/lib/supervisores/datos';
 import { VentanaCeldaSup, VentanaCerrar, VentanaConfigurar, aTexto, leerPct, type CeldaSup } from './SupervisoresVentanas';
 
 // Tablero de Control → Indicadores Supervisores (15/12/2026). Reemplaza el Excel "RENDIMIENTO GLOBAL SUPERVISORES".
@@ -41,6 +41,7 @@ export default function SupervisoresDashboard() {
     const [autorizado, setAutorizado] = useState<boolean | null>(null);
     const [config, setConfig] = useState<Config | null>(null);
     const [fuentes, setFuentes] = useState<{ anio: string; datos: Fuentes | null } | null>(null);
+    const [faltan, setFaltan] = useState<string[]>([]);
     const [avisos, setAvisos] = useState<string[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [anio, setAnio] = useState(hoy.slice(0, 4));
@@ -60,7 +61,7 @@ export default function SupervisoresDashboard() {
             setCorreo(c);
             setAutorizado(ok);
             if (!ok) return;
-            try { const x = await cargarConfig(); if (vivo) setConfig(x); } catch (e) { if (vivo) setError((e as Error).message); }
+            try { const x = await conLimite(cargarConfig()); if (vivo) setConfig(x); } catch (e) { if (vivo) setError((e as Error).message); }
         })();
         return () => { vivo = false; };
     }, []);
@@ -73,7 +74,7 @@ export default function SupervisoresDashboard() {
         // El nivel de servicio se consulta fuera de la app: solo los meses donde hace falta
         const previa = new Evaluacion(config, new Map());
         const mesesNS = mesesDe(anio, mesHoy).filter(m => config.personas.some(p => { const c = previa.celda(p, m, 'ns'); return c.peso > 0 && c.valor == null; }));
-        cargarFuentes(hoy, Number(anio), mesesNS)
+        cargarFuentes(hoy, Number(anio), mesesNS, f => { if (vivo) setFaltan(f); })
             .then(r => { if (vivo) { setFuentes({ anio, datos: r.fuentes }); setAvisos(r.avisos); } })
             .catch(e => { if (vivo) { setFuentes({ anio, datos: null }); setAvisos([(e as Error).message]); } });
         return () => { vivo = false; };
@@ -141,14 +142,14 @@ export default function SupervisoresDashboard() {
                 </div>
             </div>
 
-            {!cargandoApp && avisos.length > 0 && <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">No se pudo leer todo lo de la app. {avisos.join('. ')}</p>}
+            {!cargandoApp && avisos.length > 0 && <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">No se pudo leer todo lo de la app; las notas pueden estar incompletas. {avisos.join('. ')}</p>}
 
             {/* Mientras faltan los datos de la app no se muestran notas: con solo lo del Excel saldrían incompletas */}
             {cargandoApp ? (
                 <div role="status" className="min-h-[320px] flex flex-col items-center justify-center gap-2 text-center">
                     <Loader2 className="w-6 h-6 animate-spin text-[#324354]" />
                     <p className="text-sm font-bold text-[#324354]">Calculando los indicadores…</p>
-                    <p className="text-[11px] text-slate-500">Las notas aparecen cuando estén todos los datos.</p>
+                    <p className="text-[11px] text-slate-500">Las notas aparecen cuando estén todos los datos.{faltan.length > 0 && ` Falta: ${faltan.join(', ')}.`}</p>
                 </div>
             ) : persona ? <>
                 {/* Solo la persona elegida */}

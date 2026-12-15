@@ -85,21 +85,33 @@ export interface Fuentes {
     empleados: EmpleadoFecha[]; hilu: FilaHiluFecha[]; fotos: HiluFoto[]; vacaciones: Set<string>
 }
 
+/** Ninguna fuente puede dejar la pantalla cargando: pasado el límite se sigue sin ella y queda el aviso. */
+const LIMITE = 20000
+export function conLimite<T>(p: Promise<T>, ms = LIMITE): Promise<T> {
+    let t: ReturnType<typeof setTimeout>
+    return Promise.race([p, new Promise<T>((_, no) => { t = setTimeout(() => no(new Error(`no respondió en ${ms / 1000} segundos`)), ms) })]).finally(() => clearTimeout(t))
+}
+
 async function bearer() { const { data } = await supabase.auth.getSession(); return { Authorization: `Bearer ${data.session?.access_token || ''}` } }
 
 async function cargarNS(meses: string[], avisos: string[]): Promise<Fuentes['ns']> {
     const r: Fuentes['ns'] = new Map()
     const pendientes = [...meses]
     let falla: string | null = null
+    const intentos = new Map<string, number>() // la conexión con la API de informes a veces falla: se reintenta una vez por mes
     const trabajar = async () => {
         while (pendientes.length && !falla) {
             const m = pendientes.shift()!
             try {
-                const res = await fetch(`/api/indicadores/ns-plantas?anio=${Number(m.slice(0, 4))}&mes=${Number(m.slice(5, 7))}&page=1&pageSize=1`, { cache: 'no-store' })
-                const j = await res.json().catch(() => null)
+                const [res, j] = await conLimite(fetch(`/api/indicadores/ns-plantas?anio=${Number(m.slice(0, 4))}&mes=${Number(m.slice(5, 7))}&page=1&pageSize=1`, { cache: 'no-store' }).then(async x => [x, await x.json().catch(() => null)] as const), 8000)
                 if (!res.ok || !j?.summary) throw new Error(j?.error || `HTTP ${res.status}`)
                 r.set(m, { general: num(j.summary.serviceLevel), plantas: new Map((j.summary.plants as { name: string; serviceLevel: number | null }[]).map(p => [plantaSP(p.name) || p.name, num(p.serviceLevel)])) })
-            } catch (e) { falla = (e as Error).message }
+            } catch (e) {
+                const n = (intentos.get(m) || 0) + 1
+                intentos.set(m, n)
+                if (n > 1) falla = (e as Error).message
+                else { await new Promise(listo => setTimeout(listo, 1500)); pendientes.push(m) }
+            }
         }
     }
     await Promise.all([trabajar(), trabajar(), trabajar()])
@@ -108,14 +120,18 @@ async function cargarNS(meses: string[], avisos: string[]): Promise<Fuentes['ns'
 }
 
 /** Todas las fuentes. Si una falla, las demás siguen y queda el aviso. `mesesNS`: solo los que hacen falta (consulta externa). */
-export async function cargarFuentes(hoy: string, anio: number, mesesNS: string[]): Promise<{ fuentes: Fuentes; avisos: string[] }> {
+export async function cargarFuentes(hoy: string, anio: number, mesesNS: string[], faltan: (fuentes: string[]) => void = () => {}): Promise<{ fuentes: Fuentes; avisos: string[] }> {
     const avisos: string[] = []
     // El mes de una semana es el de su viernes: la primera semana de enero puede empezar en diciembre
     const desde = `${anio - 1}-12-25`
-    const intentar = async <T,>(nombre: string, f: () => Promise<T>, vacio: T): Promise<T> => { try { return await f() } catch (e) { avisos.push(`${nombre}: ${(e as Error).message}`); return vacio } }
+    const esperando = new Set<string>()
+    const intentar = async <T,>(nombre: string, f: () => Promise<T>, vacio: T): Promise<T> => {
+        esperando.add(nombre); faltan([...esperando])
+        try { return await conLimite(f()) } catch (e) { avisos.push(`${nombre}: ${(e as Error).message}`); return vacio } finally { esperando.delete(nombre); faltan([...esperando]) }
+    }
     await intentar('Plantas', cargarPlantasSP, undefined)
     const [ns, calidad, prod, variacion, hh, opt, reglas, ausente, th, fotos, usuarios] = await Promise.all([
-        cargarNS(mesesNS, avisos),
+        intentar('Nivel de servicio', () => cargarNS(mesesNS, avisos), new Map() as Fuentes['ns']),
         intentar('Calidad', async () => {
             const r = await fetch('/api/calidad/ifi-general?vista=anual', { headers: await bearer(), cache: 'no-store' })
             const j = await r.json().catch(() => null)
