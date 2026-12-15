@@ -4,6 +4,7 @@ import { moldeDeOtraReferencia, moldeMismaReferencia } from '@/lib/fibra/moldesO
 import React, { useState, useEffect, useMemo } from 'react'
 import { OrdenFabricacion, Molde, RegistroTrazabilidad } from '@/types/pintura'
 import { getOrdenesFabricacion, getMoldesDisponibles, registrarPintura, getRegistrosTrazabilidad, getAllMoldes, getRegistrosTrazabilidadHoy, serialConT, limiteDesmanchado, puedePintarMolde } from '@/lib/supabase/queries/pintura'
+import { diaLocal } from '@/lib/utils/date'
 import OrdenCard from './OrdenCard'
 import MoldSelector from './MoldSelector'
 import { Search, X, Calendar, History, ClipboardList } from 'lucide-react'
@@ -214,7 +215,7 @@ export default function PinturaModule({ userEmail }: PinturaModuleProps) {
 
     // Calculate metrics to match reference app (FlutterFlow)
     const metrics = useMemo(() => {
-        const today = new Date().toISOString().split('T')[0]
+        const today = diaLocal()
 
         // 1. Quantity & Programmed (Totals for all filtered orders)
         const totalCantidad = baseFilteredOrdenes.reduce((sum, o) => sum + Math.max(0, o.cantidad_programada || o.cantidad || 0), 0)
@@ -223,31 +224,31 @@ export default function PinturaModule({ userEmail }: PinturaModuleProps) {
         // 2. Daily Production (From traceability)
         // We look for everything processed today in any stage
         const recordsToday = trazabilidad.filter(t => {
-            const vDate = (t.vaciado_fecha || t.fecha_vaciado || '').split('T')[0]
-            const pDate = (t.pintura_fecha || '').split('T')[0]
-            const aDate = (t.acabado_fecha || '').split('T')[0]
-            const dDate = (t.digitado_fecha || '').split('T')[0]
+            const vDate = diaLocal(t.vaciado_fecha || t.fecha_vaciado || null)
+            const pDate = diaLocal(t.pintura_fecha || null)
+            const aDate = diaLocal(t.acabado_fecha || null)
+            const dDate = diaLocal(t.digitado_fecha || null)
             
             return vDate === today || pDate === today || aDate === today || dDate === today
         })
 
         const vaciadoToday = trazabilidad.filter(t => {
-            const vDate = (t.vaciado_fecha || t.fecha_vaciado || '').split('T')[0]
+            const vDate = diaLocal(t.vaciado_fecha || t.fecha_vaciado || null)
             return vDate === today
         })
 
         const pinturaToday = trazabilidad.filter(t => {
-            const pDate = (t.pintura_fecha || '').split('T')[0]
+            const pDate = diaLocal(t.pintura_fecha || null)
             return pDate === today
         })
 
         const acabadoToday = trazabilidad.filter(t => {
-            const aDate = (t.acabado_fecha || '').split('T')[0]
+            const aDate = diaLocal(t.acabado_fecha || null)
             return aDate === today
         })
         // Kilograms: Current Transito + Cedi Today (Matches FF logic for 3407.8kg)
         const transitoTotal = trazabilidad.filter(t => t.estado === 'Transito')
-        const cediToday = trazabilidad.filter(t => (t.cedi_fecha || '').split('T')[0] === today)
+        const cediToday = trazabilidad.filter(t => diaLocal(t.cedi_fecha || null) === today)
         
         const totalKilos = [...transitoTotal, ...cediToday]
             .reduce((acc, t) => acc + (Number(t.kilos_vaciados) || 0), 0)
@@ -356,6 +357,8 @@ export default function PinturaModule({ userEmail }: PinturaModuleProps) {
                 usuario_email: userEmail
             })
             if (registro.aviso_molde) alert(`⚠️ Molde para desmanchar ⚠️\n\n${registro.aviso_molde}`)
+
+            if (registro.aviso_kilos) alert(`⚠️ Pieza sin peso ⚠️\n\n${registro.aviso_kilos}`)
 
             // 3. Éxito: Notificación, Limpiar campos, Invalidar caché (recargar data)
             setNotification({ message: '¡Registro creado exitosamente!', type: 'success' })

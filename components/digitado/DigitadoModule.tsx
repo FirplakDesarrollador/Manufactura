@@ -9,6 +9,7 @@ import EstadoEntregaOf from '../fibra/EstadoEntregaOf'
 import ResumenFaltantes from '../fibra/ResumenFaltantes'
 import { actualizarTodasEnPantalla, useRevisionEnCurso, useVersionRevision, tieneFaltantes, fijarGrupo, useFaltantesGrupo } from '@/lib/fibra/revisionEntrega'
 import DigitadoList from './DigitadoList'
+import { diaLocal } from '@/lib/utils/date'
 import OrdenCard from '../pintura/OrdenCard'
 import { toast } from 'sonner'
 
@@ -134,7 +135,7 @@ export default function DigitadoModule({ userEmail }: { userEmail: string }) {
         (r.pintura_fecha && new Date(r.pintura_fecha).toLocaleDateString('es-ES') === todayStr)
     ).length
 
-    const today = new Date().toISOString().split('T')[0]
+    const today = diaLocal()
     
     // Global Totals (Dashboard paridad - matching the order cards exactly)
     const totalDigitado = filteredOrdenes.reduce((acc, o) => acc + (o.digitado || 0), 0)
@@ -142,12 +143,12 @@ export default function DigitadoModule({ userEmail }: { userEmail: string }) {
     
     const countCediHoy = filteredRegistrosGlobales.filter(r => 
         r.estado === 'Cedi' && 
-        (r.cedi_fecha || '').split('T')[0] === today
+        diaLocal(r.cedi_fecha || null) === today
     ).length
 
     // Kilogramos: Current Transito + Cedi Today (Matches reference app logic)
     const transitoRecords = filteredRegistrosGlobales.filter(r => r.estado === 'Transito')
-    const cediTodayRecords = filteredRegistrosGlobales.filter(r => r.estado === 'Cedi' && (r.cedi_fecha || '').split('T')[0] === today)
+    const cediTodayRecords = filteredRegistrosGlobales.filter(r => r.estado === 'Cedi' && diaLocal(r.cedi_fecha || null) === today)
     
     const totalKilogramos = [...transitoRecords, ...cediTodayRecords]
         .reduce((acc, r) => acc + (Number(r.kilos_vaciados) || 0), 0)

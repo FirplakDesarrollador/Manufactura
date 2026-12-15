@@ -32,3 +32,9 @@ export function parseDBTimestamp(dateStr: string | null | undefined): Date {
     }
     return parseDBDate(str);
 }
+
+/** Día local (AAAA-MM-DD) de una fecha con hora guardada en UTC; sin argumento, el de hoy. '' si no hay fecha. */
+export function diaLocal(fecha: string | null | undefined | Date = new Date()): string {
+    const d = fecha instanceof Date ? fecha : parseDBTimestamp(fecha);
+    return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-CA');
+}

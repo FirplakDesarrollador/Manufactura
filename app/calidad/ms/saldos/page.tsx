@@ -914,7 +914,7 @@ export default function SaldosYDestruccionesPage() {
                                     name="saldos_defecto"
                                     options={defectOptions.filter(d => d.saldo_o_destruccion === saldosType).map(d => d.defecto)}
                                     placeholder={`-- SELECCIONAR DEFECTO DE ${saldosType.toUpperCase()} --`}
-                                    defaultValue={selectedDefect}
+                                    value={selectedDefect}
                                     onValueChange={(val) => setSelectedDefect(val)}
                                     className="w-full bg-gray-50 border border-gray-300 rounded px-4 py-3 text-[#254153] font-bold text-sm focus:border-[#254153] focus:bg-white outline-none transition-all shadow-inner"
                                 />
@@ -956,7 +956,7 @@ export default function SaldosYDestruccionesPage() {
                                 </button>
                                 <button
                                     onClick={handleSaldosSubmit}
-                                    disabled={isUploading || !saldosProduct || !selectedDefect}
+                                    disabled={isUploading || (!saldosProduct && !skuElegido) || !selectedDefect}
                                     className="px-8 py-3 bg-red-500 text-white text-sm font-black rounded shadow-md hover:bg-red-600 hover:shadow-lg transition-all disabled:opacity-50 uppercase tracking-widest flex items-center justify-center gap-2"
                                 >
                                     {isUploading ? (

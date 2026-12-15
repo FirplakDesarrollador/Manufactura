@@ -11,6 +11,7 @@ import { useVerificacionesCedi, BotonVerificado, ConfirmarVerificado, CascoDiabl
 import { useEntregasCedi, descargarCsvEntregas, descargarExcelEntregas } from '@/lib/muebles/entregasCedi'
 import { BotonCerrarEntrega, ChipEntregasHoy, filtrarPorEntrega, SeleccionEntrega } from '@/components/muebles/EntregasCediUi'
 import CediList from './CediList'
+import { diaLocal } from '@/lib/utils/date'
 import OrdenCard from '../pintura/OrdenCard'
 import * as XLSX from 'xlsx'
 
@@ -112,19 +113,19 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
 
     const todayStr = new Date().toLocaleDateString('es-ES')
 
-    const today = new Date().toISOString().split('T')[0]
+    const today = diaLocal()
     
     // Global Totals (Not affected by filters, matching reference app)
     const totalDigitado = registros.filter(r => r.estado === 'Digitado').length
     const totalTransito = registros.filter(r => r.estado === 'Transito').length
     const countCediHoy = registros.filter(r => 
         r.estado === 'Cedi' && 
-        (r.cedi_fecha || '').split('T')[0] === today
+        diaLocal(r.cedi_fecha || null) === today
     ).length
 
     // Kilogramos: Current Transito + Cedi Today (Matches reference app logic)
     const transitoRecords = registros.filter(r => r.estado === 'Transito')
-    const cediTodayRecords = registros.filter(r => r.estado === 'Cedi' && (r.cedi_fecha || '').split('T')[0] === today)
+    const cediTodayRecords = registros.filter(r => r.estado === 'Cedi' && diaLocal(r.cedi_fecha || null) === today)
     
     const totalKilogramos = [...transitoRecords, ...cediTodayRecords]
         .reduce((acc, r) => acc + (Number(r.kilos_vaciados) || 0), 0)
