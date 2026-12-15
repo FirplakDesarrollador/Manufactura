@@ -1,6 +1,6 @@
 'use client'
 
-import { moldeDeOtraReferencia } from '@/lib/fibra/moldesOrden'
+import { moldeDeOtraReferencia, moldeMismaReferencia } from '@/lib/fibra/moldesOrden'
 import React, { useState, useEffect, useMemo } from 'react'
 import { OrdenFabricacion, Molde, RegistroTrazabilidad } from '@/types/pintura'
 import { getOrdenesFabricacion, getMoldesDisponibles, registrarPintura, getRegistrosTrazabilidad, getAllMoldes, getRegistrosTrazabilidadHoy, serialConT, limiteDesmanchado, puedePintarMolde } from '@/lib/supabase/queries/pintura'
@@ -105,9 +105,11 @@ export default function PinturaModule({ userEmail }: PinturaModuleProps) {
             const tipoOrden = Number((selectedOrden as any).molde_id) || null
             const skuMolde = (selectedOrden.molde_sku || '').trim().toLowerCase()
             // Sin los moldes cuyo nombre es de otra referencia (asignados por error al tipo)
-            const delTipo = allMoldes.filter(m => !serialConT(m.serial) && !moldeDeOtraReferencia(m) && (
+            const soloTipo = allMoldes.filter(m => !serialConT(m.serial) && !moldeDeOtraReferencia(m) && (
                 (tipoOrden != null && Number((m as any).tipo_molde_id) === tipoOrden) ||
                 (!!skuMolde && (m.molde_sku || (m as any).tipo_molde_sku || '').trim().toLowerCase() === skuMolde)))
+            // Más los de la misma referencia que quedaron en otro tipo (ej. Doha Brillante en una orden con tipo Doha Soft Mate)
+            const delTipo = soloTipo.length === 0 ? soloTipo : allMoldes.filter(m => soloTipo.includes(m) || (!serialConT(m.serial) && moldeMismaReferencia(m, selectedOrden)))
 
             // 2) Respaldo (referencias sin tipo de molde asignado): SKU, prefijo del serial y palabras de la descripción
             // Disponibles, y los Por desmanchar mientras les quede su única vuelta extra (puedePintarMolde)
