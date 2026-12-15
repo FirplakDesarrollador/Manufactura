@@ -4,6 +4,7 @@ import CarruselPestanas from '@/components/ui/CarruselPestanas'
 import MoverOfMs from './MoverOfMs'
 import React, { useState, useEffect, useMemo } from 'react'
 import { supabase } from '@/lib/supabase'
+import { diaLocal } from '@/lib/utils/date'
 import { OrdenFabricacion, RegistroTrazabilidad, Molde } from '@/types/pintura'
 import {
     updateOrdenFabricacion,
@@ -62,7 +63,10 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
         try {
             // Optimized: Fetch active orders and last 1000 traceability records
             // This prevents loading the entire historical database which was causing lag
-            const todayStr = new Date().toISOString().split('T')[0]
+            // Desde la medianoche local (las fechas se guardan en UTC)
+            const inicioHoy = new Date()
+            inicioHoy.setHours(0, 0, 0, 0)
+            const todayStr = inicioHoy.toISOString()
             const [ofRes, trazRes, moldesData] = await Promise.all([
                 supabase.from('query_ordenes_fabricacion')
                     .select('*')
@@ -156,19 +160,19 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
 
     // Summary Calculations (matching FF logic)
     const stats = useMemo(() => {
-        const today = new Date().toISOString().split('T')[0]
+        const today = diaLocal()
 
         // Use filteredRegistros to ensure indicators reflect the search
         const baseRegistros = filteredRegistros
 
         // Filters for traceability counts today
-        const vaciadoToday = baseRegistros.filter(r => (r.vaciado_fecha || '').split('T')[0] === today)
-        const pinturaToday = baseRegistros.filter(r => (r.pintura_fecha || '').split('T')[0] === today)
-        const acabadoToday = baseRegistros.filter(r => (r.acabado_fecha || '').split('T')[0] === today)
+        const vaciadoToday = baseRegistros.filter(r => diaLocal(r.vaciado_fecha || null) === today)
+        const pinturaToday = baseRegistros.filter(r => diaLocal(r.pintura_fecha || null) === today)
+        const acabadoToday = baseRegistros.filter(r => diaLocal(r.acabado_fecha || null) === today)
 
         // Kilograms: Current Transito + Cedi Today (Matches FF logic for 3407.8kg)
         const transitoRecords = baseRegistros.filter(r => r.estado === 'Transito')
-        const cediToday = baseRegistros.filter(r => (r.cedi_fecha || '').split('T')[0] === today)
+        const cediToday = baseRegistros.filter(r => diaLocal(r.cedi_fecha || null) === today)
         
         const totalKilos = [...transitoRecords, ...cediToday]
             .reduce((acc, r) => acc + (Number(r.kilos_vaciados) || 0), 0)
