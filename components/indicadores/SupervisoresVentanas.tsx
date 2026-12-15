@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { NOMBRE_PLANTA_VAR, PLANTAS_VAR, type PlantaVar } from '@/lib/variacion/reglas';
 import { mesLargo } from '@/lib/variacion/formato';
-import { INDICADORES, defIndicador, pct, plantasDe, responsableHH, type Evaluacion, type Indicador, type Persona } from '@/lib/supervisores/calculo';
+import { INDICADORES, defIndicador, notaMetaAjuste, pct, plantasDe, responsableHH, type Evaluacion, type Indicador, type Persona } from '@/lib/supervisores/calculo';
 import { cargarEmpleados, cerrarMes, guardarPesos, guardarPlanta, guardarResponsable, guardarValores } from '@/lib/supervisores/datos';
 
 export interface CeldaSup { persona: Persona; mes: string; indicador: Indicador }
@@ -41,6 +41,7 @@ function Ventana({ titulo, chip, fija, ancho = 'max-w-md', onClose, children, pi
 export function VentanaCeldaSup({ celda, ev, correo, onClose, onGuardado }: { celda: CeldaSup; ev: Evaluacion; correo: string | null; onClose: () => void; onGuardado: () => Promise<void> }) {
     const { persona, mes, indicador } = celda, def = defIndicador(indicador);
     const c = ev.celda(persona, mes, indicador), f = c.fila;
+    const recordatorio = indicador === 'ajuste' ? notaMetaAjuste(plantasDe(ev.config.asignaciones, persona.id, mes)) : null;
     const valor0 = aTexto(f?.valor_manual), nota0 = f?.nota || '';
     const [valor, setValor] = useState(valor0);
     const [nota, setNota] = useState(nota0);
@@ -75,6 +76,8 @@ export function VentanaCeldaSup({ celda, ev, correo, onClose, onGuardado }: { ce
                 {renglon('app', 'Calculado por la app', c.app?.valor, c.app?.detalle)}
                 {f?.valor_excel == null && f?.valor_cierre == null && c.app?.valor == null && <p className="px-2.5 py-1.5 rounded-lg border border-dashed border-slate-300 text-slate-500">La app no tiene este dato. Mientras falte, su peso se reparte entre los demás indicadores.</p>}
             </div>
+            {recordatorio && <p className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200"><b>Nota:</b> {recordatorio}</p>}
+            {c.app?.registros && <p className="px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200"><b>Quién registró Hora-Hora de la planta ese mes:</b> {c.app.registros}</p>}
             <label className="block">
                 <span className="font-bold text-[#324354]">Cumplimiento escrito a mano, en % {auto != null && <span className="font-medium text-slate-500">(vacío: se usa el automático)</span>}</span>
                 <input type="number" step="any" min={0} value={valor} placeholder={aTexto(auto)} onChange={e => setValor(e.target.value)} className={CAMPO} />
@@ -193,7 +196,7 @@ export function VentanaConfigurar({ ev, mesHoy, correo, onClose, onGuardado }: {
                 </label>
             </div>
             {tab === 'hh' && <>
-                <p className="text-slate-500">De quién se cuentan los Hora-Hora de cada supervisor.</p>
+                <p className="text-slate-500">Además de los propios, de quién se suman los Hora-Hora de cada supervisor.</p>
                 <datalist id="sup-empleados">{empleados.map(e => <option key={e} value={e} />)}</datalist>
                 {conHH.map(p => (
                     <label key={p.id} className="grid grid-cols-[150px_1fr] items-center gap-2"><span className="font-bold">{p.nombre}</span>

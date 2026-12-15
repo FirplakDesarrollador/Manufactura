@@ -6,14 +6,16 @@ export const INDICADORES: { id: Indicador; nombre: string; corto: string; meta: 
     { id: 'ns', nombre: 'Nivel de servicio', corto: 'NS', meta: 0.9, ayuda: 'Órdenes de la planta cerradas a tiempo en el mes (Tablero de Control → Nivel de Servicio).' },
     { id: 'productividad', nombre: 'Productividad', corto: 'Product.', meta: 0.9, ayuda: 'Promedio de la productividad diaria de la planta (Tablero de Control → Productividad). Mármol se mide en kilos desde octubre de 2026.' },
     { id: 'calidad', nombre: 'Calidad', corto: 'Calidad', meta: 0.9, ayuda: 'Promedio de la calidad diaria de la planta (Calidad IFI). En Fibra se divide sobre la meta de 35 %.' },
-    { id: 'ajuste', nombre: 'Ajuste de inventario', corto: 'Ajuste', meta: 1, ayuda: '100 % si el ajuste del mes es igual o mejor que el promedio de 2025 de la planta (Variación); si no, 0 %.' },
+    { id: 'ajuste', nombre: 'Ajuste de inventario', corto: 'Ajuste', meta: 1, ayuda: '100 % si el ajuste del mes (Variación) llega a la meta: ingreso positivo de $3.897.000 en MS y Muebles; en FV y en todas las plantas juntas, el promedio de 2025. Si no, 0 %.' },
     { id: 'destruccion', nombre: 'Destrucción', corto: 'Destruc.', meta: 1, ayuda: '100 % si la destrucción del mes no supera el promedio de 2025 de la planta (Variación); si no, 0 %. Un mes en $0 vale 100 %.' },
     { id: 'hilu', nombre: 'HILU (mínimo en L)', corto: 'HILU', meta: 0.75, ayuda: 'Operarios a cargo en nivel L o U al cierre del mes.' },
     { id: 'opt', nombre: 'OPT', corto: 'OPT', meta: 0.75, ayuda: 'Promedio entre el cumplimiento (una OPT por semana, hecha por el supervisor) y la calificación de esas OPT.' },
-    { id: 'hora_hora', nombre: 'Hora-Hora', corto: 'Hora-Hora', meta: 0.9, ayuda: 'Hora-Hora hechos ÷ exigidos por semana (4, o 3 con festivo), de la persona asignada.' },
+    { id: 'hora_hora', nombre: 'Hora-Hora', corto: 'Hora-Hora', meta: 0.9, ayuda: 'Hora-Hora hechos en el mes ÷ meta del mes (16; baja con festivos y ausencias). Suman los del supervisor y los de la persona asignada.' },
     { id: 'entregas', nombre: 'Entregas', corto: 'Entregas', meta: 0.9, ayuda: 'Solo se midió en enero y febrero de 2026 (Excel).' },
 ]
 export const META_NOTA = 0.85
+// Decisión 15/12/2026: a Osnar y a Dimer se les conserva la calificación del Excel de enero a septiembre, tal cual estaba
+const NOTA_CONSERVADA: Record<string, string> = { osnar: '2026-09', vergara: '2026-09' }
 export const defIndicador = (i: Indicador) => INDICADORES.find(x => x.id === i)!
 
 export interface Persona { id: string; nombre: string; nombre_th: string; esquema: string; orden: number; activo: boolean }
@@ -26,7 +28,7 @@ export interface FilaValor {
     valor_manual: number | null; nota: string | null; actualizado_por: string | null
 }
 export interface Config { personas: Persona[]; asignaciones: Asignacion[]; horaHora: ResponsableHH[]; pesos: Pesos[]; valores: FilaValor[] }
-export interface ValorApp { valor: number | null; detalle: string }
+export interface ValorApp { valor: number | null; detalle: string; registros?: string }
 /** Calculado por la app: `persona|mes|indicador`. */
 export type ValoresApp = Map<string, ValorApp>
 export type Origen = 'manual' | 'excel' | 'cierre' | 'app'
@@ -37,6 +39,12 @@ const vigente = <T extends { desde: string }>(filas: T[], mes: string): T | null
 
 export const plantasDe = (asig: Asignacion[], persona: string, mes: string): string[] | null =>
     vigente(asig.filter(a => a.persona === persona && (!a.hasta || a.hasta >= mes)), mes)?.plantas ?? null
+/** Recordatorio para quienes se miden con el promedio de 2025 y no con la meta que traía el Excel (decisión de diciembre de 2026). */
+export const notaMetaAjuste = (plantas: string[] | null | undefined) => {
+    const x = !plantas ? null : plantas.length > 1 ? ['$27.066.361', '$19.808.504'] : plantas[0] === 'FV' ? ['$1.112.566', '$1.200.000'] : null
+    return x && `La meta del ajuste de inventario es el promedio de 2025 (${x[0]}). El Excel de supervisores usaba ${x[1]}.`
+}
+
 /** De quién se cuentan los Hora-Hora de la persona ese mes (sin asignación: los propios). */
 export const responsableHH = (c: Config, p: Persona, mes: string) => vigente(c.horaHora.filter(h => h.persona === p.id), mes)?.responsable ?? p.nombre_th
 
@@ -67,6 +75,7 @@ export class Evaluacion {
     }
     /** Nota del mes y cuánto del peso tiene dato (1 = completa). */
     nota(p: Persona, mes: string): { nota: number | null; cubierto: number } {
+        if (this.notaConservada(p, mes)) return { nota: this.totalExcel(p, mes), cubierto: 1 }
         let suma = 0, pesos = 0, total = 0
         for (const { id } of INDICADORES) {
             const c = this.celda(p, mes, id)
@@ -74,6 +83,10 @@ export class Evaluacion {
             if (c.valor != null) { suma += c.peso * c.valor; pesos += c.peso }
         }
         return { nota: pesos ? suma / pesos : null, cubierto: total ? pesos / total : 0 }
+    }
+    /** El mes usa la calificación del Excel. Si alguien escribe a mano un indicador de ese mes, la nota se vuelve a calcular. */
+    notaConservada(p: Persona, mes: string) {
+        return mes <= (NOTA_CONSERVADA[p.id] ?? '') && this.totalExcel(p, mes) != null && !INDICADORES.some(i => this.filas.get(`${p.id}|${mes}|${i.id}`)?.valor_manual != null)
     }
     /** Total que traía el Excel (para comparar). */
     totalExcel(p: Persona, mes: string) { return this.filas.get(`${p.id}|${mes}|total`)?.valor_excel ?? null }

@@ -8,7 +8,7 @@ import { cargarPlantasSP, semanaDe } from '@/lib/sistema-produccion/cumplimiento
 import { plantaSP, reglasVigentes, type VersionReglas } from '@/lib/sistema-produccion/ejecuciones'
 import { cargarAusentesSP, cargarVacaciones, cedulasEnVacaciones } from '@/lib/sistema-produccion/ausenciasSP'
 import { personasEE, supervisoresEE, type EmpleadoEE, type FilaHilu, type GrupoEE } from '@/lib/sistema-produccion/entrenamientoEstandarizado'
-import { completarReglas, type ReglasSP } from '@/lib/sistema-produccion/reglas'
+import { completarReglas, nombreEnReglas, type ReglasSP } from '@/lib/sistema-produccion/reglas'
 import { Variacion } from '@/lib/variacion/calculo'
 import { cargarProduccion, cargarVariacion } from '@/lib/variacion/datos'
 import { pesosTotal } from '@/lib/variacion/formato'
@@ -68,7 +68,7 @@ export async function cargarConfig(): Promise<Config> {
 
 // ---------------------------------------------------------------- Fuentes de la app
 
-interface Registro { quien: string; fecha: string; nota: number | null }
+interface Registro { quien: string; correo: string; fecha: string; nota: number | null; planta: string | null }
 interface HiluFoto { supervisor: string; fecha: string; ee: number | null; operarios: number | null; en_l: number | null }
 type FilaHiluFecha = FilaHilu & { fl_fecha_finalizacion_fase: string | null; fu_fecha_finalizacion_fase: string | null }
 type EmpleadoFecha = EmpleadoEE & { primer_ingreso: string | null; correo_electronico: string | null }
@@ -125,7 +125,7 @@ export async function cargarFuentes(hoy: string, anio: number, mesesNS: string[]
         intentar('Productividad', async () => { const [dias, activas, parametros] = await Promise.all([cargarDias({ desde: `${anio}-01-01` }), cargarActivas(), cargarParametros()]); return { dias, activas, parametros } },
             { dias: [] as DiaPlanta[], activas: new Map<string, string>(), parametros: null as ParametrosProd | null }),
         intentar('Variación', async () => { const [f, p] = await Promise.all([cargarVariacion(), cargarProduccion()]); return new Variacion(f, p) }, null as Variacion | null),
-        intentar('Hora-Hora', () => todas<Record<string, string | null>>((a, b) => supabase.from('Hora_Hora').select('id, fecha, creado_por, creado_por_email').gte('fecha', desde).order('fecha').order('id').range(a, b)), []),
+        intentar('Hora-Hora', () => todas<Record<string, string | null>>((a, b) => supabase.from('Hora_Hora').select('id, fecha, planta, creado_por, creado_por_email').gte('fecha', desde).order('fecha').order('id').range(a, b)), []),
         intentar('OPT', () => todas<Record<string, unknown>>((a, b) => supabase.from('OPT').select('"Created By", Created, Create_at, "Calificación"').range(a, b)), []),
         intentar('Reglas de medición', async () => {
             const { data, error } = await supabase.from('sp_reglas_versiones').select('vigente_desde, datos').order('vigente_desde')
@@ -157,8 +157,8 @@ export async function cargarFuentes(hoy: string, anio: number, mesesNS: string[]
         avisos,
         fuentes: {
             hoy, ns, calidad, ...prod, variacion, reglas, ausente, ...th, fotos,
-            horaHora: hh.map(x => ({ quien: persona(x.creado_por || x.creado_por_email), fecha: fechaDe(x.fecha), nota: null })),
-            opt: opt.map(x => ({ quien: persona(x['Created By'] || x.Created), fecha: fechaDe((x.Create_at || x.Created) as string), nota: num(x['Calificación']) })),
+            horaHora: hh.map(x => ({ quien: persona(x.creado_por || x.creado_por_email), correo: persona(x.creado_por_email), fecha: fechaDe(x.fecha), nota: null, planta: plantaSP(x.planta) })),
+            opt: opt.map(x => ({ quien: persona(x['Created By'] || x.Created), correo: '', planta: null, fecha: fechaDe((x.Create_at || x.Created) as string), nota: num(x['Calificación']) })),
         },
     }
 }
@@ -176,6 +176,9 @@ const semanasDe = (mes: string, hoy: string) => {
 }
 const dia = (f: string) => `${Number(f.slice(8, 10))}/${Number(f.slice(5, 7))}`
 
+/** Meta mensual del ajuste de inventario (ingreso positivo) de los supervisores, la misma del Excel. Las demás plantas usan el promedio de 2025. */
+const META_AJUSTE: Record<string, number | undefined> = { MS: 3_897_000, MBL: 3_897_000, CEFI: 3_897_000 }
+
 export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp {
     const r: ValoresApp = new Map()
     const anios = [...new Set(meses.flatMap(m => [Number(m.slice(0, 4)) - 1, Number(m.slice(0, 4))]))]
@@ -186,8 +189,13 @@ export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp 
     // Los nombres llegan de varias formas ("Osnar Mejia", "Alejandro Vegas"): se llevan al completo una sola vez
     const nombres = [...new Set([...c.personas.map(p => p.nombre_th), ...c.horaHora.map(h => h.responsable)])]
     const memo = new Map<string, string>()
-    const completo = (q: string) => { if (!memo.has(q)) memo.set(q, norm(ALIAS[norm(q)] || resolveNombreCompleto(q, nombres))); return memo.get(q)! }
-    const agrupar = (filas: Registro[]) => { const m = new Map<string, Registro[]>(); for (const x of filas) { const k = completo(x.quien); if (!m.has(k)) m.set(k, []); m.get(k)!.push(x) } return m }
+    // También las formas que ya reconoce el Sistema de Producción ("Henrry Estevez", "Jhony Ortiz")
+    const enLista = { personas: { Supervisor: nombres } } as unknown as Pick<ReglasSP, 'personas'>
+    const completo = (q: string) => { if (!memo.has(q)) memo.set(q, norm(ALIAS[norm(q)] || resolveNombreCompleto(nombreEnReglas(q, enLista), nombres))); return memo.get(q)! }
+    const conocidos = new Set(nombres.map(norm))
+    // Si el nombre escrito no es de nadie conocido, se usa el del correo con que se guardó (igual que el Sistema de Producción)
+    const autor = (x: Registro) => { const k = completo(x.quien); return conocidos.has(k) || !x.correo ? k : conocidos.has(completo(x.correo)) ? completo(x.correo) : k }
+    const agrupar = (filas: Registro[]) => { const m = new Map<string, Registro[]>(); for (const x of filas) { const k = autor(x); if (!m.has(k)) m.set(k, []); m.get(k)!.push(x) } return m }
     const hh = agrupar(f.horaHora), opt = agrupar(f.opt)
 
     // Las ausencias se buscan con el nombre tal cual está en Talento Humano (algunos tienen espacios dobles)
@@ -200,7 +208,7 @@ export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp 
     }
     const enSemana = (filas: Registro[] | undefined, lunes: string) => (filas || []).filter(x => x.fecha >= lunes && x.fecha <= sumarDias(lunes, 6))
 
-    const porSemanas = (nombre: string, lista: Map<string, Registro[]>, semanas: string[], herr: 'AF' | 'OPT', base: { semana: number; festivo: number }) => {
+    const porSemanas = (nombre: string, lista: Map<string, Registro[]>, semanas: string[], herr: 'OPT', base: { semana: number; festivo: number }) => {
         const mias = lista.get(norm(nombre)), valores: number[] = [], partes: string[] = []
         for (const lunes of semanas) {
             const disp = disponible(nombre, lunes)
@@ -213,6 +221,24 @@ export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp 
             partes.push(`${dia(lunes)}: ${hechos} de ${exigidos}`)
         }
         return { valor: promedio(valores), texto: partes.join('; ') }
+    }
+
+    /**
+     * Hora-Hora del mes: suman los del supervisor y los de la persona asignada, contra la meta del mes (4 semanas × 4 = 16).
+     * La meta baja por festivos, por semanas en que ninguno de los dos estuvo y, en el mes en curso, por las semanas que faltan.
+     */
+    const horaHoraMes = (quienes: string[], mes: string, semanas: string[]) => {
+        let exigidos = 0, tope = 0
+        for (const lunes of semanas) {
+            const fr = reglasVigentes(f.reglas, lunes)?.herramientas.find(h => h.codigo === 'AF')?.frecuencia?.Supervisor
+            const [normal, conFestivo] = fr && fr.periodo !== 'mes' && fr.semana > 0 ? [fr.semana, fr.festivo ?? fr.semana] : [4, 3]
+            exigidos += Math.round((semanaFestivo.has(semanaDe(lunes).clave) ? conFestivo : normal) * Math.max(...quienes.map(q => disponible(q, lunes))))
+            tope = Math.max(tope, normal * 4)
+        }
+        const meta = Math.min(exigidos, tope)
+        const cuentas = quienes.map(q => ({ q, n: (hh.get(norm(q)) || []).filter(x => x.fecha.startsWith(mes)).length }))
+        const hechos = cuentas.reduce((s, x) => s + x.n, 0)
+        return { valor: meta ? Math.min(1, hechos / meta) : null, detalle: `${hechos} hechos de ${meta} del mes. ${cuentas.map(x => `${x.q}: ${x.n}`).join('; ')}` }
     }
 
     const hiluMemo = new Map<string, GrupoEE[]>()
@@ -253,8 +279,8 @@ export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp 
             if (q != null) poner('calidad', una === 'FV' ? q / META_CALIDAD_FV : q, una === 'FV' ? `${pct(q, 1)} de calidad ÷ meta de 35 %` : 'Promedio de la calidad diaria')
         }
         if (f.variacion) for (const i of ['ajuste', 'destruccion'] as const) {
-            const v = f.variacion.mes(i, mes, plantas as PlantaVar[]), m = f.variacion.meta(i, plantas as PlantaVar[])
-            if (v != null && m != null) poner(i, v >= m ? 1 : 0, `${pesosTotal(v)} contra ${pesosTotal(m)} (promedio de 2025)`)
+            const v = f.variacion.mes(i, mes, plantas as PlantaVar[]), fija = i === 'ajuste' && una ? META_AJUSTE[una] : undefined, m = fija ?? f.variacion.meta(i, plantas as PlantaVar[])
+            if (v != null && m != null) poner(i, v >= m ? 1 : 0, `${pesosTotal(v)} contra ${fija ? `la meta de ${pesosTotal(m)}` : `${pesosTotal(m)} (promedio de 2025)`}`)
         }
         if (p.esquema !== 'supervisor') continue
 
@@ -264,8 +290,13 @@ export function calcularApp(c: Config, f: Fuentes, meses: string[]): ValoresApp 
         const semanas = semanasDe(mes, f.hoy)
         const hayMes = (filas: Registro[]) => filas.some(x => x.fecha.startsWith(mes)) // sin registros de nadie: no hay con qué medir
         if (hayMes(f.horaHora)) {
-            const quien = responsableHH(c, p, mes), x = porSemanas(quien, hh, semanas, 'AF', { semana: 4, festivo: 3 })
-            poner('hora_hora', x.valor, `${quien === p.nombre_th ? '' : `De ${quien}. `}Semanas del ${x.texto}`)
+            const x = horaHoraMes([...new Set([p.nombre_th, responsableHH(c, p, mes)])], mes, semanas)
+            poner('hora_hora', x.valor, x.detalle)
+            // Para verificar: quién registró los Hora-Hora de la planta ese mes, con el nombre tal cual quedó guardado
+            const cuenta = new Map<string, number>()
+            for (const y of f.horaHora) if (y.fecha.startsWith(mes) && y.planta && plantas.includes(y.planta)) cuenta.set(y.quien || 'Sin nombre', (cuenta.get(y.quien || 'Sin nombre') || 0) + 1)
+            const v = r.get(`${p.id}|${mes}|hora_hora`)
+            if (v) v.registros = [...cuenta].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n} (${c})`).join(', ') || 'ninguno'
         }
         if (!OPT_INCOMPLETO.includes(mes) && hayMes(f.opt)) {
             const x = porSemanas(p.nombre_th, opt, semanas, 'OPT', { semana: 1, festivo: 1 })
