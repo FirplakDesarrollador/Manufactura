@@ -280,12 +280,18 @@ export async function registrarPintura(pinturaData: {
     // 2. Kilos de la pieza (kilos_vaciados es requerido): primero los de SAP (MEZCLA POLIMERO COLADO de la lista de
     //    materiales del producto); si SAP no responde o no los tiene, los de la app (Parámetros).
     let masa = 0
-    if (orden.producto_sku && typeof window !== 'undefined') {
-        try {
-            const r = await fetch(`/api/sap/kilos-ms?skus=${encodeURIComponent(orden.producto_sku)}`, { signal: AbortSignal.timeout(10000) })
-            if (r.ok) masa = Number((await r.json()).kilos?.[orden.producto_sku]) || 0
-        } catch { /* SAP no respondió: se usan los kilos de la app */ }
+    const kilosSap = async () => {
+        if (!orden.producto_sku || typeof window === 'undefined') return 0
+        // Dos intentos: el 15/12/2026 SAP falló unos minutos y varias piezas quedaron en 0 kg o con el peso de la app
+        for (let intento = 0; intento < 2; intento++) {
+            try {
+                const r = await fetch(`/api/sap/kilos-ms?skus=${encodeURIComponent(orden.producto_sku)}`, { signal: AbortSignal.timeout(7000) })
+                if (r.ok) return Number((await r.json()).kilos?.[orden.producto_sku]) || 0
+            } catch { /* SAP no respondió */ }
+        }
+        return 0 // se usan los kilos de la app
     }
+    masa = await kilosSap()
     if (!masa) masa = orden.molde_masa_teorica || orden.producto_masa || 0
     if (!masa && orden.producto_sku) {
         const { data: producto } = await supabase
@@ -295,7 +301,7 @@ export async function registrarPintura(pinturaData: {
             .maybeSingle()
         if (producto) masa = producto.masa || 0
     }
-    // Si no hay masa, usar 0 (es requerido pero 0 es válido)
+    // Si no hay masa, usar 0 (es requerido pero 0 es válido) y se avisa al registrar
     if (!masa) masa = 0
 
     // 3. Obtener información del molde
@@ -434,7 +440,11 @@ export async function registrarPintura(pinturaData: {
         throw new Error(`Error al crear registro: [${insertError.code}] ${insertError.message || JSON.stringify(insertError)}`)
     }
 
-    return { ...data, aviso_molde: avisoMolde }
+    const avisoKilos = masa > 0 ? null
+        : `La pieza de la OF ${orden.orden_fabricacion} (${orden.producto_descripcion || orden.producto_sku || 'sin producto'}) quedó registrada con 0 kg: ni SAP ni la app entregaron su peso.\n\n` +
+          `Avise para corregir "Kilos Vaciados" en Administración, Registros de Trazabilidad (código ${registrer}).`
+
+    return { ...data, aviso_molde: avisoMolde, aviso_kilos: avisoKilos }
 }
 
 export async function eliminarRegistroPintura(registroId: number, moldeSerial: string) {
