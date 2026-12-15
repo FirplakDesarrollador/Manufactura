@@ -396,6 +396,7 @@ export default function PlannerTecnicosColumnas({
       const isUnassigned = t.idtecs === 9999 || !technicians.some(tech => tech.id === t.idtecs);
       if (!isUnassigned) return;
       if (!matchesSearch({ code: `${t.code || t.csvId || ''} ${t.codigoOT || ''}`, title: t.title, maquina: t.maquina, planta: t.planta })) return;
+      if (t.status === 'Completado') return; // cumplido: no es trabajo activo pendiente de asignar
 
       const { category, dateLabel, dateStatus, rawTimestamp } = categorizeTask(t);
       const codeStr = t.code || t.csvId || `MP-${t.id}`;
@@ -493,8 +494,11 @@ export default function PlannerTecnicosColumnas({
       tasks.forEach(t => {
         if (t.idtecs !== tech.id) return;
         if (!matchesSearch({ code: `${t.code || t.csvId || ''} ${t.codigoOT || ''}`, title: t.title, maquina: t.maquina, planta: t.planta, tecnico: tech.name })) return;
+        if (t.status === 'Completado') return; // cumplido sin nueva orden: va en Completadas, no como activo (igual que Mis Tareas)
 
-        const { category, dateLabel, dateStatus, rawTimestamp } = categorizeTask(t);
+        const cat0 = categorizeTask(t);
+        const { dateLabel, dateStatus, rawTimestamp } = cat0;
+        const category = t.status === 'Incompleto' ? 'atrasadas' : cat0.category; // Incompleto = atrasada (igual que Mis Tareas)
         const codeStr = t.code || t.csvId || `MP-${t.id}`;
         const cleanCode = codeStr.replace(/^\[+|\]+$/g, '').trim();
         const cleanDuration = Math.round((t.durationHours || 0.5) * 10) / 10;

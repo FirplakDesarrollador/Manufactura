@@ -2458,6 +2458,16 @@ export default function GestionMantenimientoPage() {
     }
   };
 
+  // Código consecutivo PREV-n para una orden nueva creada desde la app. Debe ser PREV- porque cargarOrdenesPlanAbiertas
+  // solo lee 'PREV-%'; con el código del plan (PMP-) la orden quedaba invisible y la tarjeta volvía a Pendientes por Asignar.
+  const siguienteCodigoPrev = async (): Promise<string> => {
+    const { data } = await supabase.from('mantenimiento_ordenes')
+      .select('codigo').ilike('codigo', 'PREV-%').order('id', { ascending: false }).limit(2000);
+    let maxNum = 0;
+    (data || []).forEach(r => { const m = (r.codigo || '').trim().match(/^PREV-(\d+)$/i); if (m) { const n = parseInt(m[1], 10); if (n > maxNum) maxNum = n; } });
+    return `PREV-${maxNum + 1}`;
+  };
+
   const handleUpdateStatus = async (taskId: number, newStatus: string) => {
     let currentTask: MaintenanceTask | null = null;
     const updated = tasks.map(t => {
@@ -2509,7 +2519,7 @@ export default function GestionMantenimientoPage() {
         } else {
           await supabase.from('mantenimiento_ordenes').insert({
             id_plan_preventivo: task.id,
-            codigo: task.code,
+            codigo: await siguienteCodigoPrev(),
             titulo: task.title,
             maquina: task.maquina,
             planta: obtenerCodigoPlanta(task.planta, plantasNomenclatura),
@@ -2569,7 +2579,7 @@ export default function GestionMantenimientoPage() {
       try {
         await supabase.from('mantenimiento_ordenes').insert({
           id_plan_preventivo: task.id,
-          codigo: task.code,
+          codigo: await siguienteCodigoPrev(),
           titulo: task.title,
           maquina: task.maquina,
           planta: obtenerCodigoPlanta(task.planta, plantasNomenclatura),
@@ -2788,24 +2798,52 @@ export default function GestionMantenimientoPage() {
     if (assignedTask && assignedTech && assignedTech.id !== 9999) {
       const task = assignedTask as MaintenanceTask;
       try {
-        await supabase.from('mantenimiento_ordenes').insert({
-          id_plan_preventivo: task.id,
-          codigo: task.code,
-          titulo: task.title,
-          maquina: task.maquina,
-          planta: obtenerCodigoPlanta(task.planta, plantasNomenclatura),
-          id_tecnico: assignedTech.id,
-          tecnico_nombre: assignedTech.name,
-          turno: assignedTech.turno,
-          fecha_programada: new Date().toISOString().slice(0, 10),
-          duracion_estimada_min: task.durationMinutes,
-          estado: task.status || 'Pendiente',
-          fecha_apertura: formatDateForSupabase(task.fechaApertura),
-          adelantada: !!task.adelantada
-        });
+        // ¿El plan ya tiene una orden abierta? Si el Planificador no la mostraba (tarjeta de plan sin orden), es porque
+        // quedó con código viejo PMP- del bug anterior (cargarOrdenesPlanAbiertas solo lee 'PREV-%'). En ese caso se
+        // REPARA y se reasigna esa misma orden en vez de crear una duplicada.
+        const { data: abiertasPlan } = await supabase.from('mantenimiento_ordenes')
+          .select('id, codigo')
+          .eq('id_plan_preventivo', task.id)
+          .not('estado', 'in', '("Completado","No ejecutada","Cancelada")')
+          .order('id', { ascending: false });
+        const existente = (abiertasPlan || [])[0];
+        const cols = 'id, id_plan_preventivo, codigo, titulo, estado, planta, id_tecnico, tecnico_nombre, fecha_programada, fecha_apertura, fecha_cierre, comentarios_ejecucion, fotos_despues, tiempo_ejecucion_min, duracion_estimada_min, adelantada';
+        if (existente) {
+          const upd: any = { id_tecnico: assignedTech.id, tecnico_nombre: assignedTech.name, turno: assignedTech.turno };
+          if (!/^PREV-/i.test((existente.codigo || '').trim())) upd.codigo = await siguienteCodigoPrev();
+          const { error: errUpd } = await supabase.from('mantenimiento_ordenes').update(upd).eq('id', existente.id);
+          if (errUpd) alert(`No se guardó la asignación de ${task.title}: ${errUpd.message}`);
+          await cargarOrdenesPlanAbiertas();
+        } else {
+          // Sin orden abierta: se crea una nueva con código PREV-n (ver siguienteCodigoPrev).
+          const { data: nueva, error: errIns } = await supabase.from('mantenimiento_ordenes').insert({
+            id_plan_preventivo: task.id,
+            codigo: await siguienteCodigoPrev(),
+            titulo: task.title,
+            maquina: task.maquina,
+            planta: obtenerCodigoPlanta(task.planta, plantasNomenclatura),
+            id_tecnico: assignedTech.id,
+            tecnico_nombre: assignedTech.name,
+            turno: assignedTech.turno,
+            fecha_programada: new Date().toISOString().slice(0, 10),
+            duracion_estimada_min: task.durationMinutes,
+            estado: task.status || 'Pendiente',
+            fecha_apertura: formatDateForSupabase(task.fechaApertura),
+            adelantada: !!task.adelantada
+          }).select(cols).maybeSingle();
+          if (errIns) {
+            alert(`No se guardó la asignación de ${task.title}: ${errIns.message}`);
+          } else if (nueva) {
+            setOrdenesPlanAbiertas(prev => [...prev.filter(o => o.id !== nueva.id), nueva]);
+          } else {
+            // El insert pasó pero no devolvió la fila (p. ej. RLS sobre el retorno): se recarga para reflejar el estado real.
+            await cargarOrdenesPlanAbiertas();
+          }
+        }
         fetchHistoryRecords();
-      } catch (err) {
+      } catch (err: any) {
         console.error('Error al registrar asignación en Supabase:', err);
+        alert(`No se guardó la asignación de ${task.title}: ${err?.message || err}`);
       }
     }
   };
@@ -6299,10 +6337,11 @@ export default function GestionMantenimientoPage() {
           misTareas.push(tarjeta);
         });
       } else {
+        // Plan sin orden abierta: se muestra igual en las dos vistas. Un plan cumplido (sin nueva orden) se queda
+        // como Completado y va a Completadas en ambas; ya NO se regenera como pendiente/atrasado en el Planificador
+        // (antes se recreaba bajo el técnico sugerido e inflaba las atrasadas vs. Mis Tareas).
         misTareas.push(t);
-        planificador.push(t.ordenId || t.status === 'Completado'
-          ? { ...t, ordenId: null, codigoOT: null, status: 'Pendiente', observations: '', notaSistema: null, fechaApertura: null, fechaCierre: null, fotos: [], tiempoEjecucionMin: null, idtecs: t.idtecsSugerido ?? t.idtecs }
-          : t);
+        planificador.push(t);
       }
     });
     return { planificador, misTareas };
