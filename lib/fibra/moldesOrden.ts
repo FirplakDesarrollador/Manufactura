@@ -70,6 +70,17 @@ export function moldesDeOrden(orden: OrdenFabricacion, todos: Molde[]): Molde[] 
 const normNombre = (t: string | null | undefined) => String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[×*]/g, 'X').replace(/\b(MOLDE|MODELO|BRILLANTE|MATE|SOFT|NUEVO)\b/g, ' ').replace(/\s*X\s*/g, 'X').replace(/\s+/g, ' ').trim()
 
+// ¿El molde es de la misma referencia de la orden aunque esté en otro tipo de molde? (caso OF 2265608: la orden quedó con
+// el tipo "Doha Vessel 45x33 Soft Mate" y los moldes Brillante están en otro tipo). Mismo nombre sin contar el acabado y,
+// si el molde dice su acabado, debe ser el del producto.
+const acabado = (t: string | null | undefined) => (/\bMATE\b/i.test(t || '') ? 'MATE' : /\bBRILLANTE\b/i.test(t || '') ? 'BRILLANTE' : null)
+export function moldeMismaReferencia(m: Molde, orden: OrdenFabricacion): boolean {
+    const nombre = (m as any).nombre_articulo || m.molde_descripcion, propio = normNombre(nombre)
+    if (!propio || propio !== normNombre(orden.molde_descripcion)) return false
+    const a = acabado(nombre)
+    return !a || a === acabado(orden.producto_descripcion)
+}
+
 // ¿El molde es de otra referencia? (caso tipo 474: moldes de Doha, Oslo, Versa y Santorini asignados a la Aqua 80x60)
 // Se compara su nombre propio (nombre_articulo) con el de su tipo (molde_descripcion) de forma tolerante a errores
 // de escritura ("MOLEPDLAVAPLATOS KOA 63X51" sigue siendo un Koa 63X51):
