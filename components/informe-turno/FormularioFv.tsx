@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Copy, ExternalLink, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { AgregarParo, Auto, ConSugerencias, Dato, campo, etiqueta, fechaLarga, hoyBogota } from './controles';
 import { supabase } from '@/lib/supabase';
@@ -12,6 +12,7 @@ import {
     manualVacioFv, metaConversion, metaConversionPorDefecto, totalesProceso,
     TIEMPO_LABORADO_FV, TOLERANCIA_REFLEJADOS_FV_MIN, tiempoAReportarFv
 } from '@/lib/informe-turno/fv';
+import { cargarDotacionFv } from '@/lib/informe-turno/dotacionFv';
 import InputNumero from '@/components/ui/InputNumero'
 import { registrarProductividadDesdeInformeFv } from '@/lib/productividad/desdeInformeFv'
 
@@ -83,17 +84,40 @@ export default function FormularioFv() {
 
     const existente = useMemo(() => informes.find(i => i.fecha === fecha) || null, [informes, fecha]);
 
+    // Personas del Esquema de Personal FV → meta de conversión del día (personas × 1,4)
+    const [cargandoDotacion, setCargandoDotacion] = useState(false);
+    const [errorDotacion, setErrorDotacion] = useState<string | null>(null);
+    const lectura = useRef(0); // descarta lecturas de otra fecha o de otro informe
+    const leerDotacion = async () => {
+        const n = ++lectura.current;
+        setCargandoDotacion(true);
+        setErrorDotacion(null);
+        try {
+            const d = await cargarDotacionFv(fecha);
+            if (n === lectura.current) setM(p => ({ ...p, dotacion: d, metaConversion: '' }));
+        } catch (e: any) {
+            if (n === lectura.current) setErrorDotacion(e?.message || 'No se pudo leer el Esquema de Personal');
+        } finally {
+            if (n === lectura.current) setCargandoDotacion(false);
+        }
+    };
+
     // Al cambiar de fecha: si ya hay informe se carga para editar; si no, formulario nuevo
     useEffect(() => {
         const g = existente?.datos?.manual;
         const v = manualVacioFv();
         setM(g ? { ...v, ...g, pintura: { ...v.pintura, ...g.pintura }, acabado: { ...v.acabado, ...g.acabado } } : v);
         setMensaje(null);
+        lectura.current++;
+        setCargandoDotacion(false);
+        setErrorDotacion(null);
+        // Un informe guardado de días anteriores conserva su meta; el de hoy y los nuevos la leen del esquema
+        if (!g || (!g.dotacion && fecha === hoyBogota())) void leerDotacion();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fecha, existente?.id]);
 
-    // Meta de conversión: si no se escribe, se usa la del último informe guardado
-    const metaDefecto = useMemo(() => metaConversionPorDefecto(informes, fecha), [informes, fecha]);
+    // Meta de conversión: la del Esquema de Personal; si no se pudo leer, la del último informe guardado
+    const metaDefecto = useMemo(() => m.dotacion?.meta ?? metaConversionPorDefecto(informes, fecha), [m.dotacion, informes, fecha]);
     const mFinal = useMemo<ManualFv>(() => ({ ...m, metaConversion: m.metaConversion.trim() !== '' ? m.metaConversion : String(metaDefecto) }), [m, metaDefecto]);
     const texto = useMemo(() => construirTextoFv(fecha, mFinal, calidad), [fecha, mFinal, calidad]);
 
@@ -194,6 +218,7 @@ export default function FormularioFv() {
     };
 
     const guardar = async () => {
+        if (cargandoDotacion) return setMensaje({ ok: false, texto: 'Se está leyendo la meta del Esquema de Personal. Intente de nuevo en unos segundos.' });
         if (hayRepetidos) return setMensaje({ ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' });
         if (excedido) return setMensaje({ ok: false, texto: `Los paros reflejados suman ${sumaReflejados} min y el tiempo a reflejar es ${tiempoReflejar} min (máximo ${limiteReflejados} min). Ajuste los minutos.` });
         setGuardando(true);
@@ -240,7 +265,7 @@ export default function FormularioFv() {
 
     // Guarda y abre WhatsApp con el informe listo para elegir el grupo
     const enviarWhatsapp = async () => {
-        if (hayRepetidos) return guardar();
+        if (hayRepetidos || cargandoDotacion) return guardar();
         const ventana = window.open('', '_blank');
         await guardar();
         const url = `https://wa.me/?text=${encodeURIComponent(texto)}`;
@@ -315,11 +340,25 @@ export default function FormularioFv() {
                 <div>
                     <div className="flex flex-wrap items-end justify-between gap-2 mb-2">
                         <h3 className="text-sm font-black text-[#324354]">2. Producción</h3>
-                        <div className="w-36">
-                            <label className={etiqueta} title="Meta de conversión del turno (sencilla = 1, hidro = 2, multi = 3). Si no se escribe, se usa la del último informe.">Meta conversión</label>
+                        <div className="w-44">
+                            <div className="flex items-center justify-between gap-1">
+                                <label className={etiqueta} title="Meta de piezas del día en conversión (sencilla = 1, hidro = 2, multi = 3) = personas del Esquema de Personal FV × 1,4">Meta pz (conversión)</label>
+                                <button type="button" onClick={leerDotacion} disabled={cargandoDotacion} title="Traer la meta del Esquema de Personal" className="text-[#324354] hover:text-[#254153] disabled:opacity-50">
+                                    <RefreshCw className={`w-3.5 h-3.5 ${cargandoDotacion ? 'animate-spin' : ''}`} />
+                                </button>
+                            </div>
                             <InputNumero type="number" inputMode="numeric" min={0} step={1} value={mFinal.metaConversion} onChange={e => setM(p => ({ ...p, metaConversion: e.target.value }))} className={campo} />
                         </div>
                     </div>
+                    {errorDotacion ? (
+                        <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2 flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /> {errorDotacion}. Revise la meta: no se actualizó con el esquema.</p>
+                    ) : (
+                        <p className="text-[11px] text-slate-600 mb-2">
+                            {cargandoDotacion ? 'Leyendo el Esquema de Personal…'
+                                : m.dotacion ? <>Esquema de Personal: <b>{m.dotacion.personas} personas</b> × {m.dotacion.pzPersona.toLocaleString('es-CO')} = <b>{m.dotacion.meta} pz</b>{objPiezas !== m.dotacion.meta && <span className="font-bold text-amber-700"> · meta escrita a mano: {objPiezas}</span>}</>
+                                    : 'Meta guardada con el informe. Use el botón de actualizar para traerla del Esquema de Personal.'}
+                        </p>
+                    )}
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                         {bloqueProceso('pintura', 'Pintura')}
                         {bloqueProceso('acabado', 'Acabado')}
