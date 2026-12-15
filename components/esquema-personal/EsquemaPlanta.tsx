@@ -12,6 +12,7 @@ import PegarWhatsappModal from './PegarWhatsappModal';
 import EditarEstructuraModal, { type ValoresEstructura } from './EditarEstructuraModal';
 import { descargarEsquemaExcel } from './descargarExcel';
 import { dotacionDeEsquema, FACTOR_KG_MS, JORNADA_MS_SEMANA, OBJ_PHH_MS } from '@/lib/informe-turno/dotacionMs';
+import { metaPiezasFv, PZ_PERSONA_FV } from '@/lib/informe-turno/dotacionFv';
 import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
 import {
     Asignacion, ContenidoCelda, Empleado, Esquema, Novedad, PlantaEsquema, Puesto, Seccion, Turno,
@@ -252,7 +253,6 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     const resumen = esqCuenta ? resumenEsquema(planta, esqCuenta) : null;
 
     // Meta de producción del día según el personal (solo MS): mismo cálculo del Informe de Turno MS
-    const PZ_PERSONA_FV = 1.4;
     const esMs = planta.codigo.trim().toUpperCase() === 'MS';
     const [paramsMs, setParamsMs] = useState<{ objPhh: number; factorKg: number } | null>(null);
     useEffect(() => {
@@ -276,7 +276,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     }, [esMs, esq, esqCuenta, paramsMs]);
     // FV: meta de piezas del día = personas del esquema (Real, sin supervisor) × 1,4
     const esFv = planta.codigo.trim().toUpperCase() === 'FV';
-    const metaFv = esFv && resumen ? Math.round(resumen.real * PZ_PERSONA_FV) : null;
+    const metaFv = esFv && resumen ? metaPiezasFv(resumen.real) : null;
     const q = sinTildes(buscar.trim());
     const resaltada = (a?: Asignacion) => !!q && a?.empleado_id != null && sinTildes(nombreDe(a.empleado_id)).includes(q);
 
