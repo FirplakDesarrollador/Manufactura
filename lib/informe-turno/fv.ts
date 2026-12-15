@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CamposAusentismoTH } from './ausentismosTH';
+import type { DotacionFv } from './dotacionFv';
 import { supabaseTH } from '@/lib/mtto-autonomo/supabaseTH';
 import { calcularParetoFv, calcularResumenFv, type FvPieza } from '@/lib/calidad/fvCalidad';
 
@@ -30,7 +31,8 @@ export interface ManualFv {
     ausentismos: FilaAusentismo[];
     pintura: ProcesoFv;
     acabado: ProcesoFv;
-    metaConversion: string;      // meta de conversión del día (por defecto la del último informe)
+    metaConversion: string;      // meta de conversión del día (por defecto la del Esquema de Personal)
+    dotacion?: DotacionFv | null; // personas del Esquema de Personal y meta = personas × 1,4
     parosReales: FilaParo[];
     reflejados: FilaParo[];
     nivelServicio: string;       // %
@@ -217,7 +219,7 @@ export interface InformeFvGuardado {
     updated_at: string;
 }
 
-// La meta de conversión se mantiene: por defecto se toma la del último informe guardado antes de la fecha
+// Respaldo cuando no se puede leer el Esquema de Personal: se toma la del último informe guardado antes de la fecha
 export function metaConversionPorDefecto(informes: InformeFvGuardado[], fecha: string): number {
     const previo = informes
         .filter(i => i.fecha < fecha && aNumero(i.datos?.manual?.metaConversion) != null)

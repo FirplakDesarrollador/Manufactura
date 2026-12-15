@@ -12,6 +12,9 @@ import RmoldDashboard from "@/components/indicadores/RmoldDashboard";
 import CumplimientoSPDashboard from "@/components/sistema-produccion/CumplimientoSPDashboard";
 import ProductividadView from "@/components/productividad/ProductividadView";
 import TablaParos from "@/components/productividad/TablaParos";
+import VariacionDashboard from "@/components/indicadores/VariacionDashboard";
+import SupervisoresDashboard from "@/components/indicadores/SupervisoresDashboard";
+import { puedeVerSupervisores } from "@/lib/supervisores/datos";
 import NsPlantasView from "@/components/indicadores/ns-plantas/NsPlantasView";
 import { indicadoresRmoldDia, type IndicadoresRmoldDia } from "@/lib/informe-turno/rmoldTablero";
 import InputNumero from '@/components/ui/InputNumero'
@@ -167,7 +170,7 @@ const POWERBI_URLS = {
 };
 
 // Pestañas del Tablero de Control (segundo nivel), en este orden
-type VistaTablero = "hora-a-hora" | "tablero" | "bi" | "nivel-servicio" | "productividad" | "paros" | "calidad" | "mantenimiento" | "sistema-produccion" | "rmold" | "variacion" | "ausentismo";
+type VistaTablero = "hora-a-hora" | "tablero" | "bi" | "nivel-servicio" | "productividad" | "paros" | "calidad" | "mantenimiento" | "sistema-produccion" | "rmold" | "variacion" | "supervisores" | "ausentismo";
 const PESTANAS_TABLERO: { id: VistaTablero; label: string; icon: React.ReactNode }[] = [
     { id: "hora-a-hora", label: "Tiempo Real", icon: <Clock size={14} /> },
     { id: "tablero", label: "Tablero de Control", icon: <SlidersHorizontal size={14} /> },
@@ -180,13 +183,13 @@ const PESTANAS_TABLERO: { id: VistaTablero; label: string; icon: React.ReactNode
     { id: "mantenimiento", label: "Mantenimiento", icon: <Wrench size={14} /> },
     { id: "rmold", label: "RMOLD", icon: <Hammer size={14} /> },
     { id: "variacion", label: "Variación", icon: <Activity size={14} /> },
+    { id: "supervisores", label: "Indicadores Supervisores", icon: <Users size={14} /> },
     { id: "ausentismo", label: "Ausentismo", icon: <UserX size={14} /> }
 ];
 
 // Pestañas nuevas que aún no tienen tablero
 const VISTAS_EN_CONSTRUCCION: Partial<Record<VistaTablero, string>> = {
-    mantenimiento: "Indicadores de mantenimiento (preventivo, correctivo, TPM y disponibilidad de máquinas).",
-    variacion: "Variación de los indicadores frente a la meta y al periodo anterior."
+    mantenimiento: "Indicadores de mantenimiento (preventivo, correctivo, TPM y disponibilidad de máquinas)."
 };
 
 export default function IndicadoresProductividadPage() {
@@ -199,6 +202,11 @@ export default function IndicadoresProductividadPage() {
     // La pestaña queda en la dirección (?vista=calidad&sub=CALIDAD_IFI) para que al refrescar o compartir
     // el enlace se abra la misma vista
     const [urlLeida, setUrlLeida] = useState(false);
+    // Indicadores Supervisores es reservado: el botón solo le sale a quien puede entrar (la base de datos también lo bloquea)
+    const [verSupervisores, setVerSupervisores] = useState(false);
+    useEffect(() => {
+        supabase.auth.getUser().then(({ data }) => setVerSupervisores(puedeVerSupervisores(data.user?.email)));
+    }, []);
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         const vista = params.get("vista");
@@ -399,7 +407,7 @@ export default function IndicadoresProductividadPage() {
             {/* Sub-Header Actions (segundo nivel): pegado debajo del banner (h-12) */}
             <div className="w-full bg-white border-b border-[#e2ded5] px-4 shadow-2xs h-10 flex items-center sticky top-12 z-40">
                 <CarruselPestanas className="max-w-[1800px] mx-auto">
-                    {PESTANAS_TABLERO.map(p => {
+                    {PESTANAS_TABLERO.filter(p => p.id !== "supervisores" || verSupervisores).map(p => {
                         // Hasta leer ?vista= de la dirección no se marca ninguna (si no, se veía un instante "Tablero de Control")
                         const activa = urlLeida && viewMode === p.id;
                         const esCalidad = p.id === "calidad";
@@ -451,7 +459,7 @@ export default function IndicadoresProductividadPage() {
             )}
 
             {/* Main Area */}
-            <main className={`flex-1 w-full mx-auto ${viewMode === "calidad" || viewMode === "hora-a-hora" || viewMode === "rmold" || viewMode === "productividad" || viewMode === "nivel-servicio" ?"max-w-[1900px] p-2 sm:p-4 pb-6" : "max-w-7xl p-3 sm:p-4 pb-6"}`}>
+            <main className={`flex-1 w-full mx-auto ${viewMode === "calidad" || viewMode === "hora-a-hora" || viewMode === "rmold" || viewMode === "productividad" || viewMode === "nivel-servicio" || viewMode === "variacion" || viewMode === "supervisores" ?"max-w-[1900px] p-2 sm:p-4 pb-6" : "max-w-7xl p-3 sm:p-4 pb-6"}`}>
                 {!urlLeida ? <div className="min-h-[60vh]" /> : <>
                 {viewMode === "hora-a-hora" ? (
                     <div className="w-full animate-in fade-in duration-300">
@@ -484,6 +492,16 @@ export default function IndicadoresProductividadPage() {
                     // Tabla de paros (BD_PAROS) para revisar y corregir lo que registran los supervisores
                     <div className="w-full animate-in fade-in duration-300">
                         <TablaParos />
+                    </div>
+                ) : viewMode === "variacion" ? (
+                    // Variación: ajuste de inventario, destrucción e indirectos (reemplaza el Excel "Variación 2026")
+                    <div className="w-full">
+                        <VariacionDashboard />
+                    </div>
+                ) : viewMode === "supervisores" ? (
+                    // Reservado: evaluación mensual de los supervisores (reemplaza el Excel "RENDIMIENTO GLOBAL SUPERVISORES")
+                    <div className="w-full">
+                        <SupervisoresDashboard />
                     </div>
                 ) : viewMode === "ausentismo" ? (
                     <div className="w-full h-[750px] bg-white rounded-3xl shadow-sm border border-[#e2ded5] overflow-hidden">
