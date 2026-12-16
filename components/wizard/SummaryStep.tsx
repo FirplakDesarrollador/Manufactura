@@ -7,7 +7,7 @@ import { CheckCircle2, XCircle, AlertTriangle, User, Clock, CheckSquare, Trash2,
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { createExternalClient, isExternalConfigured } from "@/lib/supabase/external";
-import DetalleCiclos from "@/components/hora-a-hora/DetalleCiclos";
+import DetalleCiclos, { enMinutos } from "@/components/hora-a-hora/DetalleCiclos";
 
 export default function SummaryStep() {
     const { evaluacionActual } = useStore();
@@ -143,11 +143,13 @@ export default function SummaryStep() {
                             <div className="text-center bg-slate-50 p-4 rounded-xl flex-1 border border-slate-100 min-w-0">
                                 <span className="block text-xs font-bold text-slate-400 uppercase tracking-widest mb-1">Teórico</span>
                                 <span className={`${fitFontSize(`${evaluacionActual.tiempoCicloTeorico}s`, "2xl")} font-black text-slate-700 truncate block`}>{evaluacionActual.tiempoCicloTeorico}s</span>
+                                <span className="block text-xs font-bold text-slate-500">{enMinutos(evaluacionActual.tiempoCicloTeorico)}</span>
                             </div>
                             <div className="mx-4 text-slate-300 font-bold">VS</div>
                             <div className="text-center bg-blue-50 p-4 rounded-xl flex-1 border border-blue-100 min-w-0">
                                 <span className="block text-xs font-bold text-blue-500 uppercase tracking-widest mb-1">Prom. Real</span>
                                 <span className={`${fitFontSize(`${evaluacionActual.tiempoPromedio.toFixed(1)}s`, "2xl")} font-black text-blue-700 truncate block`}>{evaluacionActual.tiempoPromedio.toFixed(1)}s</span>
+                                <span className="block text-xs font-bold text-blue-500">{enMinutos(evaluacionActual.tiempoPromedio)}</span>
                             </div>
                         </div>
                         <p className="text-center text-sm font-bold text-slate-500 uppercase tracking-wider">

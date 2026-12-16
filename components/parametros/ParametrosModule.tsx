@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from 'react'
 import { ProductoMS } from '@/types/pintura'
-import { getProductosMS, updateProductosBulk } from '@/lib/supabase/queries/productos'
+import { ProductoSapMs, getProductosMS, getProductosSapMs, updateProductosBulk } from '@/lib/supabase/queries/productos'
 import {
     Search,
     Eraser,
@@ -25,21 +25,32 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
     const [reductionValue, setReductionValue] = useState('0.0')
     const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
     const [saving, setSaving] = useState(false)
-    // Kilos de la receta en SAP (MEZCLA POLIMERO COLADO): se traen con el botón para comparar con los de la app
-    const [kilosSap, setKilosSap] = useState<Record<string, number | null>>({})
+    // Referencias y kilos de SAP (MEZCLA POLIMERO COLADO): se actualizan solos cada lunes o con el botón
+    const [deSap, setDeSap] = useState<Map<string, ProductoSapMs>>(new Map())
     const [trayendoSap, setTrayendoSap] = useState(false)
     const [errorSap, setErrorSap] = useState('')
+    const [avisoSap, setAvisoSap] = useState('')
     const [soloDiferencias, setSoloDiferencias] = useState(false)
 
     useEffect(() => {
         loadData()
     }, [])
 
+    const cargarSap = async () => {
+        try {
+            setDeSap(new Map((await getProductosSapMs()).map(x => [x.sku, x])))
+            setErrorSap('')
+        } catch (e) {
+            setErrorSap((e as Error).message || 'No se pudieron leer los pesos de SAP')
+        }
+    }
+
     const loadData = async () => {
         setLoading(true)
         try {
             const data = await getProductosMS()
             setProductos(data)
+            await cargarSap()
         } catch (error) {
             console.error('Error loading products:', error)
         } finally {
@@ -47,7 +58,15 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
         }
     }
 
-    const difiereDeSap = (p: ProductoMS) => p.producto_sku in kilosSap && kilosSap[p.producto_sku] != null && Number(kilosSap[p.producto_sku]) !== Number(p.masa || 0)
+    const difiereDeSap = (p: ProductoMS) => { const s = deSap.get(p.producto_sku); return !!s && Number(s.kilos) !== Number(p.masa || 0) }
+    // Referencias activas en SAP que no están en la app (o están sin kilos)
+    const nuevasSap = useMemo(() => {
+        const enApp = new Set(productos.map(p => p.producto_sku))
+        const search = searchText.toLowerCase()
+        return [...deSap.values()].filter(x => !enApp.has(x.sku))
+            .filter(x => [x.sku, x.descripcion, String(x.kilos)].some(t => t.toLowerCase().includes(search)))
+            .sort((a, b) => a.descripcion.localeCompare(b.descripcion))
+    }, [productos, deSap, searchText])
 
     const filteredProductos = useMemo(() => {
         const search = searchText.toLowerCase()
@@ -58,27 +77,25 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
             (p.masa?.toString() || '').includes(search)
         ).filter(p => !soloDiferencias || difiereDeSap(p) || !(Number(p.masa) > 0))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [productos, searchText, soloDiferencias, kilosSap])
+    }, [productos, searchText, soloDiferencias, deSap])
 
-    const traerKilosSap = async () => {
-        const skus = filteredProductos.map(p => p.producto_sku).filter(Boolean)
-        if (!skus.length) return
-        if (skus.length > 150 && !confirm(`Se consultarán ${skus.length} productos en SAP; puede tardar unos minutos. ¿Continuar?`)) return
+    const actualizarDeSap = async () => {
         setTrayendoSap(true)
         setErrorSap('')
+        setAvisoSap('')
         try {
-            for (let i = 0; i < skus.length; i += 25) {
-                const r = await fetch(`/api/sap/kilos-ms?skus=${encodeURIComponent(skus.slice(i, i + 25).join(','))}`)
-                const d = await r.json()
-                if (!r.ok) throw new Error(d.error || `SAP respondió ${r.status}`)
-                setKilosSap(prev => ({ ...prev, ...d.kilos }))
-            }
+            const r = await fetch('/api/cron/parametros-ms')
+            const d = await r.json().catch(() => null)
+            if (!r.ok || !d?.ok) throw new Error(d?.error || `SAP respondió ${r.status}`)
+            await cargarSap()
+            setAvisoSap(`${d.recibidas} referencias leídas · ${d.nuevas} nuevas · ${d.pesos_cambiados} con peso cambiado`)
         } catch (e) {
             setErrorSap((e as Error).message || 'No se pudo consultar SAP')
         } finally {
             setTrayendoSap(false)
         }
     }
+    const ultimaSap = [...deSap.values()].reduce((m, x) => (x.actualizado_at > m ? x.actualizado_at : m), '')
     const conDiferencia = productos.filter(p => difiereDeSap(p)).length
 
     const handleSelectAll = () => {
@@ -202,17 +219,19 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                 <div className="flex gap-4 text-[10px] font-black uppercase tracking-wider">
                     <span className="text-slate-400">Encontrados: <b className="text-slate-700">{filteredProductos.length}</b></span>
                     <span className="text-green-600 border-l border-slate-200 pl-4">Seleccionados: <b>{selectedIds.size}</b></span>
-                    {Object.keys(kilosSap).length > 0 && <span className="text-[#d14747] border-l border-slate-200 pl-4">Distintos a SAP: <b>{conDiferencia}</b></span>}
+                    {deSap.size > 0 && <span className="text-[#d14747] border-l border-slate-200 pl-4">Distintos a SAP: <b>{conDiferencia}</b></span>}
+                    {deSap.size > 0 && <span className="text-[#324354] border-l border-slate-200 pl-4">Solo en SAP: <b>{nuevasSap.length}</b></span>}
                 </div>
                 <div className="flex items-center gap-3">
                     {errorSap && <span className="text-[10px] font-bold text-[#d14747]">{errorSap}</span>}
+                    {!errorSap && (avisoSap || ultimaSap) && <span className="text-[10px] font-bold text-slate-500">{avisoSap || `SAP: ${new Date(ultimaSap).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`}</span>}
                     <label className="flex items-center gap-1 text-[10px] font-black uppercase text-slate-500 cursor-pointer">
                         <input type="checkbox" checked={soloDiferencias} onChange={e => setSoloDiferencias(e.target.checked)} className="accent-[#324354]" /> Solo sin kilos o distintos a SAP
                     </label>
-                    <button onClick={traerKilosSap} disabled={trayendoSap || loading}
-                        title="Consulta en SAP los kilos de MEZCLA POLIMERO COLADO de la lista de materiales de los productos que se ven"
+                    <button onClick={actualizarDeSap} disabled={trayendoSap || loading}
+                        title="Trae de SAP las referencias activas de Mármol y sus kilos (MEZCLA POLIMERO COLADO). También se actualiza solo cada lunes a las 7:30 a. m."
                         className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#324354] text-white text-[10px] font-black uppercase disabled:opacity-50">
-                        {trayendoSap ? <Loader2 className="animate-spin" size={12} /> : <Weight size={12} />} Comparar con SAP
+                        {trayendoSap ? <Loader2 className="animate-spin" size={12} /> : <Weight size={12} />} {trayendoSap ? 'Leyendo SAP…' : 'Actualizar de SAP'}
                     </button>
                 </div>
             </div>
@@ -234,7 +253,7 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                                 <th className="p-3">Sku</th>
                                 <th className="p-3">Producto</th>
                                 <th className="p-3 text-center" title="Kilos guardados en la app para el producto">Kg producto</th>
-                                <th className="p-3 text-center" title="Kilos de MEZCLA POLIMERO COLADO en la lista de materiales de SAP (botón Comparar con SAP). Son los que se guardan al pintar.">Kg receta SAP</th>
+                                <th className="p-3 text-center" title="Kilos de MEZCLA POLIMERO COLADO en la lista de materiales de SAP (se actualiza cada lunes). Son los que se guardan al pintar.">Kg receta SAP</th>
                                 <th className="p-3 text-center">% Reduc.</th>
                                 <th className="p-3 text-center">Kg Reduc.</th>
                                 <th className="p-3 text-center bg-blue-700">Kg App</th>
@@ -247,12 +266,25 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                                 <tr>
                                     <td colSpan={10} className="p-20 text-center"><Loader2 className="animate-spin text-blue-500 mx-auto" size={40} /></td>
                                 </tr>
-                            ) : filteredProductos.length === 0 ? (
+                            ) : filteredProductos.length === 0 && nuevasSap.length === 0 ? (
                                 <tr>
                                     <td colSpan={10} className="p-20 text-center text-slate-400 font-bold italic">No se encontraron productos</td>
                                 </tr>
                             ) : (
-                                filteredProductos.map((p, idx) => (
+                                <>{nuevasSap.map(x => (
+                                    <tr key={x.sku} className="bg-[#F6F3EE] text-[11px] font-bold text-slate-600" title="Activa en SAP y sin parámetros en la app. Al pintar se usan los kilos de SAP">
+                                        <td className="p-3"></td>
+                                        <td className="p-3 text-blue-600 font-black">{x.sku}</td>
+                                        <td className="p-3 min-w-[280px] whitespace-normal break-words leading-snug">{x.descripcion} <span className="ml-1 px-1.5 py-0.5 rounded bg-[#324354] text-white text-[9px] uppercase">Solo en SAP</span></td>
+                                        <td className="p-3 text-center text-slate-300">—</td>
+                                        <td className="p-3 text-center font-black text-[#324354]"><KilosSap s={x} /></td>
+                                        <td className="p-3" colSpan={2}></td>
+                                        <td className="p-3 text-center bg-blue-50 font-black text-blue-700 text-sm">{x.kilos}</td>
+                                        <td className="p-3 whitespace-nowrap text-slate-400">{new Date(x.actualizado_at).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
+                                        <td className="p-3 text-slate-400">SAP</td>
+                                    </tr>
+                                ))}
+                                {filteredProductos.map((p, idx) => (
                                     <tr key={p.id} className={`${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/50'} hover:bg-blue-50/30 transition-colors text-[11px] font-bold text-slate-600`}>
                                         <td className="p-3">
                                             <button onClick={() => toggleSelect(p.id)} className="hover:scale-110 transition-transform">
@@ -266,7 +298,7 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                                         <td className="p-3 min-w-[280px] whitespace-normal break-words leading-snug">{p.producto_descripcion}</td>
                                         <td className={`p-3 text-center font-black ${!(Number(p.masa) > 0) || difiereDeSap(p) ? 'text-[#d14747] bg-red-50' : ''}`}>{Number(p.masa) > 0 ? p.masa : 'Sin kilos'}</td>
                                         <td className={`p-3 text-center font-black ${difiereDeSap(p) ? 'text-[#d14747] bg-red-50' : 'text-[#324354]'}`}>
-                                            {!(p.producto_sku in kilosSap) ? <span className="text-slate-300">—</span> : kilosSap[p.producto_sku] == null ? <span className="text-slate-400 text-[10px]">Sin mezcla en SAP</span> : kilosSap[p.producto_sku]}
+                                            <KilosSap s={deSap.get(p.producto_sku)} />
                                         </td>
                                         <td className="p-3 text-center text-orange-600">{p.porcentaje_reduccion}%</td>
                                         <td className="p-3 text-center text-orange-600">{p.kilos_reduccion}</td>
@@ -276,12 +308,22 @@ export default function ParametrosModule({ userEmail }: { userEmail: string }) {
                                         </td>
                                         <td className="p-3 text-slate-400 truncate max-w-[120px]">{p.modified_by || '-'}</td>
                                     </tr>
-                                ))
+                                ))}</>
                             )}
                         </tbody>
                     </table>
                 </div>
             </div>
         </div>
+    )
+}
+
+function KilosSap({ s }: { s?: ProductoSapMs }) {
+    if (!s) return <span className="text-slate-300" title="No está activa en SAP o no tiene mezcla">—</span>
+    return (
+        <>
+            {s.kilos}
+            {s.cambio_at && s.kilos_anterior != null && <span className="block text-[9px] font-bold text-slate-400 whitespace-nowrap">antes {s.kilos_anterior} · {new Date(s.cambio_at).toLocaleDateString('es-CO', { day: '2-digit', month: 'short' })}</span>}
+        </>
     )
 }

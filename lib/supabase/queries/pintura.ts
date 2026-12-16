@@ -292,6 +292,11 @@ export async function registrarPintura(pinturaData: {
         return 0 // se usan los kilos de la app
     }
     masa = await kilosSap()
+    if (!masa && orden.producto_sku) {
+        // Último peso leído de SAP (Parámetros se actualiza cada lunes)
+        const { data: deSap } = await supabase.from('ms_productos_sap').select('kilos').eq('sku', orden.producto_sku).maybeSingle()
+        masa = Number(deSap?.kilos) || 0
+    }
     if (!masa) masa = orden.molde_masa_teorica || orden.producto_masa || 0
     if (!masa && orden.producto_sku) {
         const { data: producto } = await supabase
@@ -300,6 +305,18 @@ export async function registrarPintura(pinturaData: {
             .eq('producto_sku', orden.producto_sku)
             .maybeSingle()
         if (producto) masa = producto.masa || 0
+    }
+    if (!masa && orden.producto_sku) {
+        // Último respaldo: el peso de la pieza más reciente de la misma referencia
+        const { data: anterior } = await supabase
+            .from('query_trazabilidad_ms')
+            .select('kilos_vaciados')
+            .eq('producto_sku', orden.producto_sku)
+            .gt('kilos_vaciados', 0)
+            .order('id', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        masa = Number(anterior?.kilos_vaciados) || 0
     }
     // Si no hay masa, usar 0 (es requerido pero 0 es válido) y se avisa al registrar
     if (!masa) masa = 0

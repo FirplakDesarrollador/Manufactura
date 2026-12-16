@@ -5,6 +5,7 @@ import React, { useState, useEffect, useMemo } from 'react'
 import { OrdenFabricacion, Molde, RegistroTrazabilidad } from '@/types/pintura'
 import { getOrdenesFabricacion, getMoldesDisponibles, registrarPintura, getRegistrosTrazabilidad, getAllMoldes, getRegistrosTrazabilidadHoy, serialConT, limiteDesmanchado, puedePintarMolde } from '@/lib/supabase/queries/pintura'
 import { diaLocal } from '@/lib/utils/date'
+import AlertaKilosMs from '@/components/marmol/AlertaKilosMs'
 import OrdenCard from './OrdenCard'
 import MoldSelector from './MoldSelector'
 import { Search, X, Calendar, History, ClipboardList } from 'lucide-react'
@@ -397,7 +398,10 @@ export default function PinturaModule({ userEmail }: PinturaModuleProps) {
                     <StatCard label="Digitado" value={metrics.digitado} color="bg-slate-50 text-slate-600" />
                     <StatCard label="Transito" value={metrics.transito} color="bg-amber-50 text-amber-600" />
                     <StatCard label="Cedi Hoy" value={metrics.cedi} color="bg-green-50 text-green-600" />
-                    <StatCard label="Kg Hoy" value={metrics.kilogramos.toFixed(1)} color="bg-blue-600 text-white" />
+                    <div className="flex items-center gap-1">
+                        <StatCard label="Kg Hoy" value={metrics.kilogramos.toFixed(1)} color="bg-blue-600 text-white" />
+                        <AlertaKilosMs version={metrics.kilogramos} />
+                    </div>
                 </div>
             </div>
 

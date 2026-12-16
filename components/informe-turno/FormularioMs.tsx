@@ -9,7 +9,7 @@ import AusentismoFila from './AusentismoFila';
 import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
     CAUSAS_PARO_MS, PROCESOS_PARO_REAL, totalMesones, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
-    TIPOS_EMPAQUE, TOLERANCIA_REFLEJADOS_MIN, informeAnteriorMs, kilosDelDia, piezasDelDia, totalEmpaque, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarEntregadoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
+    TIPOS_EMPAQUE, TOLERANCIA_REFLEJADOS_MIN, informeAnteriorMs, INICIO_CUENTA_MESONES, kilosDelDia, mesonesFabricados, piezasDelDia, totalEmpaque, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarEntregadoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
     manualVacio, tiempoAReportarMs
 } from '@/lib/informe-turno/ms';
 import { catalogoParos } from '@/lib/productividad/datos';
@@ -139,6 +139,13 @@ export default function FormularioMs() {
             if (base.acabado === String(ent.piezas)) base.acabado = '';
             if (base.kilos === String(ent.kilos)) base.kilos = '';
         }
+        // Mesones, mesas y barras guardados tal como los calculó la app: se siguen calculando solos
+        const fab = fecha >= INICIO_CUENTA_MESONES ? mesonesFabricados(ent, base) : null;
+        if (fab) {
+            if (base.mesones === String(fab.mesones)) base.mesones = '';
+            if (base.mesaTrabajo === String(fab.mesas)) base.mesaTrabajo = '';
+            if (base.barras === String(fab.barras)) base.barras = '';
+        }
         setM(base);
         setMensaje(null);
         // Personal del Esquema de Personal y meta: un informe guardado conserva los de ese día; si no los tiene, se leen
@@ -149,12 +156,19 @@ export default function FormularioMs() {
     const anterior = useMemo(() => informeAnteriorMs(informes, fecha), [informes, fecha]);
     // Acabado y Kilos: lo entregado en Control de Piso, salvo que se escriba otro valor o se borre ('-')
     const entregado = auto?.entregado?.piezas ? auto.entregado : null;
+    // Empacadas del día anterior: salen siempre del último informe guardado (no se escriben)
+    const antEmpaque = useMemo(() => Object.fromEntries(TIPOS_EMPAQUE.map(x => [x.ayer, anterior?.datos?.manual?.[x.hoy] || ''])) as Partial<ManualMs>, [anterior]);
+    // Mesones, mesas y barras fabricados: se llenan solos desde el 16/12/2026 (entregado + empacado hoy − empacado el día anterior)
+    const entregadoMes = fecha >= INICIO_CUENTA_MESONES ? entregado ?? existente?.datos?.auto?.entregado ?? null : null;
+    const fabricados = useMemo(() => mesonesFabricados(entregadoMes, { ...m, ...antEmpaque }), [entregadoMes, m, antEmpaque]);
     // La meta (piezas y kilos) sale del Esquema de Personal: KG OBJETIVO DIA = OBJ PIEZAS × 10,5
     const mFinal = useMemo<ManualMs>(() => ({ ...m, programado: m.dotacion ? String(m.dotacion.meta) : m.programado, metaKilos: m.dotacion?.metaKilos != null ? String(m.dotacion.metaKilos) : '',
         acabado: m.acabado.trim() === '' && entregado ? String(entregado.piezas) : m.acabado,
         kilos: m.kilos.trim() === '' && entregado ? String(entregado.kilos) : m.kilos,
-        // Las piezas empacadas del día anterior salen siempre del último informe guardado (no se escriben)
-        ...Object.fromEntries(TIPOS_EMPAQUE.map(x => [x.ayer, anterior?.datos?.manual?.[x.hoy] || ''])) }), [m, anterior, entregado]);
+        mesones: m.mesones.trim() === '' && fabricados ? String(fabricados.mesones) : m.mesones,
+        mesaTrabajo: m.mesaTrabajo.trim() === '' && fabricados ? String(fabricados.mesas) : m.mesaTrabajo,
+        barras: m.barras.trim() === '' && fabricados ? String(fabricados.barras) : m.barras,
+        ...antEmpaque }), [m, antEmpaque, entregado, fabricados]);
     const empHoy = totalEmpaque(mFinal, 'hoy');
     const empAyer = totalEmpaque(mFinal, 'ayer');
     const aNum = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
@@ -245,8 +259,10 @@ export default function FormularioMs() {
     // Si se borra, queda en BORRADO ('-'): el campo se ve vacío y el informe lo muestra sin dato,
     // en vez de volver a llenarse solo con el dato de Control de Piso.
     const BORRADO = '-';
-    const conDefecto = (k: CampoNumero, label: string, auto: number | undefined, origen: string) => (
-        <div>
+    // nota: de dónde sale el cálculo; solo se ve al pasar el mouse o tocar la casilla
+    const conDefecto = (k: CampoNumero, label: string, auto: number | undefined, origen: string, nota?: React.ReactNode) => (
+        <div className={nota ? 'relative group' : undefined}>
+            {nota && <div role="tooltip" className="hidden group-hover:block group-focus-within:block absolute bottom-full left-0 mb-1 z-30 w-60 rounded-lg bg-[#254153] text-white text-[11px] font-semibold leading-snug px-3 py-2 shadow-lg pointer-events-none">{nota}</div>}
             <label className={etiqueta}>{label}</label>
             <InputNumero type="number" inputMode="decimal" min={0} step="any" value={m[k] === BORRADO ? '' : m[k].trim() !== '' ? m[k] : auto != null ? String(auto) : ''} onChange={e => set(k, e.target.value === '' ? BORRADO : e.target.value)} placeholder="0" className={campo} />
             {m[k].trim() === '' ? auto != null && (
@@ -258,6 +274,16 @@ export default function FormularioMs() {
             )}
         </div>
     );
+
+    // Cuenta de los fabricados, renglón por renglón
+    const cuenta = (entregados: number | null | undefined, ayer: string, hoy: string, que: string) => fabricados && entregados != null ? (
+        <>
+            <span className="flex justify-between gap-2"><span>Entregado hoy a CEDI</span><b>{entregados}</b></span>
+            <span className="flex justify-between gap-2"><span>− Empacado el día anterior</span><b>{aNum(ayer) ?? 0}</b></span>
+            <span className="flex justify-between gap-2"><span>+ Empacado hoy</span><b>{aNum(hoy) ?? 0}</b></span>
+            <span className="flex justify-between gap-2 mt-1 pt-1 border-t border-white/30 font-black"><span>= Fabricado ({que})</span><b>{Math.max(0, entregados - (aNum(ayer) ?? 0) + (aNum(hoy) ?? 0))}</b></span>
+        </>
+    ) : undefined;
 
     const listaParos = (lista: ListaParos, titulo: string, minutosOpcional = false, opciones: string[] = CAUSAS_PARO_MS, bloqueado = false) => (
         <div className="space-y-1.5" data-paros={lista}>
@@ -501,7 +527,7 @@ export default function FormularioMs() {
                     <span className="block mt-4 mb-1.5 text-[11px] font-black uppercase text-slate-600">Entregado en Control de Piso</span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         {conDefecto('acabado', 'Acabado', entregado?.piezas, 'Control de Piso')}
-                        {conDefecto('kilos', 'Kilos vaciados (kg)', entregado?.kilos, 'Control de Piso')}
+                        {conDefecto('kilos', 'Kilos entregados CEDI (kg)', entregado?.kilos, 'Control de Piso')}
                     </div>
                     {!cargandoAuto && !entregado && <p className="mt-1.5 text-[11px] font-bold text-amber-800">{a?.errorEntregado ? `No se pudo leer lo entregado: ${a.errorEntregado}. Escriba los datos.` : 'Control de Piso no tiene piezas entregadas en esta fecha.'}</p>}
                     {!!entregado?.sinPeso && <p className="mt-1.5 text-[11px] font-bold text-amber-800">Hay {entregado.sinPeso} pieza(s) entregada(s) sin peso en Control de Piso: los kilos quedan por debajo.</p>}
@@ -582,7 +608,7 @@ export default function FormularioMs() {
                             {kgObjetivoDia == null
                                 ? 'Falta la meta del día en kilos (Personal y meta del día).'
                                 : kilosReales == null
-                                    ? 'Escriba los kilos vaciados (sección 2) para calcular el tiempo a reflejar.'
+                                    ? 'Escriba los kilos entregados al CEDI (sección 2) para calcular el tiempo a reflejar.'
                                     : `(${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg meta del día − ${kilosReales.toLocaleString('es-CO')} kg del día) × (${tiempoReal} min ÷ ${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg) = ${tiempoReflejar ?? '-'} min`}
                         </p>
                         {tiempoReflejar != null && (
@@ -605,15 +631,19 @@ export default function FormularioMs() {
                 {/* 6. Otros */}
                 <div>
                     <h3 className="text-sm font-black text-[#324354] mb-2">6. Otros</h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-2.5 [&_label]:flex [&_label]:items-end [&_label]:min-h-[34px]">{/* nombres de 1 o 2 renglones: las casillas quedan a la misma altura */}
                         {numero('reparacion', 'Piezas de reparación')}
                         {conDefecto('desgelcadas', 'Piezas desgelcadas', a?.desgelcadas, 'Control de Piso')}
-                        {numero('mesones', 'Mesones')}
-                        {numero('mesaTrabajo', 'Mesa de trabajo')}
-                        {numero('barras', 'Barras')}
+                        {conDefecto('mesones', 'Mesones', fabricados?.mesones, 'calculado', cuenta(entregadoMes?.mesones, mFinal.antMesones, mFinal.empMesones, 'mesones'))}
+                        {conDefecto('mesaTrabajo', 'Mesa de trabajo', fabricados?.mesas, 'calculado', cuenta(entregadoMes && (entregadoMes.mesas ?? 0) + (entregadoMes.barras ?? 0), mFinal.antMesasBarras, mFinal.empMesasBarras, 'mesas/barras'))}
+                        {conDefecto('barras', 'Barras', fabricados?.barras, 'calculado')}
                     </div>
-                    {/* Las mesas de trabajo y las barras cuentan como mesones */}
-                    {totalMesones(m) != null && <p className="-mt-1 mb-2.5 text-xs font-black text-[#324354]">Total mesones: {totalMesones(m)} <span className="font-semibold text-slate-500">(mesones + mesas de trabajo + barras)</span></p>}
+                    {/* Las mesas de trabajo y las barras cuentan como mesones. Misma cuenta de las piezas: entregado + empacado hoy − empacado el día anterior */}
+                    {totalMesones(mFinal) != null && (
+                        <p className="mb-2.5 text-xs font-black text-[#324354]">
+                            Mesones+mesas/barras = {totalMesones(mFinal)}
+                        </p>
+                    )}
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                         {numero('linea', 'Línea')}
                         {numero('lineaBuffer', 'Línea buffer')}

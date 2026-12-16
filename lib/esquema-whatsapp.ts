@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { cerrarPendientes, momentoCambio } from '@/lib/esquema-vigencia';
 import type { Asignacion, Empleado, Esquema, Puesto, Turno } from '@/lib/esquema-personal';
 import { candidatos, normalizar } from '@/lib/esquema-pegar';
 
@@ -315,7 +316,7 @@ export async function aplicarHorario(plantaId: number, esq: Esquema, plan: PlanH
     if (!mov.length && !plan.salen.length) return { movidos: 0, salen: 0, filas: 0 };
     const clave = (p: number, t: number) => `${p}-${t}`;
     const celdas = new Map(esq.asignaciones.map(a => [clave(a.puesto_id, a.turno_id), a]));
-    const ahora = new Date().toISOString();
+    const ahora = momentoCambio();   // desde cuándo rigen los cambios
 
     // 1. Filas nuevas que de verdad se usan
     const usadas = new Set(mov.filter(f => f.destino!.puesto.id < 0).map(f => f.destino!.puesto.id));
@@ -346,10 +347,12 @@ export async function aplicarHorario(plantaId: number, esq: Esquema, plan: PlanH
         const { error } = await supabase.from('esquema_asignaciones').insert(mov.map(f => ({
             puesto_id: puestoId(f.destino!.puesto.id), turno_id: f.destino!.turno.id, estado: 'ocupado', empleado_id: f.empleadoId,
             nuevo: f.actual?.nuevo ?? false, novedad: f.actual?.novedad ?? null,
-            ...(f.actual?.marca ? { marca: f.actual.marca } : {}), usuario_email: email || null
+            ...(f.actual?.marca ? { marca: f.actual.marca } : {}), created_at: ahora, usuario_email: email || null
         })));
         if (error) throw new Error(error.message);
     }
+
+    await cerrarPendientes(plantaId, ahora, mov.map(f => ({ puesto_id: puestoId(f.destino!.puesto.id), turno_id: f.destino!.turno.id })), [...mov.map(f => f.empleadoId), ...plan.salen.map(a => a.empleado_id)]);
 
     const turnoNum = (t: Turno) => `T${esq.turnos.findIndex(x => x.id === t.id) + 1}`;
     const partes = [
