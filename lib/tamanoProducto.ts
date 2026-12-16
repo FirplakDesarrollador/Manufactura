@@ -3,7 +3,8 @@
 // vuelve a escribir en cada sincronización. Aquí se corrigen esos productos sin tocar el dato de SAP.
 // Para agregar otro producto: una línea más con una parte de su descripción y su tamaño.
 const CORRECCIONES: { descripcion: RegExp; tamano: 'Pequena' | 'Mediana' | 'Grande' }[] = [
-    { descripcion: /LAVARROPAS\s+VERSA/i, tamano: 'Pequena' }
+    { descripcion: /LAVARROPAS\s+VERSA/i, tamano: 'Pequena' },
+    { descripcion: /DOHA\s+VESSEL/i, tamano: 'Pequena' }
 ];
 
 const VALIDOS = ['Pequena', 'Mediana', 'Grande'];

@@ -1,5 +1,5 @@
 import type { DatosAutoMs, ManualMs } from '@/lib/informe-turno/ms'
-import { PROCESOS_PARO_REAL, esAlimentacionOAlistamiento, personasAusentes, totalMesones } from '@/lib/informe-turno/ms'
+import { PROCESOS_PARO_REAL, esAlimentacionOAlistamiento, kilosDelDia, personasAusentes, piezasDelDia, totalMesones } from '@/lib/informe-turno/ms'
 import { jornadaMs } from '@/lib/informe-turno/dotacionMs'
 import type { DiaPlanta, Paro } from './calculo'
 import { cargarParametros, catalogoParos, diaRegistrado, guardarDia, ultimoDia } from './datos'
@@ -41,7 +41,7 @@ export async function registrarProductividadDesdeInformeMs(fecha: string, m: Man
 
     const dia = {
         fecha, planta: 'MS', tiempo_min: tiempo, obj_phh: base.obj_phh,
-        real_piezas: num(m.acabado), kg_real: num(m.kilos), detalle,
+        real_piezas: piezasDelDia(m), kg_real: kilosDelDia(m), detalle,   // con las piezas empacadas: + las de hoy − las del día anterior
     } as DiaPlanta
 
     // Paros: los reflejados (con su familia) cuentan en las pérdidas; los reales de pintura y vaciado quedan como registro
