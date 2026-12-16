@@ -30,6 +30,8 @@ export const RRC_MS: { nombre: string; claves: string[] }[] = [
 export interface ConteoDefecto { nombre: string; cantidad: number; fuentes?: string[] } // fuentes: defectos de ms_defectos contados
 
 export interface DatosAutoMs {
+    entregado?: EntregadoMs | null; // informes anteriores al 16/12/2026 no lo traen
+    errorEntregado?: string;
     pintura: { total: number; l1: number; l2: number; l3: number };
     colores: number;
     desgelcadas: number;               // piezas pintadas ese día que quedaron en estado Desgelcada
@@ -70,6 +72,13 @@ export interface ManualMs {
     lineaBuffer: string;
     pulido: string;
     automantenimiento: string;
+    // Piezas que quedan en empaque al cierre (sin entregar en Control de Piso) y las que quedaron el día anterior
+    empPequenas: string;
+    empMesones: string;
+    empMesasBarras: string;
+    antPequenas: string;
+    antMesones: string;
+    antMesasBarras: string;
     dotacion?: DotacionMs;   // personal del Esquema de Personal y meta del día (se guarda con el informe)
 }
 
@@ -92,8 +101,41 @@ export const manualVacio = (): ManualMs => ({
     ausentismos: [],
     programado: '', cnc: '', adm: '', ultracaster: '', acabado: '', kilos: '', metaKilos: '',
     parosPintura: [], parosVaciado: [], parosPulido: [], parosAcabado: [], reflejados: [],
-    reparacion: '', desgelcadas: '', mesones: '', mesaTrabajo: '', barras: '', linea: '', lineaBuffer: '', pulido: '', automantenimiento: ''
+    reparacion: '', desgelcadas: '', mesones: '', mesaTrabajo: '', barras: '', linea: '', lineaBuffer: '', pulido: '', automantenimiento: '',
+    empPequenas: '', empMesones: '', empMesasBarras: '', antPequenas: '', antMesones: '', antMesasBarras: ''
 });
+
+// Piezas empacadas (16/12/2026): se hicieron hoy pero se entregan en Control de Piso al día siguiente.
+// Suman en las piezas y kilos de hoy, y se restan de los del día siguiente (ahí ya salen como entregadas).
+export const TIPOS_EMPAQUE = [
+    { hoy: 'empPequenas', ayer: 'antPequenas', nombre: 'Piezas pequeñas', kg: 10 },
+    { hoy: 'empMesones', ayer: 'antMesones', nombre: 'Mesones', kg: 25 },
+    { hoy: 'empMesasBarras', ayer: 'antMesasBarras', nombre: 'Mesas-barras', kg: 20 }
+] as const;
+
+export interface TotalEmpaque { piezas: number; kilos: number; vacio: boolean }
+export function totalEmpaque(m: Partial<ManualMs>, cual: 'hoy' | 'ayer'): TotalEmpaque {
+    const t: TotalEmpaque = { piezas: 0, kilos: 0, vacio: true };
+    for (const x of TIPOS_EMPAQUE) {
+        const v = num(m[x[cual]] ?? '');
+        if (v == null) continue;
+        t.vacio = false;
+        t.piezas += v;
+        t.kilos += v * x.kg;
+    }
+    return t;
+}
+// Último informe anterior a la fecha: lo que dejó en empaque es lo que se descuenta hoy
+export const informeAnteriorMs = (informes: InformeMsGuardado[], fecha: string) =>
+    informes.filter(i => i.fecha < fecha).sort((x, y) => (x.fecha < y.fecha ? 1 : -1))[0] || null;
+
+const conEmpaque = (valor: string, hoy: number, ayer: number) => {
+    const v = num(valor);
+    return v == null ? null : Math.round((v + hoy - ayer) * 10) / 10;
+};
+// Piezas y kilos del día: lo entregado en Control de Piso + lo que queda en empaque − lo que quedó el día anterior
+export const piezasDelDia = (m: ManualMs) => conEmpaque(m.acabado, totalEmpaque(m, 'hoy').piezas, totalEmpaque(m, 'ayer').piezas);
+export const kilosDelDia = (m: ManualMs) => conEmpaque(m.kilos, totalEmpaque(m, 'hoy').kilos, totalEmpaque(m, 'ayer').kilos);
 
 // Tiempo a reflejar = columna "TIEMPO A REPORTAR" de BD_MS en el Excel "Nivel de productividad":
 //   (KG OBJETIVO DIA − Kg entregados al CEDI) × (TIEMPO_REAL_PRODUCCION ÷ KG OBJETIVO DIA)
@@ -175,6 +217,35 @@ async function filasDelDia<T>(client: SupabaseClient, columnaFecha: string, colu
         if (!data || data.length < PAGINA) break;
     }
     return filas;
+}
+
+// Entregado en Control de Piso en el día (hora de Colombia): piezas digitadas, que pasan a Tránsito y luego a CEDI.
+// digitado_fecha se guarda en UTC. Se filtra el estado porque una pieza devuelta a otro proceso conserva la fecha.
+export interface EntregadoMs { piezas: number; kilos: number; sinPeso: number }
+export async function cargarEntregadoMs(client: SupabaseClient, fecha: string): Promise<EntregadoMs> {
+    const desde = `${fecha}T05:00:00`, hasta = `${diaSiguiente(fecha)}T05:00:00`;
+    const t: EntregadoMs = { piezas: 0, kilos: 0, sinPeso: 0 };
+    const PAGINA = 1000;
+    for (let i = 0; ; i += PAGINA) {
+        const { data, error } = await client
+            .from('query_trazabilidad_ms')
+            .select('id, kilos_vaciados')
+            .gte('digitado_fecha', desde)
+            .lt('digitado_fecha', hasta)
+            .in('estado', ['Transito', 'Cedi'])
+            .order('id', { ascending: true })
+            .range(i, i + PAGINA - 1);
+        if (error) throw error;
+        for (const r of (data || []) as { kilos_vaciados: number | string | null }[]) {
+            const kg = Number(r.kilos_vaciados) || 0;
+            t.piezas++;
+            t.kilos += kg;
+            if (!kg) t.sinPeso++;
+        }
+        if (!data || data.length < PAGINA) break;
+    }
+    t.kilos = Math.round(t.kilos * 10) / 10;
+    return t;
 }
 
 export async function cargarDatosAutoMs(client: SupabaseClient, fecha: string): Promise<DatosAutoMs> {
@@ -269,6 +340,13 @@ export async function cargarDatosAutoMs(client: SupabaseClient, fecha: string): 
         datos.errorCalidad = (e as { message?: string })?.message || 'No se pudo leer Calidad MS';
     }
 
+    // Acabado y kilos del informe: lo entregado ese día en Control de Piso
+    try {
+        datos.entregado = await cargarEntregadoMs(client, fecha);
+    } catch (e: unknown) {
+        datos.errorEntregado = (e as { message?: string })?.message || 'No se pudieron leer las piezas entregadas';
+    }
+
     return datos;
 }
 
@@ -316,9 +394,9 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
 
     l.push(`*Piezas ruteadas CNC: ${valor(m.cnc)}`, `*Piezas vaciadas ADM: ${valor(m.adm)}`, `*Piezas vaciadas Ultracaster: ${m.ultracaster.trim() === '' && a ? miles(a.vaciado.total) : valor(m.ultracaster)}`, '');
 
-    l.push(`*Acabado: ${deProgramado(num(m.acabado), prog)}`);
+    l.push(`*Acabado: ${deProgramado(piezasDelDia(m), prog)}`);
     l.push(`*Calidad: ${a?.calidad == null ? '-' : `${Math.round(a.calidad)}%`}`);
-    l.push(`*Kilos vaciados: ${num(m.kilos) == null ? '-' : `${miles(num(m.kilos)!)} kg`}`, '');
+    l.push(`*Kilos vaciados: ${kilosDelDia(m) == null ? '-' : `${miles(kilosDelDia(m)!)} kg`}`, '');
     l.push(`*Piezas revisadas en inspección: ${a ? a.revisadas : '-'}`, '');
 
     l.push('*PAROS REALES:');
@@ -338,6 +416,14 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
     l.push(`*Piezas de reparación: ${valor(m.reparacion)}`, `*Piezas desgelcadas: ${m.desgelcadas.trim() === '' && a ? miles(a.desgelcadas ?? 0) : valor(m.desgelcadas)}`, `*Mesones: ${valor(m.mesones)}`,
         `*Mesa de trabajo: ${valor(m.mesaTrabajo)}`, `*Barras: ${valor(m.barras)}`, `*Total mesones: ${totalMesones(m) ?? '-'}`, '');
     l.push(`*Línea: ${valor(m.linea)}`, `*Línea buffer: ${valor(m.lineaBuffer)}`, `*Pulido: ${valor(m.pulido)}`);
+
+    const hoy = totalEmpaque(m, 'hoy'), ayer = totalEmpaque(m, 'ayer');
+    if (!hoy.vacio || ayer.piezas) {
+        l.push('', '*PIEZAS EMPACADAS (se entregan mañana):');
+        TIPOS_EMPAQUE.forEach(x => l.push(`*${x.nombre}: ${valor(m[x.hoy])}`));
+        l.push(`*Total piezas empacadas: ${miles(hoy.piezas)} pz · ${miles(hoy.kilos)} kg`);
+        l.push(`*Descontado del día anterior: ${miles(ayer.piezas)} pz · ${miles(ayer.kilos)} kg`);
+    }
 
     return l.join('\n');
 }
@@ -374,9 +460,9 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
         ['Real Vaciado', a ? String(a.vaciado.total) : ''],
         ['ADM', n(m.adm)],
         ['CNC Pulido', n(m.cnc)],
-        ['Real Acabado', n(m.acabado)],
+        ['Real Acabado', piezasDelDia(m) == null ? '' : String(piezasDelDia(m))],
         ['CALIDAD', a?.calidad == null ? '' : `${Math.round(a.calidad)}%`],
-        ['Kg entregados al CEDI', n(m.kilos)],
+        ['Kg entregados al CEDI', kilosDelDia(m) == null ? '' : String(kilosDelDia(m))],
         ['Mesones', totalMesones(m) == null ? '' : String(totalMesones(m))],   // mesones + mesas de trabajo + barras
         ...(m.dotacion ? [['OBJ PHH', String(m.dotacion.objPhh)] as [string, string]] : [])
     ];
@@ -407,7 +493,7 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
     l.push('');
     l.push('DATOS DE REFERENCIA (no tienen columna en BD_MS):');
     if (m.dotacion?.metaKilos != null) l.push(`KG OBJETIVO DIA\t${m.dotacion.metaKilos}`);
-    if (m.dotacion?.tiempoReal != null && m.dotacion.metaKilos != null && num(m.kilos) != null) l.push(`TIEMPO A REPORTAR (min)\t${tiempoAReportarMs(m.dotacion.metaKilos, num(m.kilos), m.dotacion.tiempoReal)}`);
+    if (m.dotacion?.tiempoReal != null && m.dotacion.metaKilos != null && kilosDelDia(m) != null) l.push(`TIEMPO A REPORTAR (min)\t${tiempoAReportarMs(m.dotacion.metaKilos, kilosDelDia(m), m.dotacion.tiempoReal)}`);
     l.push(`Piezas vaciadas Ultracaster\t${ultracaster}`, `Colores\t${a ? a.colores : ''}`, `Piezas revisadas en inspección\t${a ? a.revisadas : ''}`);
     l.push(`Ausentismos\t${aus.map(x => `${x.nombre.trim()}${x.motivo.trim() ? ` (${x.motivo.trim().toLowerCase()})` : ''}`).join('; ')}`);
     l.push(`Piezas de reparación\t${n(m.reparacion)}`, `Piezas desgelcadas\t${desgelcadas}`, `Mesa de trabajo\t${n(m.mesaTrabajo)}`, `Barras\t${n(m.barras)}`);

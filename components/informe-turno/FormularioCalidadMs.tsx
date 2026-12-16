@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Copy, Eye, EyeOff, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Eye, EyeOff, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { Auto, ConSugerencias, Dato, campo, etiqueta, fechaLarga, hoyBogota } from './controles';
+import { AvisoCopia, BotonCopiarGuardar, type ResultadoGuardar, useCopiarGuardar } from './CopiarGuardar';
 import { supabase } from '@/lib/supabase';
 import {
     CORTES_CALIDAD_MS, CorteCalidadMs, DatosCalidadMs, InformeCalidadMsGuardado, ManualCalidadMs, cargarDatosCalidadMs, cargarInformesCalidadMs,
@@ -25,13 +26,13 @@ export default function FormularioCalidadMs() {
     const [m, setM] = useState<ManualCalidadMs>(manualCalidadVacio());
     const [guardando, setGuardando] = useState(false);
     const [mensaje, setMensaje] = useState<{ ok: boolean; texto: string } | null>(null);
-    const [copiado, setCopiado] = useState(false);
+    const [listaLeida, setListaLeida] = useState(false);
 
     useEffect(() => {
         let vivo = true;
         cargarInformesCalidadMs(supabase)
-            .then(d => { if (vivo) { setInformes(d); setErrorInformes(null); } })
-            .catch(e => { if (vivo) setErrorInformes(e?.message || 'No se pudieron cargar los informes'); });
+            .then(d => { if (vivo) { setInformes(d); setErrorInformes(null); setListaLeida(true); } })
+            .catch(e => { if (vivo) { setErrorInformes(e?.message || 'No se pudieron cargar los informes'); setListaLeida(true); } });
         return () => { vivo = false; };
     }, [recarga]);
 
@@ -86,34 +87,26 @@ export default function FormularioCalidadMs() {
 
     const alternar = (k: string) => setM(p => ({ ...p, ocultos: p.ocultos.includes(k) ? p.ocultos.filter(x => x !== k) : [...p.ocultos, k] }));
 
-    const guardar = async () => {
+    const avisar = (r: ResultadoGuardar) => { setMensaje(r); return r; };
+    const guardar = async (): Promise<ResultadoGuardar> => {
         setGuardando(true);
         setMensaje(null);
         try {
             await guardarInformeCalidadMs(supabase, { id: existente?.id, fecha, corte, manual: m, auto, texto });
-            setMensaje({ ok: true, texto: `Reporte ${labelCorte} del ${fechaLarga(fecha)} guardado.` });
+            setListaLeida(false);
             setRecarga(n => n + 1);
+            return avisar({ ok: true, texto: `Reporte ${labelCorte} del ${fechaLarga(fecha)} guardado.` });
         } catch (e: any) {
-            setMensaje({ ok: false, texto: e?.message || 'No se pudo guardar el informe' });
+            return avisar({ ok: false, texto: e?.message || 'No se pudo guardar el informe' });
         } finally {
             setGuardando(false);
         }
     };
 
-    const copiar = async () => {
-        try {
-            await navigator.clipboard.writeText(texto);
-        } catch {
-            const ta = document.createElement('textarea');
-            ta.value = texto;
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            ta.remove();
-        }
-        setCopiado(true);
-        setTimeout(() => setCopiado(false), 2500);
-    };
+    const { estado: estadoCopia, aviso: avisoCopia, copiarGuardar } = useCopiarGuardar({
+        clave: `${fecha}|${corte}`, fecha, texto, manual: m, existente, guardar,
+        cargando: !listaLeida || cargando
+    });
 
     // Guarda y abre WhatsApp con el informe listo para elegir el grupo
     const enviarWhatsapp = async () => {
@@ -295,17 +288,16 @@ export default function FormularioCalidadMs() {
 
             <aside className="lg:col-span-5 space-y-3">
                 <section className="bg-[#324354] text-white rounded-2xl p-3 shadow-sm space-y-2 lg:sticky lg:top-[100px]">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-[10px] font-black uppercase tracking-wider text-white/70">Mensaje para WhatsApp</h3>
                         <div className="flex gap-1.5">
-                            <button onClick={copiar} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center gap-1">
-                                {copiado ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copiado ? 'Copiado' : 'Copiar'}
-                            </button>
+                            <BotonCopiarGuardar estado={estadoCopia} onClick={copiarGuardar} disabled={guardando} />
                             <button onClick={enviarWhatsapp} disabled={guardando} className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1fb757] text-[#0b3d1f] text-xs font-black flex items-center gap-1 disabled:opacity-50" title="Guarda el reporte y abre WhatsApp para elegir el grupo">
                                 <Send className="w-3.5 h-3.5" /> Guardar y enviar
                             </button>
                         </div>
                     </div>
+                    <AvisoCopia texto={avisoCopia} />
                     <pre className="bg-white text-[#1f2c36] rounded-xl p-3 text-[11.5px] leading-snug whitespace-pre-wrap font-sans max-h-[calc(100vh-190px)] overflow-y-auto">{texto}</pre>
                 </section>
 
