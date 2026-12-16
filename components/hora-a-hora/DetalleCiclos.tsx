@@ -5,7 +5,8 @@ import { useState } from "react";
 import { ChevronDown, ChevronUp, ListOrdered } from "lucide-react";
 import type { CicloMedido } from "@/lib/store";
 
-const enMinutos = (seg: number) => `${(seg / 60).toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} min`;
+/** Segundos → minutos con coma decimal: 2138,4 s = 35,6 min */
+export const enMinutos = (seg: number) => `${(seg / 60).toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} min`;
 const enSegundos = (seg: number) => `${seg.toLocaleString("es-CO", { maximumFractionDigits: 1 })}s`;
 const hora = (ts: number) => (ts ? new Date(ts).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" }) : "");
 

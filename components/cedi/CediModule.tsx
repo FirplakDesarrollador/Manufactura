@@ -12,6 +12,7 @@ import { useEntregasCedi, descargarCsvEntregas, descargarExcelEntregas } from '@
 import { BotonCerrarEntrega, ChipEntregasHoy, filtrarPorEntrega, SeleccionEntrega } from '@/components/muebles/EntregasCediUi'
 import CediList from './CediList'
 import { diaLocal } from '@/lib/utils/date'
+import AlertaKilosMs from '@/components/marmol/AlertaKilosMs'
 import OrdenCard from '../pintura/OrdenCard'
 import * as XLSX from 'xlsx'
 
@@ -174,7 +175,10 @@ export default function CediModule({ userEmail }: { userEmail: string }) {
                         <StatCard label="Digitado" value={totalDigitado} color="blue" />
                         <StatCard label="Transito" value={totalTransito} color="orange" />
                         <StatCard label="Cedi" value={countCediHoy} color="green" />
+                        <div className="flex items-center gap-1">
                         <StatCard label="Kilogramos" value={totalKilogramos.toFixed(1) as any} color="slate" />
+                        <AlertaKilosMs version={totalKilogramos} />
+                    </div>
                     </div>
 
                     {/* Actions */}

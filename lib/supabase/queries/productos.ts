@@ -15,6 +15,15 @@ export async function getProductosMS(): Promise<ProductoMS[]> {
     return data || []
 }
 
+/** Referencias activas y kilos de SAP (los actualiza /api/cron/parametros-ms cada lunes) */
+export interface ProductoSapMs { sku: string; descripcion: string; kilos: number; kilos_anterior: number | null; cambio_at: string | null; actualizado_at: string }
+export async function getProductosSapMs(): Promise<ProductoSapMs[]> {
+    const { data, error } = await supabase.from('ms_productos_sap')
+        .select('sku, descripcion, kilos, kilos_anterior, cambio_at, actualizado_at').eq('activo', true).order('sku').limit(1000)
+    if (error) throw new Error(/ms_productos_sap/.test(error.message) ? 'Falta ejecutar parametros_ms_sap.sql en Supabase.' : error.message)
+    return (data || []) as ProductoSapMs[]
+}
+
 export async function updateProductosBulk(
     ids: number[],
     data: {

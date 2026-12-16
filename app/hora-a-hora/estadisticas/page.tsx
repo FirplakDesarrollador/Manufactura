@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import { EvaluacionHoraHora } from "@/lib/store";
+import { enMinutos } from "@/components/hora-a-hora/DetalleCiclos";
 import { fetchEvaluaciones } from "@/lib/db/horaHora";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -556,13 +557,14 @@ export default function Estadisticas() {
                                 { label: "Prom. Rendimiento", value: `${promRend.toFixed(1)}%`, color: "border-l-emerald-500", textColor: promRend >= 90 ? "text-emerald-600" : promRend >= 80 ? "text-amber-500" : "text-slate-500" },
                                 { label: "Prom. Calidad", value: `${promCal.toFixed(1)}%`, color: "border-l-blue-500", textColor: promCal >= 90 ? "text-emerald-600" : promCal >= 80 ? "text-amber-500" : "text-slate-500" },
                                 { label: "Cumplimiento HDT", value: `${hdtPct.toFixed(0)}%`, color: "border-l-purple-500", textColor: hdtPct >= 90 ? "text-emerald-600" : "text-amber-500" },
-                                { label: "Prom. Ciclo", value: `${promCiclo.toFixed(1)}s`, color: "border-l-cyan-500", textColor: "text-cyan-600" },
+                                { label: "Prom. Ciclo", value: `${promCiclo.toFixed(1)}s`, detalle: enMinutos(promCiclo), color: "border-l-cyan-500", textColor: "text-cyan-600" },
                                 { label: "Total Defectos", value: totalDefectos.toString(), color: "border-l-rose-400", textColor: "text-slate-600" },
                             ].map((kpi, i) => (
                                 <Card key={i} className={`shadow-sm border-l-4 ${kpi.color} hover:shadow-md transition-shadow bg-white`}>
                                     <CardContent className="p-3 flex flex-col justify-center">
                                         <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider leading-tight">{kpi.label}</span>
                                         <span className={`text-2xl font-black ${kpi.textColor}`}>{kpi.value}</span>
+                                        {"detalle" in kpi && <span className="text-xs font-bold text-slate-500">{kpi.detalle}</span>}
                                     </CardContent>
                                 </Card>
                             ))}

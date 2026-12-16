@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertCircle, AlertTriangle, ChevronDown, ClipboardPaste, Download, History, Loader2, Pencil, Plus, Printer,
-    Maximize2, RefreshCw, Search, Star, Trash2, UserPlus, Users, ZoomIn, ZoomOut
+    Maximize2, RefreshCw, Search, Star, Trash2, UserPlus, Users, X, ZoomIn, ZoomOut
 } from 'lucide-react';
 import EditorCelda, { BuscadorPersona } from './EditorCelda';
 import MenuCelda from './MenuCelda';
@@ -11,12 +11,13 @@ import PegarExcelModal from './PegarExcelModal';
 import PegarWhatsappModal from './PegarWhatsappModal';
 import EditarEstructuraModal, { type ValoresEstructura } from './EditarEstructuraModal';
 import { descargarEsquemaExcel } from './descargarExcel';
+import { type Vigencia, fechaVigencia, fijarVigencia, hoyEsquema, mananaEsquema } from '@/lib/esquema-vigencia';
 import { dotacionDeEsquema, FACTOR_KG_MS, JORNADA_MS_SEMANA, OBJ_PHH_MS } from '@/lib/informe-turno/dotacionMs';
 import { metaPiezasFv, PZ_PERSONA_FV } from '@/lib/informe-turno/dotacionFv';
 import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
 import {
     Asignacion, ContenidoCelda, Empleado, Esquema, Novedad, PlantaEsquema, Puesto, Seccion, Turno,
-    cargarEmpleadosPorId, cargarEsquema, crearEstructura, editarEstructura, guardarCelda, guardarNovedad, intercambiarOrden,
+    cargarEmpleadosPorId, cargarEsquema, cargarEsquemaEnFecha, crearEstructura, editarEstructura, guardarCelda, guardarNovedad, intercambiarOrden,
     guardarMarca, liberarEnOtrasPlantas, MARCAS, moverCelda, quitarNovedad, resumenEsquema, ubicacionesEnOtrasPlantas
 } from '@/lib/esquema-personal';
 
@@ -82,6 +83,8 @@ const COLORES_TURNO = [
 ];
 const colorTurno = (i: number) => COLORES_TURNO[(i < 0 ? 0 : i) % COLORES_TURNO.length];
 
+const fechaTexto = (f: string) => new Date(`${f}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: 'numeric', month: 'long' });
+
 type Arrastre = { tipo: 'celda'; a: Asignacion } | { tipo: 'empleado'; e: Empleado; novedad?: Novedad };
 
 export default function EsquemaPlanta({ planta, editor, email, empleados, errorEmpleados, onPlantaCambio }: {
@@ -96,6 +99,10 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     const [error, setError] = useState<string | null>(null);
     const [cargando, setCargando] = useState(true);
     const [recarga, setRecarga] = useState(0);
+    // Desde qué día rigen los cambios (por defecto mañana, para no mover la meta de hoy) y el esquema que cuenta hoy
+    const [vigencia, setVigencia] = useState<Vigencia>('manana');
+    const [esqHoy, setEsqHoy] = useState<Esquema | null>(null);
+    useEffect(() => { fijarVigencia(vigencia); return () => fijarVigencia('hoy'); }, [vigencia]);
     const [estructura, setEstructura] = useState(false);
     // Ventana para crear o editar un turno, sección, puesto o los datos de la planta
     const [editItem, setEditItem] = useState<
@@ -175,6 +182,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
             .then(d => { if (vivo) { setEsq(d); setError(null); } })
             .catch(e => { if (vivo) setError(e?.message || 'No se pudo cargar el esquema'); })
             .finally(() => { if (vivo) setCargando(false); });
+        cargarEsquemaEnFecha(planta.id, hoyEsquema()).then(d => { if (vivo) setEsqHoy(d); }).catch(() => { if (vivo) setEsqHoy(null); });
         return () => { vivo = false; };
     }, [planta.id, recarga]);
 
@@ -186,7 +194,8 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         setAviso(null);
         try {
             await fn();
-            if (ok) setAviso({ ok: true, texto: ok });
+            const desde = fechaVigencia(vigencia) > hoyEsquema() ? `Rige desde el ${fechaTexto(fechaVigencia(vigencia))}; hoy no cambia.` : '';
+            if (ok || desde) setAviso({ ok: true, texto: [ok || 'Cambio guardado.', desde].filter(Boolean).join(' ') });
             recargar();
             return true;
         } catch (e) {
@@ -195,7 +204,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         } finally {
             setGuardando(false);
         }
-    }, [recargar]);
+    }, [recargar, vigencia]);
 
     const celdas = useMemo(() => new Map((esq?.asignaciones || []).map(a => [clave(a.puesto_id, a.turno_id), a])), [esq]);
     const puestoPorId = useMemo(() => new Map((esq?.puestos || []).map(p => [p.id, p])), [esq]);
@@ -251,6 +260,13 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     }, [esq, empleados.length, activosTh, puestoPorId, turnoPorId, nombreDe, motivoFuera, noExisteEnTh]);
 
     const resumen = esqCuenta ? resumenEsquema(planta, esqCuenta) : null;
+    // Lo que cuenta hoy, cuando hay cambios que rigen desde otro día
+    const esqHoyCuenta = esqHoy ? {
+        ...esqHoy,
+        asignaciones: esqHoy.asignaciones.filter(a => !(a.estado === 'ocupado' && noExisteEnTh(a.empleado_id))),
+        novedades: esqHoy.novedades.filter(n => !noExisteEnTh(n.empleado_id))
+    } : null;
+    const realHoy = esqHoyCuenta ? resumenEsquema(planta, esqHoyCuenta).real : null;
 
     // Meta de producción del día según el personal (solo MS): mismo cálculo del Informe de Turno MS
     const esMs = planta.codigo.trim().toUpperCase() === 'MS';
@@ -277,6 +293,9 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     // FV: meta de piezas del día = personas del esquema (Real, sin supervisor) × 1,4
     const esFv = planta.codigo.trim().toUpperCase() === 'FV';
     const metaFv = esFv && resumen ? metaPiezasFv(resumen.real) : null;
+    const metaHoy = esqHoyCuenta && realHoy != null ? (metaMs ? dotacionDeEsquema(esqHoyCuenta, JORNADA_MS_SEMANA, metaMs.objPhh).meta : esFv ? metaPiezasFv(realHoy) : null) : null;
+    const metaEsquema = metaMs?.meta ?? metaFv;
+    const hoyDistinto = realHoy != null && resumen != null && (realHoy !== resumen.real || metaHoy !== metaEsquema);
     const q = sinTildes(buscar.trim());
     const resaltada = (a?: Asignacion) => !!q && a?.empleado_id != null && sinTildes(nombreDe(a.empleado_id)).includes(q);
 
@@ -325,6 +344,30 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         catch (e) { setAviso({ ok: false, texto: (e as Error)?.message || 'No se pudo pasar de planta' }); return false; }
     };
 
+    // Una persona está en un puesto o en novedades, no en los dos: al ubicarla en una celda sale de novedades
+    const sacarDeNovedades = async (id: number, nombre: string) => {
+        for (const n of (esq?.novedades || []).filter(x => x.empleado_id === id)) await quitarNovedad(planta.id, n, nombre, email);
+    };
+    // …y al pasarla a novedades su puesto queda vacío
+    const pasarANovedades = async (id: number, nombre: string): Promise<boolean> => {
+        const previa = esq?.novedades.find(n => n.empleado_id === id);
+        const en = (esq?.asignaciones || []).filter(a => a.empleado_id === id && a.estado === 'ocupado')
+            .map(a => ({ a, p: puestoPorId.get(a.puesto_id), t: turnoPorId.get(a.turno_id) }))
+            .flatMap(({ a, p, t }) => (p && t ? [{ a, p, t }] : []));
+        const donde = en.map(x => `${x.p.nombre} · ${x.t.nombre}`).join(' y ');
+        const obs = prompt(`Observación para ${nombre} (ej. Vacaciones, Incapacidad larga, Apoyo FV):${donde ? `\n\nSale de ${donde}; ese puesto queda vacío.` : ''}`, previa?.observacion || '');
+        if (obs == null) return false;
+        return hacer(async () => {
+            await guardarNovedad(planta.id, { id: previa?.id, empleado_id: id, observacion: obs, cuenta_fte: previa?.cuenta_fte ?? true }, nombre, email);
+            for (const x of en) await guardarCelda(planta.id, x.p, x.t, x.a, null, email, nombre);
+        }, `${nombre} quedó en novedades${donde ? ` y salió de ${donde}` : ''}.`);
+    };
+    const quitarDeCelda = async (puesto: Puesto, turno: Turno, a: Asignacion) => {
+        const nombre = nombreDe(a.empleado_id);
+        if (!confirm(`¿Quitar a ${nombre} de ${puesto.nombre} · ${turno.nombre}? El puesto queda vacío.`)) return;
+        await hacer(() => guardarCelda(planta.id, puesto, turno, a, null, email, nombre), `${nombre} salió de ${puesto.nombre} · ${turno.nombre}.`);
+    };
+
     // Ubica a una persona (de Sin ubicar o de Novedades) en una celda
     const colocarPersona = async (puesto: Puesto, turno: Turno, e: Empleado, novedad?: Novedad) => {
         if (!editor) return;
@@ -337,7 +380,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         await hacer(async () => {
             if (anterior && pAnt && tAnt) await guardarCelda(planta.id, pAnt, tAnt, anterior, null, email, e.nombre);
             await guardarCelda(planta.id, puesto, turno, destino, { empleado: { id: e.id, nombre: e.nombre }, estado: 'ocupado', nuevo: false, novedad: '' }, email, nombreDe(destino?.empleado_id ?? null));
-            if (novedad) await quitarNovedad(planta.id, novedad, e.nombre, email);
+            await sacarDeNovedades(e.id, e.nombre);
         }, `${e.nombre} quedó en ${puesto.nombre} · ${turno.nombre}${novedad ? ' (salió de novedades)' : ''}.`);
     };
 
@@ -352,6 +395,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
         const ok = await hacer(async () => {
             if (per && anterior && pAnt && tAnt) await guardarCelda(planta.id, pAnt, tAnt, anterior, null, email, per.nombre);
             await guardarCelda(planta.id, celdaAbierta.puesto, celdaAbierta.turno, actual, c, email, nombreDe(actual?.empleado_id ?? null));
+            if (per && per.id !== actual?.empleado_id) await sacarDeNovedades(per.id, per.nombre);
         }, per && anterior && pAnt && tAnt ? `${per.nombre} pasó de ${pAnt.nombre} · ${tAnt.nombre} a ${celdaAbierta.puesto.nombre} · ${celdaAbierta.turno.nombre}.` : undefined);
         if (ok) setCeldaAbierta(null);
     };
@@ -372,6 +416,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
             await hacer(async () => {
                 if (anterior && pAnt && tAnt) await guardarCelda(planta.id, pAnt, tAnt, anterior, null, email, per.nombre);
                 await guardarCelda(planta.id, puesto, turno, actual, { empleado: { id: per.id, nombre: per.nombre }, estado: 'ocupado', nuevo: false, novedad: '' }, email, nombreActual);
+                await sacarDeNovedades(per.id, per.nombre);
             }, anterior && pAnt && tAnt ? `${per.nombre} pasó de ${pAnt.nombre} · ${tAnt.nombre} a ${puesto.nombre} · ${turno.nombre}.` : undefined);
         } else if (accion.estado) {
             await hacer(() => guardarCelda(planta.id, puesto, turno, actual, { empleado: null, estado: accion.estado!, nuevo: false, novedad: '' }, email, nombreActual));
@@ -551,6 +596,13 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         : <>
                             {repetida && <AlertCircle className="w-4 h-4 text-blue-700 shrink-0" aria-label="Persona repetida" />}
                             <span className={`truncate font-semibold ${fuera ? 'text-rose-700 line-through' : repetida ? 'text-blue-800' : 'text-[#324354]'}`}>{nombre}</span>
+                            {editor && !estructura && (
+                                <button type="button" disabled={guardando} title={`Quitar a ${nombre} de este puesto`} aria-label={`Quitar a ${nombre} de este puesto`}
+                                    onClick={e => { e.stopPropagation(); void quitarDeCelda(puesto, turno, a); }}
+                                    className={`ml-auto shrink-0 p-1 rounded text-[#d14747] hover:bg-rose-100 print:hidden ${repetida ? '' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}>
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            )}
                         </>}
                 </div>
             </td>
@@ -634,6 +686,10 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                         </div>
                     ) : (
                         <div className="flex flex-wrap gap-1.5 print:justify-center">
+                            {hoyDistinto && (
+                                <Dato t="Hoy cuenta" v={`${realHoy} personas`} sub={metaHoy != null ? `meta ${metaHoy.toLocaleString('es-CO')} pz` : undefined}
+                                    titulo="Personal y meta de hoy (semana normal). Los demás datos y la tabla ya incluyen los cambios que rigen desde otro día." />
+                            )}
                             {metaFv != null && resumen && (
                                 <Dato t="Meta día" v={`${metaFv.toLocaleString('es-CO')} pz`}
                                     titulo={`Meta de piezas del día = personas del esquema × ${PZ_PERSONA_FV.toLocaleString('es-CO')}\n${resumen.real} personas × ${PZ_PERSONA_FV.toLocaleString('es-CO')} = ${(resumen.real * PZ_PERSONA_FV).toLocaleString('es-CO', { maximumFractionDigits: 1 })}\nNo cuenta el supervisor ni los puestos que no suman al personal.`} />
@@ -654,6 +710,20 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     )}
                 </div>
 
+                {editor && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#e2ded5] bg-white px-3 py-1.5 text-xs text-[#324354] print:hidden">
+                        <span className="font-black">Los cambios rigen desde:</span>
+                        <div className="flex rounded-lg border border-slate-300 overflow-hidden font-black">
+                            {([['hoy', 'Hoy'], ['manana', 'Mañana']] as const).map(([v, t]) => (
+                                <button key={v} type="button" onClick={() => setVigencia(v)} className={`px-3 py-1 border-l first:border-l-0 border-slate-300 ${vigencia === v ? 'bg-[#324354] text-white' : 'bg-white hover:bg-slate-50'}`}>{t}</button>
+                            ))}
+                        </div>
+                        <input type="date" min={hoyEsquema()} value={fechaVigencia(vigencia)} title="Otra fecha"
+                            onChange={e => { const f = e.target.value; if (f) setVigencia(f <= hoyEsquema() ? 'hoy' : f === mananaEsquema() ? 'manana' : f); }}
+                            className="border border-slate-300 rounded-lg px-2 py-1 font-bold outline-none focus:border-[#324354]" />
+                        <span className="text-slate-500 font-semibold">{vigencia === 'hoy' ? 'Cambian la meta y el personal de hoy.' : 'La meta y el personal de hoy quedan como están.'}</span>
+                    </div>
+                )}
                 {aviso && (
                     <p className={`text-xs font-bold rounded-lg px-3 py-1.5 print:hidden ${aviso.ok ? 'text-emerald-800 bg-emerald-50 border border-emerald-200' : 'text-rose-800 bg-rose-50 border border-rose-200'}`}>{aviso.texto}</p>
                 )}
@@ -757,8 +827,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     {verNovedades && nuevaNovedad && (
                         <div className="my-2 p-2 rounded-xl bg-[#F6F3EE] print:hidden">
                             <BuscadorPersona empleados={empleados} plantaTh={planta.planta_th} ubicacion={ubicacion} onElegir={async per => {
-                                const obs = prompt(`Observación para ${per.nombre} (ej. Incapacidad larga, Apoyo FV):`) ?? '';
-                                const ok = await hacer(() => guardarNovedad(planta.id, { empleado_id: per.id, observacion: obs, cuenta_fte: true }, per.nombre, email), `${per.nombre} agregado a novedades.`);
+                                const ok = await pasarANovedades(per.id, per.nombre);
                                 if (ok) setNuevaNovedad(false);
                             }} />
                             <button type="button" onClick={() => setNuevaNovedad(false)} className="mt-1 text-[11px] font-bold text-slate-500 hover:underline">Cancelar</button>
@@ -836,6 +905,11 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                     onPersona={persona => elegirDelMenu({ persona })}
                     onEstado={estado => elegirDelMenu({ estado: estado === 'vacante_no_activa' ? 'vacante_no_activa' : 'vacante' })}
                     onVaciar={() => elegirDelMenu({ vaciar: true })}
+                    onNovedad={() => {
+                        const a = celdas.get(clave(menu.puesto.id, menu.turno.id));
+                        setMenu(null);
+                        if (a?.empleado_id != null) void pasarANovedades(a.empleado_id, nombreDe(a.empleado_id));
+                    }}
                     onDetalle={() => { setCeldaAbierta({ puesto: menu.puesto, turno: menu.turno }); setMenu(null); }}
                     onMarca={m => {
                         const a = celdas.get(clave(menu.puesto.id, menu.turno.id));

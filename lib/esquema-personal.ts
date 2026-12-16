@@ -1,3 +1,4 @@
+import { cerrarPendientes, esCambioFuturo, momentoCambio } from '@/lib/esquema-vigencia';
 import { supabase } from '@/lib/supabase';
 import { supabaseTH } from '@/lib/mtto-autonomo/supabaseTH';
 
@@ -123,26 +124,26 @@ export async function cargarEsquema(plantaId: number): Promise<Esquema> {
 
 // Esquema como estaba al cierre de una fecha (hora Colombia). Como nada se borra, se reconstruye con
 // created_at (cuándo se creó) y, para lo que hoy está inactivo, updated_at (cuándo se quitó).
-// Para hoy o fechas futuras devuelve el esquema actual.
+// También sirve para hoy y fechas futuras: un cambio guardado “desde mañana” no cuenta hoy.
 export async function cargarEsquemaEnFecha(plantaId: number, fecha: string): Promise<Esquema> {
-    const fin = new Date(`${fecha}T23:59:59-05:00`);
-    if (fin.getTime() >= Date.now()) return cargarEsquema(plantaId);
-    const corte = fin.toISOString();
+    const corte = new Date(`${fecha}T23:59:59-05:00`).toISOString();
+    // Solo lo que pudo estar vigente: lo activo y lo que terminó después del corte
+    const posible = `activo.eq.true,updated_at.gt.${corte}`;
     // Vigente al corte: creado antes y (sigue activo o se quitó después)
     const vigente = <T extends { activo: boolean; created_at: string; updated_at: string }>(l: T[]) =>
         l.filter(x => x.created_at <= corte && (x.activo || x.updated_at > corte));
     const base = 'activo, created_at, updated_at';
     const [sec, tur, pue, nov] = await Promise.all([
-        supabase.from('esquema_secciones').select(`id, planta_id, nombre, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('orden'),
-        supabase.from('esquema_turnos').select(`id, planta_id, nombre, horario, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('orden'),
-        supabase.from('esquema_puestos').select(`id, planta_id, seccion_id, nombre, critico, cuenta_fte, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('orden'),
-        supabase.from('esquema_novedades').select(`id, planta_id, empleado_id, observacion, cuenta_fte, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).order('created_at')
+        supabase.from('esquema_secciones').select(`id, planta_id, nombre, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).or(posible).order('orden'),
+        supabase.from('esquema_turnos').select(`id, planta_id, nombre, horario, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).or(posible).order('orden'),
+        supabase.from('esquema_puestos').select(`id, planta_id, seccion_id, nombre, critico, cuenta_fte, orden, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).or(posible).order('orden'),
+        supabase.from('esquema_novedades').select(`id, planta_id, empleado_id, observacion, cuenta_fte, ${base}`).eq('planta_id', plantaId).lte('created_at', corte).or(posible).order('created_at')
     ]);
     for (const r of [sec, tur, pue, nov]) if (r.error) throw errorDe(r.error);
     const puestos = vigente(pue.data || []);
     let asignaciones: Asignacion[] = [];
     if (puestos.length) {
-        const leer = (columnas: string) => supabase.from('esquema_asignaciones').select(columnas).in('puesto_id', puestos.map(p => p.id)).lte('created_at', corte);
+        const leer = (columnas: string) => supabase.from('esquema_asignaciones').select(columnas).in('puesto_id', puestos.map(p => p.id)).lte('created_at', corte).or(posible);
         let r = await leer(`id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad, marca, ${base}`);
         if (r.error && /marca/.test(r.error.message)) r = await leer(`id, puesto_id, turno_id, empleado_id, estado, nuevo, novedad, ${base}`);
         if (r.error) throw errorDe(r.error);
@@ -199,10 +200,11 @@ export function resumenEsquema(p: PlantaEsquema, e: Esquema) {
 // ---------------------------------------------------------------------------
 
 async function registrar(plantaId: number, accion: string, detalle: string, email?: string) {
-    await supabase.from('esquema_historial').insert({ planta_id: plantaId, accion, detalle, usuario_email: email || null });
+    await supabase.from('esquema_historial').insert({ planta_id: plantaId, accion, detalle: esCambioFuturo() ? `${detalle} · desde ${ahora().slice(0, 10)}` : detalle, usuario_email: email || null });
 }
 
-const ahora = () => new Date().toISOString();
+// Momento del cambio: ahora, o el inicio del día elegido en “Los cambios rigen desde” (lib/esquema-vigencia)
+const ahora = momentoCambio;
 
 export interface ContenidoCelda {
     empleado: { id: number; nombre: string } | null;   // el nombre solo se usa para el historial
@@ -214,7 +216,17 @@ export interface ContenidoCelda {
 
 // Cambia el color con que se resalta a la persona en su celda
 export async function guardarMarca(plantaId: number, a: Asignacion, marca: MarcaCelda | null, detalle: string, email?: string) {
-    const { error } = await supabase.from('esquema_asignaciones').update({ marca, updated_at: ahora(), usuario_email: email || null }).eq('id', a.id);
+    // El color "novedad" cambia la meta: si rige desde otro día, la celda se cierra ese día y sigue con el color nuevo
+    if (esCambioFuturo() && (marca === 'novedad') !== (a.marca === 'novedad')) {
+        const m = ahora();
+        const r = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: m, usuario_email: email || null }).eq('id', a.id);
+        if (r.error) throw errorDe(r.error);
+        const n = await supabase.from('esquema_asignaciones').insert({ puesto_id: a.puesto_id, turno_id: a.turno_id, empleado_id: a.empleado_id, estado: a.estado, nuevo: a.nuevo, novedad: a.novedad, marca, created_at: m, usuario_email: email || null });
+        if (n.error) throw errorDe(n.error);
+        await registrar(plantaId, 'celda', detalle, email);
+        return;
+    }
+    const { error } = await supabase.from('esquema_asignaciones').update({ marca, updated_at: new Date().toISOString(), usuario_email: email || null }).eq('id', a.id);
     if (error) {
         if (/marca/.test(error.message)) throw new Error('Falta ejecutar esquema_marca_color.sql en Supabase (colores del esquema).');
         throw errorDe(error);
@@ -224,14 +236,16 @@ export async function guardarMarca(plantaId: number, a: Asignacion, marca: Marca
 
 // Reemplaza lo que haya en la celda (puesto × turno). contenido null = dejar la celda vacía
 export async function guardarCelda(plantaId: number, puesto: Puesto, turno: Turno, actual: Asignacion | null, contenido: ContenidoCelda | null, email?: string, nombreActual?: string) {
+    const m = ahora();
     if (actual) {
-        const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: ahora(), usuario_email: email || null }).eq('id', actual.id);
+        const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: m, usuario_email: email || null }).eq('id', actual.id);
         if (error) throw errorDe(error);
     }
     if (contenido) {
-        const { error } = await supabase.from('esquema_asignaciones').insert({ ...celdaInsert(contenido, puesto.id, turno.id), usuario_email: email || null });
+        const { error } = await supabase.from('esquema_asignaciones').insert({ ...celdaInsert(contenido, puesto.id, turno.id), created_at: m, usuario_email: email || null });
         if (error) throw errorDe(error);
     }
+    await cerrarPendientes(plantaId, m, [{ puesto_id: puesto.id, turno_id: turno.id }], [actual?.empleado_id, contenido?.empleado?.id]);
     const quien = contenido?.estado === 'ocupado' ? contenido.empleado?.nombre : contenido?.estado === 'vacante' ? 'Vacante' : contenido?.estado === 'vacante_no_activa' ? 'Vacante no activa' : 'vacío';
     const antes = actual ? (actual.estado === 'ocupado' ? nombreActual || 'persona' : 'vacante') : 'vacío';
     await registrar(plantaId, 'celda', `${puesto.nombre} · ${turno.nombre}: ${antes} → ${quien}`, email);
@@ -249,12 +263,14 @@ export async function moverCelda(plantaId: number, origen: { a: Asignacion; pues
     const detalle = `${origen.nombre}: ${origen.puesto.nombre} · ${origen.turno.nombre} → ${destino.puesto.nombre} · ${destino.turno.nombre}${destino.a ? ` (intercambio con ${destino.nombre})` : ''}`;
     // Primero se liberan las dos celdas para no chocar con la regla de una asignación por celda
     const ids = [origen.a.id, destino.a?.id].filter((x): x is number => x != null);
-    const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: ahora(), usuario_email: email || null }).in('id', ids);
+    const m = ahora();
+    const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: m, usuario_email: email || null }).in('id', ids);
     if (error) throw errorDe(error);
-    const filas = [{ ...celdaInsert(contenido(origen.a), destino.puesto.id, destino.turno.id), usuario_email: email || null }];
-    if (destino.a) filas.push({ ...celdaInsert(contenido(destino.a), origen.puesto.id, origen.turno.id), usuario_email: email || null });
+    const filas = [{ ...celdaInsert(contenido(origen.a), destino.puesto.id, destino.turno.id), created_at: m, usuario_email: email || null }];
+    if (destino.a) filas.push({ ...celdaInsert(contenido(destino.a), origen.puesto.id, origen.turno.id), created_at: m, usuario_email: email || null });
     const r = await supabase.from('esquema_asignaciones').insert(filas);
     if (r.error) throw errorDe(r.error);
+    await cerrarPendientes(plantaId, m, [{ puesto_id: origen.puesto.id, turno_id: origen.turno.id }, { puesto_id: destino.puesto.id, turno_id: destino.turno.id }], [origen.a.empleado_id, destino.a?.empleado_id]);
     await registrar(plantaId, 'mover', detalle, email);
 }
 
@@ -274,16 +290,30 @@ function celdaInsert(c: ContenidoCelda, puestoId: number, turnoId: number) {
 // Novedades (personal fuera del esquema)
 export async function guardarNovedad(plantaId: number, n: { id?: number; empleado_id: number; observacion: string; cuenta_fte: boolean }, nombre: string, email?: string) {
     const fila = { empleado_id: n.empleado_id, observacion: limpiarNombre(n.observacion) || null, cuenta_fte: n.cuenta_fte, usuario_email: email || null };
-    const { error } = n.id
-        ? await supabase.from('esquema_novedades').update({ ...fila, updated_at: ahora() }).eq('id', n.id)
-        : await supabase.from('esquema_novedades').insert({ ...fila, planta_id: plantaId });
+    const m = ahora();
+    // Si cambia "cuenta en el personal" desde otro día, la novedad se cierra ese día y sigue con el valor nuevo
+    let editar = !!n.id;
+    if (n.id && esCambioFuturo()) {
+        const { data } = await supabase.from('esquema_novedades').select('cuenta_fte').eq('id', n.id).maybeSingle();
+        if (data && data.cuenta_fte !== n.cuenta_fte) {
+            const r = await supabase.from('esquema_novedades').update({ activo: false, updated_at: m, usuario_email: email || null }).eq('id', n.id);
+            if (r.error) throw errorDe(r.error);
+            editar = false;
+        }
+    }
+    const { error } = editar
+        ? await supabase.from('esquema_novedades').update({ ...fila, updated_at: new Date().toISOString() }).eq('id', n.id!)
+        : await supabase.from('esquema_novedades').insert({ ...fila, planta_id: plantaId, created_at: m });
     if (error) throw errorDe(error);
+    if (!editar) await cerrarPendientes(plantaId, m, [], [n.empleado_id]);
     await registrar(plantaId, 'novedad', `${n.id ? 'Editó' : 'Agregó'} novedad: ${nombre}${fila.observacion ? ` (${fila.observacion})` : ''}`, email);
 }
 
 export async function quitarNovedad(plantaId: number, n: Novedad, nombre: string, email?: string) {
-    const { error } = await supabase.from('esquema_novedades').update({ activo: false, updated_at: ahora(), usuario_email: email || null }).eq('id', n.id);
+    const m = ahora();
+    const { error } = await supabase.from('esquema_novedades').update({ activo: false, updated_at: m, usuario_email: email || null }).eq('id', n.id);
     if (error) throw errorDe(error);
+    await cerrarPendientes(plantaId, m, [], [n.empleado_id]);
     await registrar(plantaId, 'novedad', `Quitó novedad: ${nombre}`, email);
 }
 
