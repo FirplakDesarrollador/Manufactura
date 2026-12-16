@@ -221,26 +221,31 @@ async function filasDelDia<T>(client: SupabaseClient, columnaFecha: string, colu
 
 // Entregado en Control de Piso en el día (hora de Colombia): piezas digitadas, que pasan a Tránsito y luego a CEDI.
 // digitado_fecha se guarda en UTC. Se filtra el estado porque una pieza devuelta a otro proceso conserva la fecha.
-export interface EntregadoMs { piezas: number; kilos: number; sinPeso: number }
+// mesones, mesas de trabajo y barras: desde el 16/12/2026, según el nombre del producto (informes anteriores no los traen)
+export interface EntregadoMs { piezas: number; kilos: number; sinPeso: number; mesones?: number; mesas?: number; barras?: number }
 export async function cargarEntregadoMs(client: SupabaseClient, fecha: string): Promise<EntregadoMs> {
     const desde = `${fecha}T05:00:00`, hasta = `${diaSiguiente(fecha)}T05:00:00`;
-    const t: EntregadoMs = { piezas: 0, kilos: 0, sinPeso: 0 };
+    const t = { piezas: 0, kilos: 0, sinPeso: 0, mesones: 0, mesas: 0, barras: 0 };
     const PAGINA = 1000;
     for (let i = 0; ; i += PAGINA) {
         const { data, error } = await client
             .from('query_trazabilidad_ms')
-            .select('id, kilos_vaciados')
+            .select('id, kilos_vaciados, producto_descripcion')
             .gte('digitado_fecha', desde)
             .lt('digitado_fecha', hasta)
             .in('estado', ['Transito', 'Cedi'])
             .order('id', { ascending: true })
             .range(i, i + PAGINA - 1);
         if (error) throw error;
-        for (const r of (data || []) as { kilos_vaciados: number | string | null }[]) {
+        for (const r of (data || []) as { kilos_vaciados: number | string | null; producto_descripcion: string | null }[]) {
             const kg = Number(r.kilos_vaciados) || 0;
             t.piezas++;
             t.kilos += kg;
             if (!kg) t.sinPeso++;
+            const nombre = normalizar(r.producto_descripcion || '');
+            if (nombre.startsWith('meson')) t.mesones++;
+            else if (nombre.startsWith('mesa')) t.mesas++;
+            else if (nombre.startsWith('barra')) t.barras++;
         }
         if (!data || data.length < PAGINA) break;
     }
@@ -356,7 +361,21 @@ export async function cargarDatosAutoMs(client: SupabaseClient, fecha: string): 
 
 const num = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
 
-// Mesones del día: las mesas de trabajo y las barras también cuentan como mesones (columna Mesones de BD_MS)
+// Mesones fabricados en el día, con la misma cuenta de las piezas: entregados + empacados hoy − empacados el día anterior.
+// Desde esta fecha se llenan solos; los informes anteriores conservan los mesones tal como se escribieron.
+export const INICIO_CUENTA_MESONES = '2026-12-16';
+export function mesonesFabricados(e: EntregadoMs | null | undefined, m: Partial<ManualMs>) {
+    if (e?.mesones == null) return null;
+    const dif = (hoy?: string, ayer?: string) => (num(hoy ?? '') ?? 0) - (num(ayer ?? '') ?? 0);
+    // Mesas y barras se empacan en un solo dato: la diferencia va a las mesas (casi todas lo son) y lo que no alcance, a las barras
+    const mesas = (e.mesas ?? 0) + dif(m.empMesasBarras, m.antMesasBarras);
+    return {
+        mesones: Math.max(0, e.mesones + dif(m.empMesones, m.antMesones)),
+        mesas: Math.max(0, mesas),
+        barras: Math.max(0, (e.barras ?? 0) + Math.min(0, mesas))
+    };
+}
+// Total: las mesas de trabajo y las barras también cuentan como mesones (columna Mesones de BD_MS)
 export function totalMesones(m: Pick<ManualMs, 'mesones' | 'mesaTrabajo' | 'barras'>): number | null {
     const v = [m.mesones, m.mesaTrabajo, m.barras].map(x => num(x ?? ''));
     return v.every(x => x == null) ? null : v.reduce<number>((t, x) => t + (x ?? 0), 0);
@@ -396,7 +415,7 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
 
     l.push(`*Acabado: ${deProgramado(piezasDelDia(m), prog)}`);
     l.push(`*Calidad: ${a?.calidad == null ? '-' : `${Math.round(a.calidad)}%`}`);
-    l.push(`*Kilos vaciados: ${kilosDelDia(m) == null ? '-' : `${miles(kilosDelDia(m)!)} kg`}`, '');
+    l.push(`*Kilos entregados CEDI: ${kilosDelDia(m) == null ? '-' : `${miles(kilosDelDia(m)!)} kg`}`, '');
     l.push(`*Piezas revisadas en inspección: ${a ? a.revisadas : '-'}`, '');
 
     l.push('*PAROS REALES:');
@@ -417,12 +436,11 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
         `*Mesa de trabajo: ${valor(m.mesaTrabajo)}`, `*Barras: ${valor(m.barras)}`, `*Total mesones: ${totalMesones(m) ?? '-'}`, '');
     l.push(`*Línea: ${valor(m.linea)}`, `*Línea buffer: ${valor(m.lineaBuffer)}`, `*Pulido: ${valor(m.pulido)}`);
 
-    const hoy = totalEmpaque(m, 'hoy'), ayer = totalEmpaque(m, 'ayer');
-    if (!hoy.vacio || ayer.piezas) {
+    const hoy = totalEmpaque(m, 'hoy');
+    if (!hoy.vacio) {
         l.push('', '*PIEZAS EMPACADAS (se entregan mañana):');
         TIPOS_EMPAQUE.forEach(x => l.push(`*${x.nombre}: ${valor(m[x.hoy])}`));
         l.push(`*Total piezas empacadas: ${miles(hoy.piezas)} pz · ${miles(hoy.kilos)} kg`);
-        l.push(`*Descontado del día anterior: ${miles(ayer.piezas)} pz · ${miles(ayer.kilos)} kg`);
     }
 
     return l.join('\n');

@@ -2,6 +2,7 @@
 
 import { useRef, useEffect, useState, useCallback } from "react";
 import { useStore } from "@/lib/store";
+import { enMinutos } from "@/components/hora-a-hora/DetalleCiclos";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -315,10 +316,12 @@ function ResultsSummary() {
                         <div className="bg-white p-3 rounded-xl border border-slate-100">
                             <p className="text-xs text-slate-500 font-semibold uppercase tracking-wider mb-1">Teórico</p>
                             <p className={`${fitFontSize(`${tiempoCicloTeorico}s`, "2xl")} font-black text-slate-700 truncate`}>{tiempoCicloTeorico}s</p>
+                            <p className="text-xs font-bold text-slate-500">{enMinutos(tiempoCicloTeorico)}</p>
                         </div>
                         <div className="bg-white p-3 rounded-xl border border-blue-100">
                             <p className="text-xs text-blue-500 font-semibold uppercase tracking-wider mb-1">Prom. Real</p>
                             <p className={`${fitFontSize(`${tiempoPromedio.toFixed(1)}s`, "2xl")} font-black text-blue-700 truncate`}>{tiempoPromedio.toFixed(1)}s</p>
+                            <p className="text-xs font-bold text-blue-500">{enMinutos(tiempoPromedio)}</p>
                         </div>
                     </div>
                     <p className="text-center text-xs font-bold text-slate-500 uppercase tracking-wider">

@@ -5,6 +5,7 @@ import MoverOfMs from './MoverOfMs'
 import React, { useState, useEffect, useMemo } from 'react'
 import { supabase } from '@/lib/supabase'
 import { diaLocal } from '@/lib/utils/date'
+import AlertaKilosMs from '@/components/marmol/AlertaKilosMs'
 import { OrdenFabricacion, RegistroTrazabilidad, Molde } from '@/types/pintura'
 import {
     updateOrdenFabricacion,
@@ -335,7 +336,10 @@ export default function AdministracionModule({ userEmail }: { userEmail?: string
                     <StatCard label="Digitado" value={stats.digitado} color="bg-slate-50 text-slate-600" />
                     <StatCard label="Transito" value={stats.transito} color="bg-amber-50 text-amber-600" />
                     <StatCard label="Cedi Hoy" value={stats.cedi} color="bg-green-50 text-green-600" />
-                    <StatCard label="Kg Hoy" value={stats.kilos.toFixed(1)} color="bg-blue-600 text-white" />
+                    <div className="flex items-center gap-1">
+                        <StatCard label="Kg Hoy" value={stats.kilos.toFixed(1)} color="bg-blue-600 text-white" />
+                        <AlertaKilosMs version={stats.kilos} />
+                    </div>
                 </CarruselPestanas>
             </div>
 

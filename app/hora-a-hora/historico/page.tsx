@@ -17,7 +17,7 @@ import { createClient } from "@/lib/supabase/client";
 import { createExternalClient } from "@/lib/supabase/external";
 import Header from "@/components/opt-sistemica/Header";
 import SubHeader from "@/components/hora-a-hora/SubHeader";
-import DetalleCiclos from "@/components/hora-a-hora/DetalleCiclos";
+import DetalleCiclos, { enMinutos } from "@/components/hora-a-hora/DetalleCiclos";
 
 // Semáforo Firplak de los indicadores (meta 90 %): verde ≥ 90 %, amarillo de 80 a 90 %, rojo por debajo de 80 %
 const colorSemaforo = (val: number) => val >= 90 ? 'text-[#3b8f50]' : val >= 80 ? 'text-[#b8962c]' : 'text-[#d14747]';
@@ -52,8 +52,6 @@ function DetailModal({ item, onClose, resolveUserName }: { item: EvaluacionHoraH
         if (len <= 7) return "text-lg";
         return "text-base";
     };
-    // Segundos → minutos (con coma decimal), p. ej. 2160 s = 36,0 min
-    const enMinutos = (seg: number) => `${(seg / 60).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} min`;
 
     return (
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto">
@@ -360,7 +358,7 @@ function EditModal({ item, onClose, onSave, onDelete }: { item: EvaluacionHoraHo
                                 <Input value={operario} onChange={e => setOperario(e.target.value)} className="font-bold" />
                             </div>
                             <div className="space-y-1 col-span-2">
-                                <Label className="text-xs text-slate-500">Tiempo Ciclo Teórico (seg)</Label>
+                                <Label className="text-xs text-slate-500">Tiempo Ciclo Teórico (seg) · {enMinutos(tiempoCicloTeorico)}</Label>
                                 <Input type="number" min="1" value={tiempoCicloTeorico} onChange={e => setTiempoCicloTeorico(Number(e.target.value))} className="font-bold" />
                             </div>
                         </div>
@@ -376,7 +374,7 @@ function EditModal({ item, onClose, onSave, onDelete }: { item: EvaluacionHoraHo
                                 <div key={c.id} className={`flex items-center gap-3 p-2.5 rounded-lg border transition-all ${c.valido ? "bg-white border-slate-200" : "bg-slate-100 border-slate-200 opacity-60"}`}>
                                     <span className="text-xs font-bold text-slate-400 w-6 text-right shrink-0">#{i + 1}</span>
                                     <Input type="number" min="0" step="0.1" value={c.duracion} onChange={e => updateCycleDuration(c.id, Number(e.target.value))} className="w-24 h-8 text-sm font-bold text-center" />
-                                    <span className="text-xs text-slate-400">seg</span>
+                                    <span className="text-xs text-slate-400 whitespace-nowrap">seg · {enMinutos(c.duracion)}</span>
                                     <div className="flex-1" />
                                     <button type="button" onClick={() => toggleCycleValid(c.id)} className={`text-xs font-bold px-2 py-1 rounded-full border transition-all ${c.valido ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-slate-200 text-slate-500 border-slate-300 line-through"}`}>{c.valido ? "Válido" : "Inválido"}</button>
                                     <button type="button" onClick={() => removeCycle(c.id)} className="text-slate-300 hover:text-rose-500 transition-colors p-1" title="Eliminar ciclo"><Trash2 size={14} /></button>
@@ -385,7 +383,7 @@ function EditModal({ item, onClose, onSave, onDelete }: { item: EvaluacionHoraHo
                         </div>
                         {ciclos.filter(c => c.valido).length > 0 && (
                             <p className="text-xs text-blue-600 font-semibold mt-3 pt-2 border-t border-blue-200">
-                                Promedio válidos: <span className="font-black">{(ciclos.filter(c => c.valido).reduce((s, c) => s + c.duracion, 0) / ciclos.filter(c => c.valido).length).toFixed(1)}s</span>
+                                Promedio válidos: <span className="font-black">{(ciclos.filter(c => c.valido).reduce((s, c) => s + c.duracion, 0) / ciclos.filter(c => c.valido).length).toFixed(1)}s ({enMinutos(ciclos.filter(c => c.valido).reduce((s, c) => s + c.duracion, 0) / ciclos.filter(c => c.valido).length)})</span>
                                 {" · "}{ciclos.filter(c => c.valido).length} ciclos válidos
                             </p>
                         )}

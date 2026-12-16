@@ -10,6 +10,7 @@ import ResumenFaltantes from '../fibra/ResumenFaltantes'
 import { actualizarTodasEnPantalla, useRevisionEnCurso, useVersionRevision, tieneFaltantes, fijarGrupo, useFaltantesGrupo } from '@/lib/fibra/revisionEntrega'
 import DigitadoList from './DigitadoList'
 import { diaLocal } from '@/lib/utils/date'
+import AlertaKilosMs from '@/components/marmol/AlertaKilosMs'
 import OrdenCard from '../pintura/OrdenCard'
 import { toast } from 'sonner'
 
@@ -169,7 +170,10 @@ export default function DigitadoModule({ userEmail }: { userEmail: string }) {
                     <SummaryCard label="Digitado" value={totalDigitado} color="blue" isPrimary />
                     <SummaryCard label="Transito" value={totalTransito} color="orange" isPrimary />
                     <SummaryCard label="Cedi" value={countCediHoy} color="green" isPrimary />
-                    <SummaryCard label="Kilogramos" value={totalKilogramos.toFixed(1)} color="slate" isPrimary />
+                    <div className="flex items-center gap-1">
+                        <SummaryCard label="Kilogramos" value={totalKilogramos.toFixed(1)} color="slate" isPrimary />
+                        <AlertaKilosMs version={totalKilogramos} />
+                    </div>
                 </div>
             </div>
 

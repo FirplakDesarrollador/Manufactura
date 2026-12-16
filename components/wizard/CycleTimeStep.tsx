@@ -10,6 +10,7 @@ import { Play, Square, Pause, Plus, Trash2, Clock, AlertCircle, XCircle } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { enMinutos } from "@/components/hora-a-hora/DetalleCiclos";
 
 export default function CycleTimeStep() {
     const { evaluacionActual, agregarCiclo, marcarCicloInvalido, cronometro, setCronometro } = useStore();
@@ -89,7 +90,7 @@ export default function CycleTimeStep() {
                 duracion: durationSecs,
                 valido: true
             });
-            toast.success(`Ciclo ${ciclos.length + 1} registrado al finalizar: ${durationSecs}s`);
+            toast.success(`Ciclo ${ciclos.length + 1} registrado al finalizar: ${durationSecs}s (${enMinutos(durationSecs)})`);
         }
 
         setIsRunning(false);
@@ -115,7 +116,7 @@ export default function CycleTimeStep() {
         // Reset for next lap automatically
         setStartTime(now);
         setElapsedTime(0);
-        toast.success(`Ciclo ${ciclos.length + 1} registrado: ${durationSecs}s`);
+        toast.success(`Ciclo ${ciclos.length + 1} registrado: ${durationSecs}s (${enMinutos(durationSecs)})`);
     };
 
     const addManualCycle = () => {
@@ -136,7 +137,7 @@ export default function CycleTimeStep() {
         });
 
         setManualTime("");
-        toast.success(`Ciclo ${ciclos.length + 1} registrado manualmente: ${time}s`);
+        toast.success(`Ciclo ${ciclos.length + 1} registrado manualmente: ${time}s (${enMinutos(time)})`);
     };
 
     const invalidateCycle = (id: string) => {
@@ -175,6 +176,7 @@ export default function CycleTimeStep() {
                         <span className="text-xl font-black text-slate-700 mt-0.5">
                             {evaluacionActual?.tiempoPromedio?.toFixed(1) || "0.0"}<span className="text-xs font-normal text-slate-400 ml-0.5">s</span>
                         </span>
+                        <span className="text-[11px] font-bold text-slate-500">{enMinutos(evaluacionActual?.tiempoPromedio || 0)}</span>
                     </CardContent>
                 </Card>
 
@@ -291,6 +293,7 @@ export default function CycleTimeStep() {
                                             Agregar
                                         </Button>
                                     </div>
+                                    {Number(manualTime) > 0 && <p className="text-sm text-slate-500">Equivale a: <span className="font-bold text-slate-700">{enMinutos(Number(manualTime))}</span></p>}
                                 </div>
                             </div>
                         </TabsContent>
@@ -301,14 +304,14 @@ export default function CycleTimeStep() {
 
             {/* Cycle List */}
             <Card className="shadow-sm border-slate-200 max-w-lg mx-auto w-full">
-                <CardHeader className="bg-slate-50 border-b border-slate-100 pb-4 flex flex-row items-center justify-between">
+                <CardHeader className="bg-slate-50 border-b border-slate-100 pb-4 flex flex-row flex-wrap items-center justify-between gap-2">
                     <div>
                         <CardTitle className="text-lg flex items-center gap-2"><Clock className="text-blue-500" /> Registro de Ciclos</CardTitle>
                         <CardDescription>Detalle de los tiempos capturados</CardDescription>
                     </div>
                     {validos > 0 && (
                         <div className="text-xs font-mono bg-white px-3 py-1 rounded-full border text-slate-500 shadow-sm">
-                            Min: <span className="text-emerald-600 font-bold">{minTime.toFixed(1)}s</span> | Max: <span className="text-rose-600 font-bold">{maxTime.toFixed(1)}s</span>
+                            Min: <span className="text-emerald-600 font-bold">{minTime.toFixed(1)}s ({enMinutos(minTime)})</span> | Max: <span className="text-rose-600 font-bold">{maxTime.toFixed(1)}s ({enMinutos(maxTime)})</span>
                         </div>
                     )}
                 </CardHeader>
@@ -334,7 +337,10 @@ export default function CycleTimeStep() {
                                     {[...ciclos].reverse().map((c) => (
                                         <tr key={c.id} className={`hover:bg-slate-50 transition-colors ${!c.valido ? 'bg-rose-50/50 hover:bg-rose-50/50 opacity-80' : ''}`}>
                                             <td className="px-6 py-4 font-mono font-bold text-slate-800">#{c.numero}</td>
-                                            <td className="px-6 py-4 font-mono text-lg">{c.duracion.toFixed(1)} s</td>
+                                            <td className="px-6 py-4 font-mono text-lg whitespace-nowrap">
+                                                {c.duracion.toFixed(1)} s
+                                                <span className="block text-sm font-bold text-slate-500">{enMinutos(c.duracion)}</span>
+                                            </td>
                                             <td className="px-6 py-4">
                                                 {c.valido ? (
                                                     <Badge variant="outline" className="border-emerald-200 text-emerald-700 bg-emerald-50">Válido</Badge>
