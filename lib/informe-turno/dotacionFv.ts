@@ -1,4 +1,4 @@
-import { cargarEmpleadosPorId, cargarEsquemaEnFecha, cargarPlantas, resumenEsquema, type Esquema } from '@/lib/esquema-personal';
+import { cargarEsquemaEnFecha, cargarPlantas, resumenEsquema, sinIdsInexistentes } from '@/lib/esquema-personal';
 
 // Meta de piezas (conversión) del día de FV = personas del Esquema de Personal × 1,4.
 // Personas: el "Real" del esquema (puestos que cuentan FTE, sin supervisor, más las novedades que cuentan FTE).
@@ -10,21 +10,6 @@ export interface DotacionFv {
     pzPersona: number;
     meta: number;     // piezas de conversión
     leido: string;    // cuándo se leyó el esquema
-}
-
-// Igual que la pantalla del esquema: los ids que no existen en Talento Humano no cuentan
-async function sinIdsInexistentes(esq: Esquema): Promise<Esquema> {
-    const ids = [...new Set([
-        ...esq.asignaciones.filter(a => a.estado === 'ocupado' && a.empleado_id != null).map(a => Number(a.empleado_id)),
-        ...esq.novedades.map(n => Number(n.empleado_id))
-    ])];
-    const enTh = await cargarEmpleadosPorId(ids).then(l => new Set(l.map(e => e.id))).catch(() => null);
-    if (!enTh) return esq; // Talento Humano no respondió: se cuentan todos
-    return {
-        ...esq,
-        asignaciones: esq.asignaciones.filter(a => a.estado !== 'ocupado' || a.empleado_id == null || enTh.has(Number(a.empleado_id))),
-        novedades: esq.novedades.filter(n => enTh.has(Number(n.empleado_id)))
-    };
 }
 
 export async function cargarDotacionFv(fecha: string): Promise<DotacionFv> {
