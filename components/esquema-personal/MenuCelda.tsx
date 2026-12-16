@@ -1,14 +1,14 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, SlidersHorizontal, UserX } from 'lucide-react';
+import { CalendarOff, Search, SlidersHorizontal, UserX } from 'lucide-react';
 import { MARCAS, type Asignacion, type Empleado, type EstadoCelda, type MarcaCelda } from '@/lib/esquema-personal';
 
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 // Lista desplegable de una celda: el personal de la planta (Talento Humano) y las opciones de vacante.
 // Se dibuja con posición fija para que la tabla con scroll no la recorte.
-export default function MenuCelda({ rect, actual, personal, todos, ubicacion, onPersona, onEstado, onVaciar, onDetalle, onMarca, onCerrar }: {
+export default function MenuCelda({ rect, actual, personal, todos, ubicacion, onPersona, onEstado, onVaciar, onNovedad, onDetalle, onMarca, onCerrar }: {
     rect: DOMRect;
     actual: Asignacion | null;
     personal: Empleado[];              // personal activo de la planta según TH
@@ -17,6 +17,7 @@ export default function MenuCelda({ rect, actual, personal, todos, ubicacion, on
     onPersona: (e: Empleado) => void;
     onEstado: (estado: EstadoCelda) => void;
     onVaciar: () => void;
+    onNovedad: () => void;             // sale del puesto y queda en Personal con novedades
     onDetalle: () => void;
     onMarca: (m: MarcaCelda | null) => void;
     onCerrar: () => void;
@@ -84,10 +85,12 @@ export default function MenuCelda({ rect, actual, personal, todos, ubicacion, on
                                 {actual.marca && <button type="button" onClick={() => onMarca(null)} className="ml-auto text-[10px] font-bold text-slate-500 hover:underline">Quitar color</button>}
                             </div>
                         )}
+                        {actual?.estado === 'ocupado' && <button type="button" onClick={onVaciar} className={`${opcion} text-rose-700`}><UserX className="w-3.5 h-3.5" /> Quitar de este puesto</button>}
+                        {actual?.estado === 'ocupado' && <button type="button" onClick={onNovedad} className={`${opcion} text-[#324354]`}><CalendarOff className="w-3.5 h-3.5" /> Pasar a novedades (vacaciones, incapacidad…)</button>}
                         {actual?.estado !== 'vacante' && <button type="button" onClick={() => onEstado('vacante')} className={`${opcion} text-rose-700`}><span className="w-3 h-3 rounded-sm bg-rose-100 border border-rose-300" /> Vacante</button>}
                         {actual?.estado !== 'vacante_no_activa' && <button type="button" onClick={() => onEstado('vacante_no_activa')} className={`${opcion} text-slate-600`}><span className="w-3 h-3 rounded-sm bg-slate-200 border border-slate-300" /> Vacante no activa</button>}
                         {actual?.estado === 'ocupado' && <button type="button" onClick={onDetalle} className={`${opcion} text-[#324354]`}><SlidersHorizontal className="w-3.5 h-3.5" /> Nuevo (N) / novedad…</button>}
-                        {actual && <button type="button" onClick={onVaciar} className={`${opcion} text-slate-500`}><UserX className="w-3.5 h-3.5" /> Dejar vacía</button>}
+                        {actual && actual.estado !== 'ocupado' && <button type="button" onClick={onVaciar} className={`${opcion} text-slate-500`}><UserX className="w-3.5 h-3.5" /> Dejar vacía</button>}
                     </div>
                 )}
                 {grupos.map(g => (

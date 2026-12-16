@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { cerrarPendientes, momentoCambio } from '@/lib/esquema-vigencia';
 import type { Asignacion, Empleado, EstadoCelda, Esquema, Novedad, Puesto, Turno } from '@/lib/esquema-personal';
 
 // Actualizar el esquema copiando y pegando el bloque del Excel (PUESTO, columnas de turnos y,
@@ -164,7 +165,7 @@ export interface CambioCelda { puesto: Puesto; turno: Turno; actual: Asignacion 
 export interface CambioNovedad { quitar: Novedad[]; agregar: { empleadoId: number; observacion: string }[]; editar: { n: Novedad; observacion: string }[] }
 
 export async function aplicarPegado(plantaId: number, celdas: CambioCelda[], nov: CambioNovedad | null, email?: string) {
-    const ahora = new Date().toISOString();
+    const ahora = momentoCambio();   // desde cuándo rigen los cambios
     const quitar = celdas.filter(c => c.actual).map(c => c.actual!.id);
     if (quitar.length) {
         const { error } = await supabase.from('esquema_asignaciones').update({ activo: false, updated_at: ahora, usuario_email: email || null }).in('id', quitar);
@@ -173,7 +174,7 @@ export async function aplicarPegado(plantaId: number, celdas: CambioCelda[], nov
     const nuevas = celdas.filter(c => c.nuevo).map(c => ({
         puesto_id: c.puesto.id, turno_id: c.turno.id, estado: c.nuevo!.estado,
         empleado_id: c.nuevo!.estado === 'ocupado' ? c.nuevo!.empleadoId : null,
-        nuevo: c.nuevo!.estado === 'ocupado' && c.nuevo!.nuevo, usuario_email: email || null
+        nuevo: c.nuevo!.estado === 'ocupado' && c.nuevo!.nuevo, created_at: ahora, usuario_email: email || null
     }));
     if (nuevas.length) {
         const { error } = await supabase.from('esquema_asignaciones').insert(nuevas);
@@ -185,14 +186,16 @@ export async function aplicarPegado(plantaId: number, celdas: CambioCelda[], nov
             if (error) throw new Error(error.message);
         }
         for (const e of nov.editar) {
-            const { error } = await supabase.from('esquema_novedades').update({ observacion: e.observacion || null, updated_at: ahora, usuario_email: email || null }).eq('id', e.n.id);
+            const { error } = await supabase.from('esquema_novedades').update({ observacion: e.observacion || null, updated_at: new Date().toISOString(), usuario_email: email || null }).eq('id', e.n.id);
             if (error) throw new Error(error.message);
         }
         if (nov.agregar.length) {
-            const { error } = await supabase.from('esquema_novedades').insert(nov.agregar.map(a => ({ planta_id: plantaId, empleado_id: a.empleadoId, observacion: a.observacion || null, cuenta_fte: true, usuario_email: email || null })));
+            const { error } = await supabase.from('esquema_novedades').insert(nov.agregar.map(a => ({ planta_id: plantaId, empleado_id: a.empleadoId, observacion: a.observacion || null, cuenta_fte: true, created_at: ahora, usuario_email: email || null })));
             if (error) throw new Error(error.message);
         }
     }
+    await cerrarPendientes(plantaId, ahora, celdas.map(c => ({ puesto_id: c.puesto.id, turno_id: c.turno.id })),
+        [...celdas.flatMap(c => [c.actual?.empleado_id, c.nuevo?.empleadoId]), ...(nov ? [...nov.quitar.map(n => n.empleado_id), ...nov.agregar.map(a => a.empleadoId)] : [])]);
     const detalle = `Actualizó desde Excel (copiar y pegar): ${celdas.length} celdas${nov ? `, novedades +${nov.agregar.length} −${nov.quitar.length} ✎${nov.editar.length}` : ''}`;
     await supabase.from('esquema_historial').insert({ planta_id: plantaId, accion: 'pegar_excel', detalle, usuario_email: email || null });
 }
