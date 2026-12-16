@@ -1,14 +1,15 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Copy, ExternalLink, FileSpreadsheet, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, Info, Loader2, Plus, RefreshCw, Send, Trash2 } from 'lucide-react';
 import { AgregarParo, Auto, ConSugerencias, Dato, campo, etiqueta, fechaLarga, hoyBogota, sinTildes } from './controles';
+import { AvisoCopia, BotonCopiarGuardar, type ResultadoGuardar, copiarTexto, useCopiarGuardar } from './CopiarGuardar';
 import { supabase } from '@/lib/supabase';
 import AusentismoFila from './AusentismoFila';
 import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
     CAUSAS_PARO_MS, PROCESOS_PARO_REAL, totalMesones, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
-    TOLERANCIA_REFLEJADOS_MIN, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
+    TIPOS_EMPAQUE, TOLERANCIA_REFLEJADOS_MIN, informeAnteriorMs, kilosDelDia, piezasDelDia, totalEmpaque, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarEntregadoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
     manualVacio, tiempoAReportarMs
 } from '@/lib/informe-turno/ms';
 import { catalogoParos } from '@/lib/productividad/datos';
@@ -64,30 +65,51 @@ export default function FormularioMs() {
             setFamiliaSugerida(new Map([...m.entries()].map(([d, c]) => [d, [...c.entries()].sort((a, b) => b[1] - a[1])[0][0]])));
         }).catch(() => undefined);
     }, []);
-    const [copiado, setCopiado] = useState<'whatsapp' | 'excel' | null>(null);
+    const [copiadoExcel, setCopiadoExcel] = useState(false);
+    const [listaLeida, setListaLeida] = useState(false);
 
     useEffect(() => {
         let vivo = true;
         cargarInformesMs(supabase)
-            .then(d => { if (vivo) { setInformes(d); setErrorInformes(null); } })
-            .catch(e => { if (vivo) setErrorInformes(e?.message || 'No se pudieron cargar los informes'); });
+            .then(d => { if (vivo) { setInformes(d); setErrorInformes(null); setListaLeida(true); } })
+            .catch(e => { if (vivo) { setErrorInformes(e?.message || 'No se pudieron cargar los informes'); setListaLeida(true); } });
         return () => { vivo = false; };
     }, [recarga]);
 
+    // Si se cambia de fecha mientras se lee, lo de la fecha anterior se descarta
+    const fechaActual = useRef(fecha);
     const leerAuto = useCallback(async (f: string) => {
+        fechaActual.current = f;
         setCargandoAuto(true);
         setErrorAuto(null);
         try {
-            setAuto(await cargarDatosAutoMs(supabase, f));
+            const d = await cargarDatosAutoMs(supabase, f);
+            if (fechaActual.current === f) setAuto(d);
         } catch (e: any) {
+            if (fechaActual.current !== f) return;
             setAuto(null);
             setErrorAuto(e?.message || 'No se pudieron leer los datos de Control de Piso');
         } finally {
-            setCargandoAuto(false);
+            if (fechaActual.current === f) setCargandoAuto(false);
         }
     }, []);
 
     useEffect(() => { leerAuto(fecha); }, [fecha, leerAuto]);
+
+    // Lo entregado cambia durante el turno: el informe de hoy lo vuelve a leer cada 5 minutos y al volver a la pestaña
+    useEffect(() => {
+        if (fecha !== hoyBogota()) return;
+        const leer = async () => {
+            if (document.hidden) return;
+            try {
+                const entregado = await cargarEntregadoMs(supabase, fecha);
+                if (fechaActual.current === fecha) setAuto(p => (p ? { ...p, entregado, errorEntregado: undefined } : p));
+            } catch { /* se deja el último dato leído */ }
+        };
+        const t = setInterval(leer, 5 * 60_000);
+        document.addEventListener('visibilitychange', leer);
+        return () => { clearInterval(t); document.removeEventListener('visibilitychange', leer); };
+    }, [fecha]);
 
     // Personal del Esquema de Personal MS → meta de piezas del día (fórmula de BD_MS)
     const [cargandoDotacion, setCargandoDotacion] = useState(false);
@@ -111,6 +133,12 @@ export default function FormularioMs() {
     // Al cambiar de fecha: si ya hay informe se carga para editar; si no, formulario nuevo
     useEffect(() => {
         const base = existente?.datos?.manual ? sinParosNoReportados({ ...manualVacio(), ...existente.datos.manual }) : manualVacio();
+        // Informe de hoy ya guardado: si Acabado o Kilos eran los de Control de Piso, se siguen actualizando solos
+        const ent = existente?.datos?.auto?.entregado;
+        if (ent?.piezas && fecha === hoyBogota()) {
+            if (base.acabado === String(ent.piezas)) base.acabado = '';
+            if (base.kilos === String(ent.kilos)) base.kilos = '';
+        }
         setM(base);
         setMensaje(null);
         // Personal del Esquema de Personal y meta: un informe guardado conserva los de ese día; si no los tiene, se leen
@@ -118,13 +146,23 @@ export default function FormularioMs() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fecha, existente?.id]);
 
+    const anterior = useMemo(() => informeAnteriorMs(informes, fecha), [informes, fecha]);
+    // Acabado y Kilos: lo entregado en Control de Piso, salvo que se escriba otro valor o se borre ('-')
+    const entregado = auto?.entregado?.piezas ? auto.entregado : null;
     // La meta (piezas y kilos) sale del Esquema de Personal: KG OBJETIVO DIA = OBJ PIEZAS × 10,5
-    const mFinal = useMemo<ManualMs>(() => ({ ...m, programado: m.dotacion ? String(m.dotacion.meta) : m.programado, metaKilos: m.dotacion?.metaKilos != null ? String(m.dotacion.metaKilos) : '' }), [m]);
+    const mFinal = useMemo<ManualMs>(() => ({ ...m, programado: m.dotacion ? String(m.dotacion.meta) : m.programado, metaKilos: m.dotacion?.metaKilos != null ? String(m.dotacion.metaKilos) : '',
+        acabado: m.acabado.trim() === '' && entregado ? String(entregado.piezas) : m.acabado,
+        kilos: m.kilos.trim() === '' && entregado ? String(entregado.kilos) : m.kilos,
+        // Las piezas empacadas del día anterior salen siempre del último informe guardado (no se escriben)
+        ...Object.fromEntries(TIPOS_EMPAQUE.map(x => [x.ayer, anterior?.datos?.manual?.[x.hoy] || ''])) }), [m, anterior, entregado]);
+    const empHoy = totalEmpaque(mFinal, 'hoy');
+    const empAyer = totalEmpaque(mFinal, 'ayer');
     const aNum = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
     const kgObjetivoDia = m.dotacion?.metaKilos ?? null;
     // Informes guardados antes del 13/12/2026 no traen el tiempo real: se usa la jornada de la fecha
     const tiempoReal = m.dotacion?.tiempoReal ?? tiempoRealProduccionMs(jornadaMs(fecha));
-    const kilosReales = aNum(m.kilos);
+    const kilosReales = kilosDelDia(mFinal); // entregados + empacadas hoy − empacadas ayer
+    const piezasReales = piezasDelDia(mFinal);
     // Tiempo a reflejar = TIEMPO A REPORTAR del Excel: (KG OBJETIVO DIA − kg al CEDI) × (tiempo real ÷ KG OBJETIVO DIA)
     const tiempoReflejar = tiempoAReportarMs(kgObjetivoDia, kilosReales, tiempoReal);
     // % de productividad del día (% PROD. KILOGRAMOS de BD_MS)
@@ -137,6 +175,7 @@ export default function FormularioMs() {
     const texto = useMemo(() => construirTextoMs(fecha, mFinal, auto), [fecha, mFinal, auto]);
 
     const set = (k: CampoNumero, v: string) => setM(p => ({ ...p, [k]: v }));
+
     const setParo = (lista: ListaParos, i: number, k: keyof FilaParo, v: string) => setM(p => ({ ...p, [lista]: p[lista].map((x, j) => (j === i ? { ...x, [k]: v } : x)) }));
     const quitarParo = (lista: ListaParos, i: number) => setM(p => ({ ...p, [lista]: p[lista].filter((_, j) => j !== i) }));
     const agregarParo = (lista: ListaParos, causa = '', minutosDados = '') => {
@@ -161,10 +200,6 @@ export default function FormularioMs() {
     const usadas = (lista: ListaParos, excepto = -1) => new Set(m[lista].filter((p, j) => j !== excepto && p.causa.trim()).map(p => claveParo(p.causa)));
     const hayRepetidos = ([...PROCESOS_PARO_REAL.map(x => x.lista), 'reflejados'] as ListaParos[])
         .some(l => m[l].some((p, i) => p.causa.trim() !== '' && usadas(l, i).has(claveParo(p.causa))));
-    const avisoRepetidos = () => {
-        setMensaje({ ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' });
-    };
-
     // Paros reales (pintura y vaciado) que aún no están en reflejados: salen en la lista de sugerencias de reflejados.
     // Alimentación y alistamiento no se reflejan. Al elegir uno, los minutos se proponen con los del paro real,
     // sin pasarse del tiempo que falta por reflejar.
@@ -189,8 +224,14 @@ export default function FormularioMs() {
         return min ? String(min) : '';
     };
 
-    const avisoExcedido = () => {
-        setMensaje({ ok: false, texto: `Los paros reflejados suman ${sumaReflejados} min y el tiempo a reflejar es ${tiempoReflejar} min (máximo ${limiteReflejados} min). Ajuste los minutos.` });
+    const avisar = (r: ResultadoGuardar) => { setMensaje(r); return r; };
+    // Lo que impide guardar (null = todo bien)
+    const validar = (): ResultadoGuardar | null => {
+        if (cargandoAuto) return { ok: false, texto: 'Se está leyendo Control de Piso. Intente de nuevo en unos segundos.' };
+        if (!listaLeida) return { ok: false, texto: 'Se están leyendo los informes anteriores. Intente de nuevo en unos segundos.' };
+        if (hayRepetidos) return { ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' };
+        if (excedido) return { ok: false, texto: `Los paros reflejados suman ${sumaReflejados} min y el tiempo a reflejar es ${tiempoReflejar} min (máximo ${limiteReflejados} min). Ajuste los minutos.` };
+        return null;
     };
 
     const numero = (k: CampoNumero, label: string, ayuda?: string, sufijo?: string) => (
@@ -208,7 +249,7 @@ export default function FormularioMs() {
         <div>
             <label className={etiqueta}>{label}</label>
             <InputNumero type="number" inputMode="decimal" min={0} step="any" value={m[k] === BORRADO ? '' : m[k].trim() !== '' ? m[k] : auto != null ? String(auto) : ''} onChange={e => set(k, e.target.value === '' ? BORRADO : e.target.value)} placeholder="0" className={campo} />
-            {m[k].trim() === '' ? (
+            {m[k].trim() === '' ? auto != null && (
                 <span className="text-[10px] font-bold text-sky-700 mt-0.5 inline-block">= {origen}</span>
             ) : auto != null && Number(m[k]) !== auto && (
                 <button type="button" onClick={() => set(k, '')} className="text-[10px] font-bold text-sky-700 hover:underline mt-0.5">
@@ -241,9 +282,9 @@ export default function FormularioMs() {
         </div>
     );
 
-    const guardar = async () => {
-        if (hayRepetidos) return avisoRepetidos();
-        if (excedido) return avisoExcedido();
+    const guardar = async (): Promise<ResultadoGuardar> => {
+        const falta = validar();
+        if (falta) return avisar(falta);
         // El supervisor ya no elige el tipo de paro (familia): se toma solo la más usada en el histórico para esa causa,
         // si existe, para Productividad. Si no hay histórico queda sin familia.
         const reflejados = mFinal.reflejados.map(p => ({ ...p, familia: p.familia || familiaSugerida.get(p.causa.trim().toUpperCase()) || '' }));
@@ -265,37 +306,33 @@ export default function FormularioMs() {
             } catch (e: any) {
                 prod = ` No se pudo registrar en Productividad: ${e?.message || e}`;
             }
-            setMensaje({ ok: !prod.startsWith(' No'), texto: `Informe del ${fechaLarga(fecha)} guardado.${prod}${th.resumen}` });
+            setListaLeida(false);
             setRecarga(n => n + 1);
+            return avisar({ ok: !prod.startsWith(' No'), texto: `Informe del ${fechaLarga(fecha)} guardado.${prod}${th.resumen}` });
         } catch (e: any) {
-            setMensaje({ ok: false, texto: e?.message || 'No se pudo guardar el informe' });
+            return avisar({ ok: false, texto: e?.message || 'No se pudo guardar el informe' });
         } finally {
             setGuardando(false);
         }
     };
 
-    const copiar = async (cual: 'whatsapp' | 'excel') => {
-        if (hayRepetidos) return avisoRepetidos();
-        if (excedido) return avisoExcedido();
-        const contenido = cual === 'excel' ? construirTextoExcelMs(fecha, { ...mFinal, reflejados: mFinal.reflejados.map(p => ({ ...p, familia: p.familia || familiaSugerida.get(p.causa.trim().toUpperCase()) || '' })) }, auto) : texto;
-        try {
-            await navigator.clipboard.writeText(contenido);
-        } catch {
-            const ta = document.createElement('textarea');
-            ta.value = contenido;
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            ta.remove();
-        }
-        setCopiado(cual);
-        setTimeout(() => setCopiado(null), 2500);
+    const copiarExcel = async () => {
+        const falta = validar();
+        if (falta) return avisar(falta);
+        await copiarTexto(construirTextoExcelMs(fecha, { ...mFinal, reflejados: mFinal.reflejados.map(p => ({ ...p, familia: p.familia || familiaSugerida.get(p.causa.trim().toUpperCase()) || '' })) }, auto));
+        setCopiadoExcel(true);
+        setTimeout(() => setCopiadoExcel(false), 2500);
     };
+
+    const { estado: estadoCopia, aviso: avisoCopia, copiarGuardar } = useCopiarGuardar({
+        clave: fecha, fecha, texto, manual: mFinal, existente, guardar, validar,
+        cargando: !listaLeida || cargandoAuto || cargandoDotacion
+    });
 
     // Guarda y abre WhatsApp con el informe listo para elegir el grupo
     const enviarWhatsapp = async () => {
-        if (hayRepetidos) return avisoRepetidos();
-        if (excedido) return avisoExcedido();
+        const falta = validar();
+        if (falta) return avisar(falta);
         const ventana = window.open('', '_blank');
         await guardar();
         const url = `https://wa.me/?text=${encodeURIComponent(texto)}`;
@@ -304,6 +341,8 @@ export default function FormularioMs() {
     };
 
     const a = auto;
+    const cifra = (v: number | null) => (v == null ? '—' : v.toLocaleString('es-CO', { maximumFractionDigits: 1 }));
+    const fechaCorta = (f: string) => f.split('-').reverse().join('/');
     const cargandoTxt = cargandoAuto ? <Loader2 className="w-4 h-4 animate-spin text-slate-400 inline" /> : '—';
 
     return (
@@ -451,9 +490,35 @@ export default function FormularioMs() {
                         {numero('adm', 'Piezas vaciadas ADM')}
                         {conDefecto('ultracaster', 'Piezas vaciadas Ultracaster', a?.vaciado.total, 'total de vaciado')}
                     </div>
+                    {/* Piezas empacadas: van antes de Acabado y Kilos, para ver el total del día antes de ajustar paros */}
+                    <span className="block mt-4 text-[11px] font-black uppercase text-slate-600">Piezas empacadas</span>
+                    <p className="text-[11px] text-slate-500 mb-2">Piezas terminadas hoy que no se alcanzaron a entregar en Control de Piso. Suman hoy y se descuentan mañana.</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
+                        {TIPOS_EMPAQUE.map(x => <div key={x.hoy}>{numero(x.hoy, `${x.nombre} × ${x.kg} kg`)}</div>)}
+                    </div>
+                    {empHoy.vacio && <p className="-mt-1.5 mb-3 text-[11px] font-bold text-amber-800">Falta diligenciar. Si no quedó ninguna pieza empacada, escriba 0.</p>}
+
+                    <span className="block mt-4 mb-1.5 text-[11px] font-black uppercase text-slate-600">Entregado en Control de Piso</span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {numero('acabado', 'Acabado', 'Piezas de acabado del turno (varía respecto a Control de Piso)')}
-                        {numero('kilos', 'Kilos vaciados', 'Kilos entregados al CEDI', 'kg')}
+                        {conDefecto('acabado', 'Acabado', entregado?.piezas, 'Control de Piso')}
+                        {conDefecto('kilos', 'Kilos vaciados (kg)', entregado?.kilos, 'Control de Piso')}
+                    </div>
+                    {!cargandoAuto && !entregado && <p className="mt-1.5 text-[11px] font-bold text-amber-800">{a?.errorEntregado ? `No se pudo leer lo entregado: ${a.errorEntregado}. Escriba los datos.` : 'Control de Piso no tiene piezas entregadas en esta fecha.'}</p>}
+                    {!!entregado?.sinPeso && <p className="mt-1.5 text-[11px] font-bold text-amber-800">Hay {entregado.sinPeso} pieza(s) entregada(s) sin peso en Control de Piso: los kilos quedan por debajo.</p>}
+                    <p className="mt-1.5 text-[11px] text-slate-500 flex items-start gap-1.5">
+                        <Info className="w-3.5 h-3.5 shrink-0 mt-px" />
+                        <span>Se llenan solos con lo entregado en Control de Piso y se pueden corregir o borrar, <b>sin sumar ni restar las piezas empacadas</b>: eso se calcula solo en el total del día.</span>
+                    </p>
+                    <div className="rounded-xl border border-[#e2ded5] bg-[#F6F3EE] p-3 mt-3 overflow-x-auto">
+                        <table className="w-full text-xs text-right text-slate-600">
+                            <thead className="text-[10px] uppercase font-black text-slate-500"><tr><th className="text-left">Total del día</th><th>Piezas</th><th>Kilos</th></tr></thead>
+                            <tbody>
+                                <tr><td className="text-left py-0.5">Entregado en Control de Piso</td><td>{cifra(aNum(mFinal.acabado))}</td><td>{cifra(aNum(mFinal.kilos))}</td></tr>
+                                <tr><td className="text-left py-0.5">+ Piezas empacadas hoy</td><td>{cifra(empHoy.piezas)}</td><td>{cifra(empHoy.kilos)}</td></tr>
+                                <tr><td className="text-left py-0.5">− Piezas empacadas del día anterior{anterior ? ` (${fechaCorta(anterior.fecha)})` : ''}</td><td>{cifra(empAyer.piezas)}</td><td>{cifra(empAyer.kilos)}</td></tr>
+                                <tr className="border-t border-slate-300 font-black text-sm text-[#324354]"><td className="text-left pt-1">Cuenta para hoy</td><td className="pt-1">{cifra(piezasReales)}</td><td className="pt-1">{cifra(kilosReales)}</td></tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
 
@@ -508,7 +573,7 @@ export default function FormularioMs() {
                         {/* % de productividad = % PROD. KILOGRAMOS del Excel: kg entregados al CEDI ÷ KG OBJETIVO DIA (objetivo 90 %) */}
                         {pctProductividad != null && (
                             <div className="float-right ml-3 mb-1 rounded-lg px-3 py-1.5 text-center text-white" style={{ background: pctProductividad >= 90 ? "#59a96a" : pctProductividad >= 80 ? "#deb841" : "#d14747" }}
-                                title={`${kilosReales} kg al CEDI ÷ ${kgObjetivoDia} kg meta del día (objetivo 90 %)`}>
+                                title={`${kilosReales} kg del día ÷ ${kgObjetivoDia} kg meta del día (objetivo 90 %)`}>
                                 <span className="block text-[9px] font-black uppercase text-white/85">% Productividad</span>
                                 <span className="text-xl font-black leading-tight">{pctProductividad.toLocaleString("es-CO", { maximumFractionDigits: 1 })} %</span>
                             </div>
@@ -518,7 +583,7 @@ export default function FormularioMs() {
                                 ? 'Falta la meta del día en kilos (Personal y meta del día).'
                                 : kilosReales == null
                                     ? 'Escriba los kilos vaciados (sección 2) para calcular el tiempo a reflejar.'
-                                    : `(${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg meta del día − ${kilosReales.toLocaleString('es-CO')} kg al CEDI) × (${tiempoReal} min ÷ ${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg) = ${tiempoReflejar ?? '-'} min`}
+                                    : `(${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg meta del día − ${kilosReales.toLocaleString('es-CO')} kg del día) × (${tiempoReal} min ÷ ${kgObjetivoDia.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg) = ${tiempoReflejar ?? '-'} min`}
                         </p>
                         {tiempoReflejar != null && (
                             tiempoReflejar === 0 ? (
@@ -571,20 +636,19 @@ export default function FormularioMs() {
             {/* Vista previa del mensaje y últimos informes */}
             <aside className="lg:col-span-5 space-y-3">
                 <section className="bg-[#324354] text-white rounded-2xl p-3 shadow-sm space-y-2 lg:sticky lg:top-[100px]">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-[10px] font-black uppercase tracking-wider text-white/70">Mensaje para WhatsApp</h3>
                         <div className="flex gap-1.5">
-                            <button onClick={() => copiar('excel')} className="px-2.5 py-1.5 rounded-lg bg-white text-[#324354] hover:bg-slate-100 text-xs font-black flex items-center gap-1" title="Copia los datos con los nombres de columna de BD_MS y BD_PAROS para pegarlos en Claude para Excel">
-                                {copiado === 'excel' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <FileSpreadsheet className="w-3.5 h-3.5" />} {copiado === 'excel' ? 'Copiado' : 'Pasar a Excel'}
+                            <button onClick={() => copiarExcel()} className="px-2.5 py-1.5 rounded-lg bg-white text-[#324354] hover:bg-slate-100 text-xs font-black flex items-center gap-1" title="Copia los datos con los nombres de columna de BD_MS y BD_PAROS para pegarlos en Claude para Excel">
+                                {copiadoExcel ? <CheckCircle2 className="w-3.5 h-3.5" /> : <FileSpreadsheet className="w-3.5 h-3.5" />} {copiadoExcel ? 'Copiado' : 'Pasar a Excel'}
                             </button>
-                            <button onClick={() => copiar('whatsapp')} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold flex items-center gap-1">
-                                {copiado === 'whatsapp' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} {copiado === 'whatsapp' ? 'Copiado' : 'Copiar'}
-                            </button>
+                            <BotonCopiarGuardar estado={estadoCopia} onClick={copiarGuardar} disabled={guardando} />
                             <button onClick={enviarWhatsapp} disabled={guardando} className="px-2.5 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1fb757] text-[#0b3d1f] text-xs font-black flex items-center gap-1 disabled:opacity-50" title="Guarda el informe y abre WhatsApp para elegir el grupo">
                                 <Send className="w-3.5 h-3.5" /> Guardar y enviar
                             </button>
                         </div>
                     </div>
+                    <AvisoCopia texto={avisoCopia} />
                     <pre className="bg-white text-[#1f2c36] rounded-xl p-3 text-[11.5px] leading-snug whitespace-pre-wrap font-sans max-h-[calc(100vh-190px)] overflow-y-auto">{texto}</pre>
                 </section>
 
