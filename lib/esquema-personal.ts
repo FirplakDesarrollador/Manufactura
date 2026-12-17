@@ -176,7 +176,34 @@ export async function cargarEmpleadosPorId(ids: number[]): Promise<Empleado[]> {
 // Conteos del resumen (mismo criterio del Excel: puestos que cuentan + novedades que cuentan)
 // ---------------------------------------------------------------------------
 
-export function resumenEsquema(p: PlantaEsquema, e: Esquema) {
+// Igual que la pantalla del esquema: los ids que no existen en Talento Humano no cuentan
+export async function sinIdsInexistentes(esq: Esquema): Promise<Esquema> {
+    const ids = [...new Set([
+        ...esq.asignaciones.filter(a => a.estado === 'ocupado' && a.empleado_id != null).map(a => Number(a.empleado_id)),
+        ...esq.novedades.map(n => Number(n.empleado_id))
+    ])];
+    const enTh = await cargarEmpleadosPorId(ids).then(l => new Set(l.map(e => e.id))).catch(() => null);
+    if (!enTh) return esq; // Talento Humano no respondió: se cuentan todos
+    return {
+        ...esq,
+        asignaciones: esq.asignaciones.filter(a => a.estado !== 'ocupado' || a.empleado_id == null || enTh.has(Number(a.empleado_id))),
+        novedades: esq.novedades.filter(n => enTh.has(Number(n.empleado_id)))
+    };
+}
+
+// Cada persona cuenta una sola vez: si está en dos celdas, o en una celda y también en novedades, vale la celda que suma al personal
+export function sinRepetidos(e: Esquema): Esquema {
+    const suma = new Set(e.puestos.filter(x => x.cuenta_fte).map(x => x.id));
+    const vistos = new Set<number>();
+    const nueva = (id: number) => !vistos.has(id) && !!vistos.add(id);
+    const quedan = new Set([...e.asignaciones]
+        .sort((a, b) => Number(suma.has(b.puesto_id)) - Number(suma.has(a.puesto_id)))
+        .filter(a => a.estado !== 'ocupado' || a.empleado_id == null || (suma.has(a.puesto_id) ? nueva(Number(a.empleado_id)) : true)));
+    return { ...e, asignaciones: e.asignaciones.filter(a => quedan.has(a)), novedades: e.novedades.filter(n => !n.cuenta_fte || nueva(Number(n.empleado_id))) };
+}
+
+export function resumenEsquema(p: PlantaEsquema, original: Esquema) {
+    const e = sinRepetidos(original);
     const cuenta = new Set(e.puestos.filter(x => x.cuenta_fte).map(x => x.id));
     const ocupadas = e.asignaciones.filter(a => a.estado === 'ocupado' && a.empleado_id != null);
     const enEsquema = ocupadas.filter(a => cuenta.has(a.puesto_id)).length;

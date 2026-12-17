@@ -76,9 +76,11 @@ export interface ManualMs {
     empPequenas: string;
     empMesones: string;
     empMesasBarras: string;
+    empOtrasGrandes: string;
     antPequenas: string;
     antMesones: string;
     antMesasBarras: string;
+    antOtrasGrandes: string;
     dotacion?: DotacionMs;   // personal del Esquema de Personal y meta del día (se guarda con el informe)
 }
 
@@ -102,7 +104,7 @@ export const manualVacio = (): ManualMs => ({
     programado: '', cnc: '', adm: '', ultracaster: '', acabado: '', kilos: '', metaKilos: '',
     parosPintura: [], parosVaciado: [], parosPulido: [], parosAcabado: [], reflejados: [],
     reparacion: '', desgelcadas: '', mesones: '', mesaTrabajo: '', barras: '', linea: '', lineaBuffer: '', pulido: '', automantenimiento: '',
-    empPequenas: '', empMesones: '', empMesasBarras: '', antPequenas: '', antMesones: '', antMesasBarras: ''
+    empPequenas: '', empMesones: '', empMesasBarras: '', empOtrasGrandes: '', antPequenas: '', antMesones: '', antMesasBarras: '', antOtrasGrandes: ''
 });
 
 // Piezas empacadas (16/12/2026): se hicieron hoy pero se entregan en Control de Piso al día siguiente.
@@ -110,7 +112,8 @@ export const manualVacio = (): ManualMs => ({
 export const TIPOS_EMPAQUE = [
     { hoy: 'empPequenas', ayer: 'antPequenas', nombre: 'Piezas pequeñas', kg: 10 },
     { hoy: 'empMesones', ayer: 'antMesones', nombre: 'Mesones', kg: 25 },
-    { hoy: 'empMesasBarras', ayer: 'antMesasBarras', nombre: 'Mesas-barras', kg: 20 }
+    { hoy: 'empMesasBarras', ayer: 'antMesasBarras', nombre: 'Mesas-barras', kg: 20 },
+    { hoy: 'empOtrasGrandes', ayer: 'antOtrasGrandes', nombre: 'Otras grandes', kg: 20 }   // suman en piezas y kilos, pero no cuentan como mesones
 ] as const;
 
 export interface TotalEmpaque { piezas: number; kilos: number; vacio: boolean }
@@ -439,7 +442,7 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
     const hoy = totalEmpaque(m, 'hoy');
     if (!hoy.vacio) {
         l.push('', '*PIEZAS EMPACADAS (se entregan mañana):');
-        TIPOS_EMPAQUE.forEach(x => l.push(`*${x.nombre}: ${valor(m[x.hoy])}`));
+        TIPOS_EMPAQUE.forEach(x => l.push(`*${x.nombre}: ${valor(m[x.hoy] ?? '')}`));
         l.push(`*Total piezas empacadas: ${miles(hoy.piezas)} pz · ${miles(hoy.kilos)} kg`);
     }
 

@@ -5,7 +5,7 @@ import { Loader2, Trophy } from 'lucide-react'
 import { ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis, CartesianGrid, Legend, LabelList } from 'recharts'
 import { semanaIso } from '@/components/calidad/FiltroPbi'
 import {
-    COLOR_FAMILIA, FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PLANTAS_PROD, perdidasPlanta, prodPlanta, promedio,
+    COLOR_FAMILIA, FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PLANTAS_PROD, oeeMs, perdidasPlanta, prodPlanta, promedio,
     type DiaPlanta, type Familia, type ParametrosProd, type Paro, type PlantaProd
 } from '@/lib/productividad/calculo'
 import { cargarDias, cargarParos } from '@/lib/productividad/datos'
@@ -30,8 +30,8 @@ const fechaLarga = (f: string) => f.split('-').reverse().join('/')
 type TipoParo = 'REFLEJADO' | 'REAL' | 'TODOS'
 
 /** Serie por día (hasta 45 días) o por mes (promedio por día, o suma). */
-function agrupador(lista: DiaPlanta[], variosAnios: boolean) {
-    const porDia = new Set(lista.map(d => d.fecha)).size <= 45
+function agrupador(lista: DiaPlanta[], variosAnios: boolean, forzar?: 'mes' | 'dia') {
+    const porDia = forzar ? forzar === 'dia' : new Set(lista.map(d => d.fecha)).size <= 45
     const clave = (f: string) => (porDia ? f : f.slice(0, 7))
     // Un solo mes: la columna dice solo el día ("10"); varios meses: "10/12"
     const unMes = new Set(lista.map(d => d.fecha.slice(0, 7))).size === 1
@@ -43,6 +43,85 @@ function agrupador(lista: DiaPlanta[], variosAnios: boolean) {
         return { key: k, label: etiqueta(k), titulo: titulo(k), valor: modo === 'suma' ? suma(v) : promedio(v) }
     })
     return { porDia, clave, etiqueta, titulo, claves, serie }
+}
+
+interface DatosSeccion { delAnio: DiaPlanta[]; lista: DiaPlanta[]; g: ReturnType<typeof agrupador>; sel: string | null; elegir: (k: string) => void; variosAnios: boolean }
+/**
+ * Secciones que se ven mes a mes o día a día (solo MS). Mes a mes: todos los meses de los años elegidos, para comparar.
+ * Día a día: los días del filtro; si el filtro abarca varios meses, los del mes tocado o el último con datos.
+ */
+function useMesODia({ delAnio, lista, g, sel, elegir, variosAnios }: DatosSeccion) {
+    const [elegida, setElegida] = useState<'mes' | 'dia' | null>(null)
+    const ver = elegida ?? (g.porDia ? 'dia' : 'mes')
+    const mesDia = g.porDia ? null : sel ?? lista[lista.length - 1]?.fecha.slice(0, 7)
+    const dias = mesDia ? lista.filter(d => d.fecha.startsWith(mesDia)) : lista
+    const visibles = ver === 'mes' ? delAnio : dias
+    const a = agrupador(visibles, variosAnios, ver)
+    // Tocar una columna filtra el tablero solo si la columna es del mismo tipo (mes o día) que las demás gráficas
+    const clic = (ver === 'dia') === g.porDia ? { onClick: elegir, seleccion: sel } : {}
+    const que = ver === 'dia' ? (mesDia ? `por día · ${MESES[Number(mesDia.slice(5, 7)) - 1]} ${mesDia.slice(0, 4)}` : 'por día') : 'por mes (promedio día)'
+    const datos = (real: (d: DiaPlanta) => number | null, obj?: (d: DiaPlanta) => number | null) => {
+        const o = obj ? a.serie(obj) : null
+        return a.serie(real).map((x, i) => ({ key: x.key, label: x.label, real: x.valor, objetivo: o ? o[i].valor : null }))
+    }
+    const selector = <Selector<'mes' | 'dia'> valor={ver} onChange={setElegida} opciones={[{ id: 'mes', label: 'Mes a mes' }, { id: 'dia', label: 'Día a día' }]} />
+    return { ver, visibles, clic, que, datos, selector }
+}
+
+/** Disponibilidad, rendimiento, calidad y OEE (solo MS). */
+function SeccionOee(p: DatosSeccion) {
+    const { ver, visibles, clic, que, datos, selector } = useMesODia(p)
+    const sinCalidad = visibles.filter(d => oeeMs(d).calidad == null).length
+    return (
+        <div className="bg-[#F6F3EE] rounded-xl border border-[#e2ded5] p-2.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-[#324354]" title="OEE = disponibilidad × rendimiento × calidad de cada día">OEE
+                    {sinCalidad > 0 && <span className="ml-2 text-[10px] font-bold text-slate-500">{sinCalidad} día(s) sin calidad registrada no cuentan en calidad ni en OEE</span>}</h3>
+                {selector}
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                {([['disponibilidad', 'Disponibilidad'], ['rendimiento', 'Rendimiento'], ['calidad', 'Calidad'], ['oee', 'OEE']] as const).map(([k, nombre]) => {
+                    const valor = (d: DiaPlanta) => { const v = oeeMs(d)[k]; return v == null ? null : v * 100 }
+                    const prom = promedio(visibles.map(valor))
+                    return (
+                        <Recuadro key={k} titulo={`${nombre} ${que}${prom == null ? '' : ` · ${numero(prom, 1)} %`}`} alto={200}>
+                            <RealVsObjetivo datos={datos(valor)} nombreReal={`${nombre} (%)`} nombreObj="" dec={ver === 'dia' ? 0 : 1} color={k === 'oee' ? '#324354' : '#7B8E90'} {...clic} />
+                        </Recuadro>
+                    )
+                })}
+            </div>
+        </div>
+    )
+}
+
+/** PHH, KG/HH y mesones (solo MS). El total de mesones por mes incluye los sábados. */
+function ManoObraMesones({ totales, ...p }: DatosSeccion & { totales: DiaPlanta[] }) {
+    const { clic, que, datos, selector } = useMesODia(p)
+    const t = agrupador(totales, p.variosAnios, 'mes')
+    const clicMes = p.g.porDia ? {} : { onClick: p.elegir, seleccion: p.sel }
+    const total = suma(totales.map(d => det(d, 'mesones')))
+    return (
+        <div className="bg-[#F6F3EE] rounded-xl border border-[#e2ded5] p-2.5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-black text-[#324354]">Hora hombre y mesones</h3>
+                {selector}
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                <Recuadro titulo={`Piezas hora hombre (PHH) ${que}`} alto={220}>
+                    <RealVsObjetivo datos={datos(d => d.real_phh, d => d.obj_phh)} nombreReal="Real PHH" nombreObj="Objetivo PHH" dec={2} {...clic} />
+                </Recuadro>
+                <Recuadro titulo={`Kilogramos hora hombre (KG/HH) ${que}`} alto={220}>
+                    <RealVsObjetivo datos={datos(d => d.kghh_real, d => d.kghh_objetivo)} nombreReal="Real KG/HH" nombreObj="Objetivo KG/HH" dec={2} {...clic} />
+                </Recuadro>
+                <Recuadro titulo={`Mesones ${que}`} alto={220}>
+                    <RealVsObjetivo datos={datos(d => det(d, 'mesones'))} nombreReal="Mesones (con mesas de trabajo y barras)" nombreObj="" {...clic} />
+                </Recuadro>
+                <Recuadro titulo={`Total de mesones fabricados por mes · ${numero(total)}`} alto={220}>
+                    <RealVsObjetivo datos={t.serie(d => det(d, 'mesones'), 'suma').map(x => ({ key: x.key, label: x.label, real: x.valor, objetivo: null }))} nombreReal="Total del mes (incluye sábados)" nombreObj="" color="#7B8E90" {...clicMes} />
+                </Recuadro>
+            </div>
+        </div>
+    )
 }
 
 /** Columnas apiladas por tipo (FV: sencillas, hidros y multis) con el total encima. */
@@ -141,6 +220,12 @@ function Kpi({ titulo, valor, detalle, color, destacado }: { titulo: string; val
     )
 }
 
+// El Power BI de MS mide en kilos todo 2026 (verificado mes a mes el 17/12/2026). El general FIRPLAK y los supervisores
+// siguen con la regla del Excel: piezas hasta septiembre y kilos desde octubre (prodPlanta).
+const INICIO_KG_TABLERO_MS = '2026-01-01'
+const prodTablero = (d: DiaPlanta, p: ParametrosProd) =>
+    (d.planta === 'MS' && d.fecha >= INICIO_KG_TABLERO_MS && d.pct_prod_kg != null ? d.pct_prod_kg : prodPlanta(d, p))
+
 export default function TableroPlanta({ params, periodo, variosAnios, version }: { params: ParametrosProd; periodo: PeriodoPlanta; variosAnios: boolean; version: number }) {
     const [planta, setPlanta] = useState<PlantaProd>('MS')
     const [dias, setDias] = useState<DiaPlanta[] | null>(null)
@@ -182,6 +267,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
 
     const g = useMemo(() => agrupador(lista, variosAnios), [lista, variosAnios])
     const esMs = planta === 'MS'
+    const delAnio = (dias || []).filter(d => !periodo.anios.length || periodo.anios.includes(Number(d.fecha.slice(0, 4))))
     const esFv = planta === 'FV'
 
     // Lo que muestran los indicadores y los paros: todo el periodo o la columna elegida
@@ -256,7 +342,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                     {/* 1. Indicadores en una franja (promedio por día de lo que se está viendo) */}
                     {dias && lista.length > 0 && (
                     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 xl:grid-cols-12 gap-1.5">
-                        <Kpi destacado titulo={esMs ? "Productividad KG" : "Productividad"} valor={pct(prom(d => prodPlanta(d, params)), 0)} detalle={`meta ${pct(meta, 0)}`} />
+                        <Kpi destacado titulo={esMs ? "Productividad KG" : "Productividad"} valor={pct(prom(d => prodTablero(d, params)), 0)} detalle={`meta ${pct(meta, 0)}`} />
                         <Kpi titulo={esFv ? 'Acabado (conv.)' : 'Piezas'} valor={numero(prom(d => d.real_piezas), esFv ? 1 : 0)} detalle={`obj. ${numero(prom(d => d.obj_piezas))}`} />
                         {esFv && <Kpi titulo="Pintura (conv.)" valor={numero(prom(d => det(d, 'real_pintura_conversion')), 1)} detalle={`obj. ${numero(prom(d => d.obj_piezas))}`} />}
                         {esFv && <Kpi titulo="Sencillas" valor={numero(prom(d => det(d, 'real_acabado_sencillas')), 1)} detalle="acabado" />}
@@ -299,7 +385,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                             </Recuadro>
                         )}
                         <Recuadro titulo={`Productividad por ${gran}`} alto={260}>
-                            <BarrasPct datos={g.serie(d => prodPlanta(d, params))} meta={meta} {...clic} />
+                            <BarrasPct datos={g.serie(d => prodTablero(d, params))} meta={meta} {...clic} />
                         </Recuadro>
                         {/* Paros que explican la productividad: los del día (o mes) tocado, o las causas principales del periodo */}
                         <ParosDelDia paros={paros} lista={parosVista} tipo={tipo} onTipo={v => { setTipo(v); setModoSel(null) }}
@@ -334,18 +420,18 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                         )}
                     </div>
 
-                    {/* 4. Uso de máquina (MS) / producción por tipo (FV) y récords */}
+                    {/* 4. PHH, KG/HH y mesones (MS) */}
+                    {esMs && <ManoObraMesones delAnio={delAnio.filter(d => diaValido(d.fecha))} totales={delAnio} lista={lista} g={g} sel={sel} elegir={elegir} variosAnios={variosAnios} />}
+
+                    {/* 5. Uso de máquina (MS) / producción por tipo (FV) y récords */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
                         {esMs && (
-                            <div className="lg:col-span-10 grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                            <div className="lg:col-span-10 grid grid-cols-1 md:grid-cols-2 gap-2.5">
                                 <Recuadro titulo={`ADM por ${gran} · ${pct(totPiezas ? totAdm / totPiezas : null, 0)} del acabado`} alto={190}>
                                     <RealVsObjetivo datos={realObj(d => det(d, 'adm'), d => d.real_piezas)} nombreReal="ADM" nombreObj="Acabado" {...clic} />
                                 </Recuadro>
                                 <Recuadro titulo={`CNC pulido por ${gran}`} alto={190}>
                                     <RealVsObjetivo datos={realObj(d => det(d, 'cnc_pulido'), () => null)} nombreReal="CNC" nombreObj="" {...clic} />
-                                </Recuadro>
-                                <Recuadro titulo={`Mesones (con mesas de trabajo y barras) por ${gran}`} alto={190}>
-                                    <RealVsObjetivo datos={realObj(d => det(d, 'mesones'), () => null)} nombreReal="Mesones" nombreObj="" {...clic} />
                                 </Recuadro>
                             </div>
                         )}
@@ -370,6 +456,9 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
                             ))}
                         </div>
                     </div>
+
+                    {/* 6. Disponibilidad, rendimiento, calidad y OEE (MS) */}
+                    {esMs && <SeccionOee delAnio={delAnio.filter(d => diaValido(d.fecha))} lista={lista} g={g} sel={sel} elegir={elegir} variosAnios={variosAnios} />}
                 </>
             )}
         </div>

@@ -1,4 +1,4 @@
-import { cargarEsquemaEnFecha, cargarPlantas, resumenEsquema, type Esquema } from '@/lib/esquema-personal';
+import { cargarEsquemaEnFecha, cargarPlantas, resumenEsquema, sinIdsInexistentes, sinRepetidos, type Esquema } from '@/lib/esquema-personal';
 import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
 
 // Personal del Esquema de Personal MS y meta de piezas del día (11/12/2026), igual que la hoja BD_MS del Excel
@@ -62,7 +62,7 @@ export function conPersonalSabado(d: DotacionMs, personas: number): DotacionMs {
 export async function cargarDotacionMs(fecha: string): Promise<DotacionMs> {
     const planta = (await cargarPlantas()).find(p => p.codigo.trim().toUpperCase() === 'MS');
     if (!planta) throw new Error('No se encontró la planta MS en el Esquema de Personal');
-    const [esq, previo, params] = await Promise.all([cargarEsquemaEnFecha(planta.id, fecha), ultimoDia('MS', fecha).catch(() => null), cargarParametros().catch(() => null)]);
+    const [esq, previo, params] = await Promise.all([cargarEsquemaEnFecha(planta.id, fecha).then(sinIdsInexistentes), ultimoDia('MS', fecha).catch(() => null), cargarParametros().catch(() => null)]);
     const objPhh = previo?.obj_phh != null && Number(previo.obj_phh) > 0 ? Number(previo.obj_phh) : OBJ_PHH_MS;
     const factorKg = Number(params?.factor_kg_ms) > 0 ? Number(params!.factor_kg_ms) : FACTOR_KG_MS;
     const jornada = jornadaMs(fecha);
@@ -71,7 +71,8 @@ export async function cargarDotacionMs(fecha: string): Promise<DotacionMs> {
 }
 
 // Personas por turno y meta de piezas a partir de un esquema (lo usa también el Esquema de Personal para mostrar la meta en vivo)
-export function dotacionDeEsquema(esq: Esquema, jornada: JornadaMs, objPhh: number): { turnos: TurnoDotacion[]; meta: number } {
+export function dotacionDeEsquema(original: Esquema, jornada: JornadaMs, objPhh: number): { turnos: TurnoDotacion[]; meta: number } {
+    const esq = sinRepetidos(original);
     const fte = new Set(esq.puestos.filter(p => p.cuenta_fte).map(p => p.id));
     const turnos: TurnoDotacion[] = esq.turnos.map((t, i) => {
         const ubicados = esq.asignaciones.filter(a => a.turno_id === t.id && a.estado === 'ocupado' && a.empleado_id != null && fte.has(a.puesto_id));
