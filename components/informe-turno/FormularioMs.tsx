@@ -519,8 +519,8 @@ export default function FormularioMs() {
                     {/* Piezas empacadas: van antes de Acabado y Kilos, para ver el total del día antes de ajustar paros */}
                     <span className="block mt-4 text-[11px] font-black uppercase text-slate-600">Piezas empacadas</span>
                     <p className="text-[11px] text-slate-500 mb-2">Piezas terminadas hoy que no se alcanzaron a entregar en Control de Piso. Suman hoy y se descuentan mañana.</p>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3">
-                        {TIPOS_EMPAQUE.map(x => <div key={x.hoy}>{numero(x.hoy, `${x.nombre} × ${x.kg} kg`)}</div>)}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-3 items-end">
+                        {TIPOS_EMPAQUE.map(x => <div key={x.hoy} className="min-w-0 [&_label]:whitespace-nowrap">{numero(x.hoy, `${x.nombre} × ${x.kg} kg`)}</div>)}
                     </div>
                     {empHoy.vacio && <p className="-mt-1.5 mb-3 text-[11px] font-bold text-amber-800">Falta diligenciar. Si no quedó ninguna pieza empacada, escriba 0.</p>}
 
