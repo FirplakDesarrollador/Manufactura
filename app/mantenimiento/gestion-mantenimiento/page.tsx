@@ -7682,18 +7682,18 @@ export default function GestionMantenimientoPage() {
               <div className="hidden md:block w-full overflow-auto max-h-[700px]">
                 <table className="w-full min-w-[1100px] table-fixed text-left text-[11px] border-collapse">
                   <colgroup>
-                    <col className="w-[3.5%]" />
-                    <col className="w-[8.5%]" />
+                    <col className="w-[3%]" />
+                    <col className="w-[7.5%]" />
+                    <col className="w-[9.5%]" />
+                    <col className="w-[22%]" />
+                    <col className="w-[4%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[4.5%]" />
+                    <col className="w-[5%]" />
+                    <col className="w-[7%]" />
+                    <col className="w-[4.5%]" />
+                    <col className="w-[4.5%]" />
                     <col className="w-[11%]" />
-                    <col className="w-[24.5%]" />
-                    <col className="w-[4.5%]" />
-                    <col className="w-[14%]" />
-                    <col className="w-[4.5%]" />
-                    <col className="w-[5.5%]" />
-                    <col className="w-[6.5%]" />
-                    <col className="w-[4.5%]" />
-                    <col className="w-[4.5%]" />
-                    <col className="w-[10.5%]" />
                     <col className="w-[5%]" />
                   </colgroup>
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
@@ -7703,10 +7703,10 @@ export default function GestionMantenimientoPage() {
                       <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'nomenclatura', 'Nomenclatura', ordenPrev, onOrdenPrev)}</th>
                       <th className="py-2.5 px-1.5 font-bold px-2">{cabExcel(fcPrev, 'title', 'Título del mantenimiento', ordenPrev, onOrdenPrev)}</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'planta', 'Planta', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold px-2 min-w-[150px] max-w-[240px]">{cabExcel(fcPrev, 'maquina', 'Máquinas / Equipos', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'frecuencia', 'Frec.', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'refFrecuencia', 'Contador', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)">Próxima orden</th>
+                      <th className="py-2.5 px-1.5 font-bold px-2 max-w-[200px] whitespace-nowrap">{cabExcel(fcPrev, 'maquina', 'Máquinas / Equipos', ordenPrev, onOrdenPrev)}</th>
+                      <th className="py-2.5 px-1 font-bold text-center whitespace-nowrap">{cabExcel(fcPrev, 'frecuencia', 'Frec.', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1 font-bold text-center whitespace-nowrap">{cabExcel(fcPrev, 'refFrecuencia', 'Cont.', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1 font-bold text-center whitespace-nowrap" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)">Próxima</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'durationMinutes', 'Dur.', ordenPrev, onOrdenPrev, 'center')}</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'tipoIntervencion', 'Turno', ordenPrev, onOrdenPrev, 'center')}</th>
                       <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'plantas', 'Planta / Especialidad', ordenPrev, onOrdenPrev)}</th>
@@ -7761,14 +7761,14 @@ export default function GestionMantenimientoPage() {
                             </td>
 
                             {/* Máquina / Equipo */}
-                            <td className="py-2 px-2 text-gray-800 font-medium min-w-[150px] max-w-[240px]">
-                              <div className="flex items-start gap-1.5" title={task.maquina}>
+                            <td className="py-2 px-1.5 text-gray-800 font-medium max-w-[200px]">
+                              <div className="flex items-start gap-1" title={task.maquina}>
                                 {task.codigoMaquina && (
-                                  <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[9px] font-mono font-bold shrink-0 mt-0.5">
+                                  <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[8.5px] font-mono font-bold shrink-0 mt-0.5">
                                     {task.codigoMaquina}
                                   </span>
                                 )}
-                                <span className="font-semibold text-gray-800 text-[11px] leading-snug break-words whitespace-normal min-w-0">
+                                <span className="font-semibold text-gray-700 text-[9.5px] leading-snug break-words whitespace-normal min-w-0">
                                   {task.maquina}
                                 </span>
                               </div>
