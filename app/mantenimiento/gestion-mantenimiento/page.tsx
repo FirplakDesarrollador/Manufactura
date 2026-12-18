@@ -7683,17 +7683,17 @@ export default function GestionMantenimientoPage() {
                 <table className="w-full min-w-[1100px] table-fixed text-left text-[11px] border-collapse">
                   <colgroup>
                     <col className="w-[3%]" />
-                    <col className="w-[7.5%]" />
+                    <col className="w-[8%]" />
                     <col className="w-[9.5%]" />
-                    <col className="w-[22%]" />
+                    <col className="w-[19%]" />
                     <col className="w-[4%]" />
-                    <col className="w-[12%]" />
+                    <col className="w-[10.5%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[5%]" />
-                    <col className="w-[7%]" />
+                    <col className="w-[7.5%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[4.5%]" />
-                    <col className="w-[11%]" />
+                    <col className="w-[14%]" />
                     <col className="w-[5%]" />
                   </colgroup>
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
@@ -7749,8 +7749,8 @@ export default function GestionMantenimientoPage() {
                             </td>
 
                             {/* Título */}
-                            <td className="py-2 px-2 text-[#324354] font-bold text-[11px] overflow-hidden">
-                              <span className="line-clamp-2 leading-tight block" title={task.title}>{task.title}</span>
+                            <td className="py-2 px-1.5 text-[#324354] font-bold text-[10px] overflow-hidden">
+                              <span className="line-clamp-3 leading-snug block break-words whitespace-normal" title={task.title}>{task.title}</span>
                             </td>
 
                             {/* Planta */}
@@ -7764,11 +7764,11 @@ export default function GestionMantenimientoPage() {
                             <td className="py-2 px-1.5 text-gray-800 font-medium max-w-[200px]">
                               <div className="flex items-start gap-1" title={task.maquina}>
                                 {task.codigoMaquina && (
-                                  <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[8.5px] font-mono font-bold shrink-0 mt-0.5">
+                                  <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[8px] font-mono font-bold shrink-0 mt-0.5">
                                     {task.codigoMaquina}
                                   </span>
                                 )}
-                                <span className="font-semibold text-gray-700 text-[9.5px] leading-snug break-words whitespace-normal min-w-0">
+                                <span className="font-semibold text-gray-700 text-[9px] leading-snug break-words whitespace-normal min-w-0">
                                   {task.maquina}
                                 </span>
                               </div>
