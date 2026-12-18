@@ -18,6 +18,7 @@ export interface CamposAusentismoTH {
     descontar?: boolean;  // "Descontar de nómina" de la app de TH (el tiempo no se remunera)
     soporte?: string;     // URL de la constancia
     comentario?: string;  // nota del supervisor que va a Observaciones de TH
+    desde?: string;       // primer día de la incapacidad (yyyy-mm-dd); por defecto el día del informe
     hasta?: string;       // último día de la incapacidad (yyyy-mm-dd); por defecto el día del informe
     th?: RegistroTH;      // registro creado en Talento Humano
     errorTh?: string;
@@ -66,7 +67,8 @@ export async function enviarAusentismoTH(fila: { nombre: string; motivo: string 
     const cedula = await cedulaDe(fila.nombre, planta);
     const motivo = motivoTH(fila.motivo, fila);
     const incap = esIncapacidad(fila.motivo);
-    const hasta = incap && fila.hasta && fila.hasta >= fecha ? fila.hasta : fecha;
+    const desde = incap && fila.desde ? fila.desde : fecha;
+    const hasta = incap && fila.hasta && fila.hasta >= desde ? fila.hasta : (desde > fecha ? desde : fecha);
     const faltan = incap && !incapacidadCompleta(fila)
         ? [!fila.tipoIncapacidad && 'tipo', !fila.codigo?.trim() && 'código', !fila.soporte && 'constancia'].filter(Boolean).join(', ')
         : '';
@@ -75,7 +77,7 @@ export async function enviarAusentismoTH(fila: { nombre: string; motivo: string 
         `${informe} del ${dmy(fecha)}: ${fila.motivo.trim()}`,
         incap && fila.tipoIncapacidad && !incapacidadCompleta(fila) ? fila.tipoIncapacidad : '',
         incap && fila.codigo?.trim() ? `Código ${fila.codigo.trim()}${fila.diagnostico ? ` (${fila.diagnostico})` : ''}` : '',
-        incap && hasta > fecha ? `Incapacitado hasta ${dmy(hasta)}` : '',
+        incap && (desde !== fecha || hasta !== fecha) ? `Incapacidad del ${dmy(desde)} al ${dmy(hasta)}` : '',
         faltan ? `Pendiente por soportes: falta ${faltan}` : '',
         fila.comentario?.trim() ? `Comentario: ${fila.comentario.trim()}` : ''
     ].filter(Boolean).join(' · ');
@@ -85,7 +87,7 @@ export async function enviarAusentismoTH(fila: { nombre: string; motivo: string 
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.session?.access_token || ''}` },
         body: JSON.stringify({
-            cedula, motivo, inicio: fecha, final: hasta, observaciones,
+            cedula, motivo, inicio: desde, final: hasta, observaciones,
             codigo: incap ? fila.codigo?.trim() || null : null,
             adjunto: incap ? fila.soporte || null : null,
             descontar: !!fila.descontar

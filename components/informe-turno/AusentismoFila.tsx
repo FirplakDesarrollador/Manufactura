@@ -7,7 +7,7 @@ import { CamposAusentismoTH, CodigoCie10, TIPOS_INCAPACIDAD, buscarCie10, esInca
 
 type Fila = { nombre: string; motivo: string } & CamposAusentismoTH;
 
-// Una persona ausente del Informe de Turno. Si es incapacidad pide tipo, código, hasta cuándo y la constancia;
+// Una persona ausente del Informe de Turno. Si es incapacidad pide tipo, código, fecha inicio, fecha final y la constancia;
 // lo que falte queda "Pendiente" en Talento Humano. Muestra si ya quedó registrada en TH.
 export default function AusentismoFila({ fila, fecha, personas, motivos, onCambio, onQuitar }: {
     fila: Fila; fecha: string; personas: string[]; motivos: string[];
@@ -64,7 +64,7 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
             </div>
 
             {incap && (
-                <div className="mt-2 grid grid-cols-1 sm:grid-cols-[1.3fr_0.8fr_0.8fr_auto] gap-2 items-end">
+                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1.3fr_1fr_0.8fr_0.8fr_auto] gap-2 items-end">
                     <div>
                         <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Tipo de incapacidad</label>
                         <select value={fila.tipoIncapacidad || ''} disabled={enTH} onChange={e => onCambio({ tipoIncapacidad: e.target.value || undefined })} className={`${campo} font-medium`}>
@@ -77,8 +77,13 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
                         <BuscadorCie10 codigo={fila.codigo || ''} diagnostico={fila.diagnostico} bloqueado={enTH} onCambio={(codigo, diagnostico) => onCambio({ codigo, diagnostico })} />
                     </div>
                     <div>
-                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Incapacitado hasta</label>
-                        <input type="date" value={fila.hasta || fecha} min={fecha} disabled={enTH} onChange={e => onCambio({ hasta: e.target.value })} className={`${campo} font-medium`} />
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Fecha inicio</label>
+                        <input type="date" value={fila.desde || fecha} max={fila.hasta || undefined} disabled={enTH}
+                            onChange={e => { const d = e.target.value || undefined; onCambio({ desde: d, ...(d && fila.hasta && fila.hasta < d ? { hasta: d } : {}) }); }} className={`${campo} font-medium`} />
+                    </div>
+                    <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Fecha final</label>
+                        <input type="date" value={fila.hasta || (fila.desde && fila.desde > fecha ? fila.desde : fecha)} min={fila.desde || fecha} disabled={enTH} onChange={e => onCambio({ hasta: e.target.value || undefined })} className={`${campo} font-medium`} />
                     </div>
                     <div>
                         <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Constancia</label>
@@ -95,11 +100,11 @@ export default function AusentismoFila({ fila, fecha, personas, motivos, onCambi
                         <input ref={archivo} type="file" accept="image/*,application/pdf" className="hidden" onChange={e => subir(e.target.files?.[0])} />
                     </div>
                     {!enTH && (
-                        <p className={`sm:col-span-4 text-[10px] font-bold ${incapacidadCompleta(fila) ? 'text-[#3b8f50]' : 'text-amber-700'}`}>
+                        <p className={`sm:col-span-full text-[10px] font-bold ${incapacidadCompleta(fila) ? 'text-[#3b8f50]' : 'text-amber-700'}`}>
                             {incapacidadCompleta(fila) ? 'Completa: se registra en Talento Humano con el código y la constancia.' : 'Si no tiene los soportes, déjelo así: queda "Pendiente" en Talento Humano y allá se completa.'}
                         </p>
                     )}
-                    {errorSubida && <p className="sm:col-span-4 text-[10px] font-bold text-rose-700">{errorSubida}</p>}
+                    {errorSubida && <p className="sm:col-span-full text-[10px] font-bold text-rose-700">{errorSubida}</p>}
                 </div>
             )}
 
