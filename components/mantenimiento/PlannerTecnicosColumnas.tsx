@@ -36,6 +36,8 @@ type ArrastreCtxT = {
   soltar: (tech: string, fecha?: string) => void;
   diaSobre: string | null;
   setDiaSobre: (k: string | null) => void;
+  /** Reordenar a mano dentro de una misma lista (soltar la tarjeta arrastrada justo antes de otra de la misma columna/día) */
+  reordenar: (lista: EnrichedTaskCardData[], destino: EnrichedTaskCardData) => void;
 }
 const ArrastreCtx = React.createContext<ArrastreCtxT | null>(null)
 
@@ -136,6 +138,10 @@ interface PlannerTecnicosColumnasProps {
   preventivosCompletados?: MaintenanceTask[];
   /** Botón "Repartir" del pool: reparte ya las órdenes sin técnico entre los técnicos con turno y capacidad libre */
   onRepartirPendientes?: () => Promise<void> | void;
+  /** Orden manual (arrastrado) por tarjeta, clave o:<ordenId> / c:<codigo>; menor número = más arriba. Igual que Mis Tareas. */
+  ordenManual?: Record<string, number>;
+  /** Guardar el nuevo orden manual de una lista (tras arrastrar una tarjeta sobre otra de la misma columna/día) */
+  onReordenarManual?: (listaOrdenada: { tipo: 'preventivo' | 'correctivo'; item: MaintenanceTask | CorrectiveRecord }[]) => Promise<void> | void;
 }
 
 export type TaskTimeCategory = 'atrasadas' | 'hoy' | 'proximas' | 'completadas';
@@ -193,6 +199,8 @@ export default function PlannerTecnicosColumnas({
   soloLectura = false,
   preventivosCompletados = [],
   onRepartirPendientes,
+  ordenManual,
+  onReordenarManual,
 }: PlannerTecnicosColumnasProps) {
   const [repartiendo, setRepartiendo] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -295,6 +303,20 @@ export default function PlannerTecnicosColumnas({
     }
     const d = new Date(clean.replace(/-/g, '/'));
     return isNaN(d.getTime()) ? new Date() : d;
+  };
+
+  // Clave del orden manual de una tarjeta (igual que Mis Tareas): o:<ordenId> preventivo, c:<codigo> correctivo
+  const claveOrden = (i: EnrichedTaskCardData): string | null => {
+    if (i.tipo === 'preventivo') { const o = (i.item as MaintenanceTask).ordenId; return o ? `o:${o}` : null; }
+    const c = (i.item as CorrectiveRecord).codigo; return c ? `c:${c}` : null;
+  };
+  // Orden de las tarjetas (de más a menos urgente): 0) orden manual arrastrado (si existe, manda);
+  // 1) correctivos primero (siempre); 2) fecha (lo más atrasado/próximo arriba); 3) menor frecuencia primero.
+  const ordenUrgencia = (a: EnrichedTaskCardData, b: EnrichedTaskCardData) => {
+    const man = (i: EnrichedTaskCardData) => { const k = claveOrden(i); return k && ordenManual && ordenManual[k] != null ? ordenManual[k] : Number.MAX_SAFE_INTEGER; };
+    const corr = (i: EnrichedTaskCardData) => (i.tipo === 'correctivo' ? 0 : 1);
+    const frec = (i: EnrichedTaskCardData) => i.tipo === 'preventivo' ? (Number((i.item as MaintenanceTask).frecuencia) || 9999) : 0;
+    return man(a) - man(b) || corr(a) - corr(b) || a.rawTimestamp - b.rawTimestamp || frec(a) - frec(b);
   };
 
   // Helper: Categorize tasks into Atrasadas, Hoy, Próximas with timestamps for sorting
@@ -456,17 +478,20 @@ export default function PlannerTecnicosColumnas({
     // Sort chronologically (oldest / earliest date first)
     const atrasadas = unassignedItems
       .filter(i => i.category === 'atrasadas')
-      .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+      .sort(ordenUrgencia);
     const hoy = unassignedItems
       .filter(i => i.category === 'hoy')
-      .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+      .sort(ordenUrgencia);
     const proximas = unassignedItems
       .filter(i => i.category === 'proximas')
-      .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+      .sort(ordenUrgencia);
 
     const totalHours = unassignedItems.reduce((sum, i) => sum + i.durationHours, 0);
     const prevCount = unassignedItems.filter(i => i.tipo === 'preventivo').length;
     const corrCount = unassignedItems.filter(i => i.tipo === 'correctivo').length;
+    // Aviso: preventivos de alta frecuencia (cada 1–2 días) sin asignar. Son los más críticos porque vuelven
+    // enseguida y no dan tiempo de reasignar a mano (a diferencia de un mensual, que el jefe ubica con tiempo).
+    const diariosSinAsignar = unassignedItems.filter(i => i.tipo === 'preventivo' && (Number((i.item as MaintenanceTask).frecuencia) || 9999) <= 2).length;
 
     return {
       all: unassignedItems,
@@ -477,6 +502,7 @@ export default function PlannerTecnicosColumnas({
       totalHours: Math.round(totalHours * 10) / 10,
       prevCount,
       corrCount,
+      diariosSinAsignar,
     };
   }, [tasks, correctiveRecords, searchQuery, technicians]);
 
@@ -556,16 +582,16 @@ export default function PlannerTecnicosColumnas({
         });
       });
 
-      // Sort chronologically (oldest / earliest date first across all sub-categories)
+      // Orden (de más a menos urgente): correctivos primero, luego fecha, luego menor frecuencia
       const atrasadas = techItems
         .filter(i => i.category === 'atrasadas')
-        .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+        .sort(ordenUrgencia);
       const hoy = techItems
         .filter(i => i.category === 'hoy')
-        .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+        .sort(ordenUrgencia);
       const proximas = techItems
         .filter(i => i.category === 'proximas')
-        .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+        .sort(ordenUrgencia);
 
       const prevCount = techItems.filter(i => i.tipo === 'preventivo').length;
       const corrCount = techItems.filter(i => i.tipo === 'correctivo').length;
@@ -740,12 +766,24 @@ export default function PlannerTecnicosColumnas({
     }
     if (fecha && fecha !== isoLocal(c.rawTimestamp) && onCambiarFechaCierre) await onCambiarFechaCierre(c.tipo, c.item, fecha);
   };
+  // Reordenar a mano: la tarjeta arrastrada queda justo antes de "destino" en su misma lista; se renumera y se guarda.
+  const reordenarEnLista = (lista: EnrichedTaskCardData[], destino: EnrichedTaskCardData) => {
+    const arr = arrastre; terminarArrastre();
+    if (!arr || soloLectura || !onReordenarManual) return;
+    if (arr.uniqueKey === destino.uniqueKey) return;
+    const base = lista.filter(i => i.uniqueKey !== arr.uniqueKey);
+    const idx = base.findIndex(i => i.uniqueKey === destino.uniqueKey);
+    if (idx < 0) return;
+    base.splice(idx, 0, arr);
+    void onReordenarManual(base.map(i => ({ tipo: i.tipo, item: i.item })));
+  };
   const ctxArrastre: ArrastreCtxT = {
     arrastre,
     iniciar: (c) => { setTimeout(() => setArrastre(c), 0) },
     terminar: terminarArrastre,
     soltar: (t, fch) => { void soltarEn(t, fch) },
     diaSobre, setDiaSobre,
+    reordenar: reordenarEnLista,
   };
   // Zona para soltar: la columna completa (solo cambia el técnico)
   const zonaColumna = (techKey: string) => soloLectura ? {} : {
@@ -936,6 +974,15 @@ export default function PlannerTecnicosColumnas({
                   <span className="text-[10px]">🚨</span> {unassignedData.corrCount} Corr.
                 </span>
               </div>
+              {unassignedData.diariosSinAsignar > 0 && (
+                <div
+                  className="mt-1 flex items-center gap-1 rounded-md bg-rose-100 border border-rose-300 text-rose-800 font-bold text-[9px] px-1.5 py-1"
+                  title="Preventivos de cada 1–2 días sin asignar: son los más urgentes porque vuelven enseguida y no dan tiempo de reasignar a mano. Usa Repartir o asígnalos ya."
+                >
+                  <span>⚠️</span>
+                  <span>{unassignedData.diariosSinAsignar} diario(s) sin asignar — asignar ya</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1752,6 +1799,7 @@ function TaskGroupSection({
               onOpenDetail={() => onOpenDetail(cardData.tipo, cardData.item)}
               onCambiarFecha={onCambiarFecha ? (fecha: string) => onCambiarFecha(cardData.tipo, cardData.item, fecha) : undefined}
               soloLectura={soloLectura}
+              listaReorden={variant === 'completadas' ? undefined : g.items}
             />
                 ))}
               </div>
@@ -1776,6 +1824,7 @@ function TaskGroupSection({
               onOpenDetail={() => onOpenDetail(cardData.tipo, cardData.item)}
               onCambiarFecha={onCambiarFecha ? (fecha: string) => onCambiarFecha(cardData.tipo, cardData.item, fecha) : undefined}
               soloLectura={soloLectura}
+              listaReorden={variant === 'completadas' ? undefined : items}
             />
           ))}
         </div>
@@ -1797,6 +1846,8 @@ interface MaintenanceCardProps {
   soloLectura?: boolean;
   /** Clic en la fecha: calendario para mover la fecha de cierre (solo Planificador) */
   onCambiarFecha?: (fecha: string) => void;
+  /** Lista (columna/día) a la que pertenece la tarjeta: soltar otra de la MISMA lista encima la reordena a mano */
+  listaReorden?: EnrichedTaskCardData[];
 }
 
 function MaintenanceCard({
@@ -1807,8 +1858,10 @@ function MaintenanceCard({
   onOpenDetail,
   soloLectura = false,
   onCambiarFecha,
+  listaReorden,
 }: MaintenanceCardProps) {
   const fechaInputRef = React.useRef<HTMLInputElement>(null)
+  const [sobrePara, setSobrePara] = React.useState(false)
   const isoDia = (() => { const d = new Date(cardData.rawTimestamp); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
   const hoyIso = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
   
@@ -1827,14 +1880,22 @@ function MaintenanceCard({
   // Clean duration formatted (avoid 0.3333333333333h)
   const displayDuration = Number(durationHours.toFixed(1));
 
+  // ¿La tarjeta que se arrastra es de esta misma lista? Entonces soltar aquí reordena (no reasigna)
+  const puedeReordenar = !!ctxArr?.arrastre && !!listaReorden && !soloLectura
+    && ctxArr.arrastre.uniqueKey !== cardData.uniqueKey
+    && listaReorden.some(i => i.uniqueKey === ctxArr!.arrastre!.uniqueKey);
+
   return (
     <div
       draggable={!soloLectura && !!ctxArr}
       onDragStart={e => { if (soloLectura || !ctxArr) return; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(cardData.uniqueKey)); ctxArr.iniciar(cardData) }}
-      onDragEnd={() => ctxArr?.terminar()}
+      onDragEnd={() => { setSobrePara(false); ctxArr?.terminar() }}
+      onDragOver={puedeReordenar ? (e => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; if (!sobrePara) setSobrePara(true) }) : undefined}
+      onDragLeave={puedeReordenar ? (() => setSobrePara(false)) : undefined}
+      onDrop={puedeReordenar ? (e => { e.preventDefault(); e.stopPropagation(); setSobrePara(false); ctxArr!.reordenar(listaReorden!, cardData) }) : undefined}
       className={`bg-white rounded-xl p-2 border border-[#e2ded5] shadow-2xs hover:shadow-xs transition-all flex flex-col gap-1 group relative ${!soloLectura && ctxArr ? 'cursor-grab active:cursor-grabbing' : ''} ${
         isAnimating ? 'ring-2 ring-emerald-500 scale-[1.01] bg-emerald-50/40' : ''
-      } ${arrastrando ? 'opacity-40' : ''}`}
+      } ${arrastrando ? 'opacity-40' : ''} ${sobrePara ? 'border-t-4 border-t-[#324354] -mt-0.5' : ''}`}
     >
       
       {/* Top Line: Tag Badge, Execution Date/Deadline & Duration */}

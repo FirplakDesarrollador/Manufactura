@@ -5881,10 +5881,13 @@ export default function GestionMantenimientoPage() {
 
   // Encabezado de columna con filtro y orden (mismo patrón de Repuestos)
   const cabExcel = (fc: { valores: Record<string, ValorFiltro[]>; filtros: Record<string, string[]>; setFiltro: (c: string, v: string[]) => void },
-    col: string, titulo: string, orden: OrdenColumna, onOrden: (o: OrdenColumna) => void, alinear: 'left' | 'center' = 'left') => (
+    col: string, titulo: string, orden: OrdenColumna, onOrden: (o: OrdenColumna) => void, alinear: 'left' | 'center' = 'left', compacto = false) => (
     <FiltroColumnaExcel col={col} titulo={titulo} valores={fc.valores[col] || []} seleccion={fc.filtros[col] || []}
-      onSeleccion={v => fc.setFiltro(col, v)} orden={orden} onOrden={onOrden} alinear={alinear} />
+      onSeleccion={v => fc.setFiltro(col, v)} orden={orden} onOrden={onOrden} alinear={alinear} compacto={compacto} />
   );
+  // Encabezado compacto para la tabla de Preventivo (muchas columnas): letra más pequeña para que no se encimen
+  const cabPrev = (col: string, titulo: string, alinear: 'left' | 'center' = 'left') =>
+    cabExcel(fcPrev, col, titulo, ordenPrev, onOrdenPrev, alinear, true);
 
   const totalMaquinasPages = Math.ceil(filteredMaquinasList.length / maquinasPageSize) || 1;
 
@@ -6686,9 +6689,38 @@ export default function GestionMantenimientoPage() {
     setPrioridadMT(m);
   };
   useEffect(() => { if (currentPortalTech) void cargarPrioridadMT(); }, [currentPortalTech?.id]);
+  // También al montar: el Planificador usa el mismo orden manual aunque no se esté viendo "como el técnico"
+  useEffect(() => { void cargarPrioridadMT(); }, []);
   const clavePrioridadMT = (it: { type: string; data: any }): string | null => {
     if (it.type === 'preventivo') return it.data?.ordenId ? `o:${it.data.ordenId}` : null;
     return it.data?.codigo ? `c:${it.data.codigo}` : null;
+  };
+  // Reordenar a mano en el Planificador: recibe la lista ya ordenada de una columna/día y la renumera 1..n (igual que Mis Tareas)
+  const reordenarPlanner = async (listaOrdenada: { tipo: 'preventivo' | 'correctivo'; item: any }[]) => {
+    const nuevo = { ...prioridadMT };
+    const updates: PromiseLike<any>[] = [];
+    listaOrdenada.forEach((it, i) => {
+      const n = i + 1;
+      if (it.tipo === 'preventivo') {
+        if (!it.item?.ordenId) return;
+        nuevo[`o:${it.item.ordenId}`] = n;
+        if (it.item?.codigoOT) nuevo[`c:${it.item.codigoOT}`] = n;
+        updates.push(supabase.from('mantenimiento_ordenes').update({ orden_prioridad: n }).eq('id', it.item.ordenId));
+      } else {
+        if (!it.item?.codigo) return;
+        nuevo[`c:${it.item.codigo}`] = n;
+        updates.push(supabase.from('mantenimiento_ordenes').update({ orden_prioridad: n }).eq('codigo', it.item.codigo));
+      }
+    });
+    setPrioridadMT(nuevo);
+    const res = await Promise.all(updates);
+    const err = res.find(r => r.error)?.error;
+    if (err) {
+      alert(/orden_prioridad/i.test(err.message)
+        ? 'Falta crear la columna de prioridad en la base: ejecute el SQL mant_orden_prioridad.sql.'
+        : `No se guardó el nuevo orden: ${err.message}`);
+      void cargarPrioridadMT();
+    }
   };
 
   // Planner Board Columns Categorization: Atrasadas, Hoy, Próximas, Completadas
@@ -6814,10 +6846,14 @@ export default function GestionMantenimientoPage() {
       });
     });
 
-    // Primero la prioridad que puso el técnico (arrastrando); sin prioridad, por fecha. En Próximas, dentro de cada día.
+    // Orden (de más a menos urgente): 1) prioridad que puso el técnico arrastrando; 2) correctivos primero;
+    // 3) fecha (lo más atrasado/próximo arriba); 4) menor frecuencia primero (un D01 antes que un S04).
     const prio = (it: EnrichedPortalItem) => { const k = clavePrioridadMT(it); return k && prioridadMT[k] != null ? prioridadMT[k] : Number.MAX_SAFE_INTEGER; };
     const dia = (ts: number) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
-    const porPrioridad = (a: EnrichedPortalItem, b: EnrichedPortalItem) => prio(a) - prio(b) || a.rawTimestamp - b.rawTimestamp;
+    const tipoCorr = (it: EnrichedPortalItem) => (it.type === 'correctivo' ? 0 : 1);
+    const frecIt = (it: EnrichedPortalItem) => it.type === 'preventivo' ? (Number((it.data as MaintenanceTask).frecuencia) || 9999) : 0;
+    const porPrioridad = (a: EnrichedPortalItem, b: EnrichedPortalItem) =>
+      prio(a) - prio(b) || tipoCorr(a) - tipoCorr(b) || a.rawTimestamp - b.rawTimestamp || frecIt(a) - frecIt(b);
     return {
       atrasadas: atrasadas.sort(porPrioridad),
       hoy: hoy.sort(porPrioridad),
@@ -7198,6 +7234,8 @@ export default function GestionMantenimientoPage() {
               onCambiarFechaCierre={cambiarFechaCierrePlanificador}
               onOpenCorrectivoDetail={(corr) => handleOpenCorrectivoDetail(corr as unknown as CorrectiveRecord)}
               onOpenPreventivoDetail={(task) => handleOpenPreventivoExecution(task as unknown as MaintenanceTask)}
+              ordenManual={prioridadMT}
+              onReordenarManual={puedeEditarPlanificador ? reordenarPlanner : undefined}
             />
           </div>
         )}
@@ -7223,6 +7261,7 @@ export default function GestionMantenimientoPage() {
               syncing={syncing}
               onOpenCorrectivoDetail={(corr) => { handleOpenCorrectivoDetail(corr as unknown as CorrectiveRecord); setDetalleSoloLectura(true); }}
               onOpenPreventivoDetail={(task) => { handleOpenPreventivoExecution(task as unknown as MaintenanceTask); setDetalleSoloLectura(true); }}
+              ordenManual={prioridadMT}
             />
           </div>
         )}
@@ -7682,35 +7721,35 @@ export default function GestionMantenimientoPage() {
               <div className="hidden md:block w-full overflow-auto max-h-[700px]">
                 <table className="w-full min-w-[1100px] table-fixed text-left text-[11px] border-collapse">
                   <colgroup>
-                    <col className="w-[3.5%]" />
-                    <col className="w-[8.5%]" />
-                    <col className="w-[11%]" />
-                    <col className="w-[24.5%]" />
-                    <col className="w-[4.5%]" />
-                    <col className="w-[14%]" />
-                    <col className="w-[4.5%]" />
-                    <col className="w-[5.5%]" />
+                    <col className="w-[2.5%]" />
                     <col className="w-[6.5%]" />
+                    <col className="w-[9.5%]" />
+                    <col className="w-[19%]" />
+                    <col className="w-[4%]" />
+                    <col className="w-[17%]" />
+                    <col className="w-[4.5%]" />
+                    <col className="w-[5%]" />
+                    <col className="w-[7.5%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[4.5%]" />
-                    <col className="w-[10.5%]" />
+                    <col className="w-[9%]" />
                     <col className="w-[5%]" />
                   </colgroup>
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
                     <tr>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'id', '#', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'code', 'Código', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'nomenclatura', 'Nomenclatura', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold px-2">{cabExcel(fcPrev, 'title', 'Título del mantenimiento', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'planta', 'Planta', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold px-2 min-w-[150px] max-w-[240px]">{cabExcel(fcPrev, 'maquina', 'Máquinas / Equipos', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'frecuencia', 'Frec.', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'refFrecuencia', 'Contador', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)">Próxima orden</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'durationMinutes', 'Dur.', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'tipoIntervencion', 'Turno', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'plantas', 'Planta / Especialidad', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'activo', 'Estado', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('id', '#', 'center')}</th>
+                      <th className="py-2 px-1 font-bold">{cabPrev('code', 'Código')}</th>
+                      <th className="py-2 px-1 font-bold">{cabPrev('nomenclatura', 'Nomencl.')}</th>
+                      <th className="py-2 px-1.5 font-bold">{cabPrev('title', 'Título del mantenimiento')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('planta', 'Planta', 'center')}</th>
+                      <th className="py-2 px-1.5 font-bold max-w-[300px]">{cabPrev('maquina', 'Máquinas / Equipos')}</th>
+                      <th className="py-2 px-1 font-bold text-center whitespace-nowrap">{cabPrev('frecuencia', 'Frec.', 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center whitespace-nowrap">{cabPrev('refFrecuencia', 'Cont.', 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center whitespace-nowrap" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)"><span className="text-[8.5px] uppercase tracking-tight">Próxima</span></th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('durationMinutes', 'Dur.', 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('tipoIntervencion', 'Turno', 'center')}</th>
+                      <th className="py-2 px-1 font-bold">{cabPrev('plantas', 'Planta / Especialidad')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('activo', 'Estado', 'center')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
@@ -7749,8 +7788,8 @@ export default function GestionMantenimientoPage() {
                             </td>
 
                             {/* Título */}
-                            <td className="py-2 px-2 text-[#324354] font-bold text-[11px] overflow-hidden">
-                              <span className="line-clamp-2 leading-tight block" title={task.title}>{task.title}</span>
+                            <td className="py-2 px-1.5 text-[#324354] font-bold text-[10px] overflow-hidden">
+                              <span className="line-clamp-3 leading-snug block break-words whitespace-normal" title={task.title}>{task.title}</span>
                             </td>
 
                             {/* Planta */}
@@ -7760,18 +7799,29 @@ export default function GestionMantenimientoPage() {
                               </span>
                             </td>
 
-                            {/* Máquina / Equipo */}
-                            <td className="py-2 px-2 text-gray-800 font-medium min-w-[150px] max-w-[240px]">
-                              <div className="flex items-start gap-1.5" title={task.maquina}>
-                                {task.codigoMaquina && (
-                                  <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[9px] font-mono font-bold shrink-0 mt-0.5">
-                                    {task.codigoMaquina}
-                                  </span>
-                                )}
-                                <span className="font-semibold text-gray-800 text-[11px] leading-snug break-words whitespace-normal min-w-0">
-                                  {task.maquina}
-                                </span>
-                              </div>
+                            {/* Máquina / Equipo — un activo por renglón (código + nombre) */}
+                            <td className="py-2 px-1.5 text-gray-800 font-medium max-w-[300px]">
+                              {(() => {
+                                const nombres = (task.maquina || '').split('|').map(s => s.trim()).filter(Boolean);
+                                const codigos = (task.codigoMaquina || '').split('|').map(s => s.trim()).filter(Boolean);
+                                const filas = (nombres.length ? nombres : ['']).map((n, i) => ({ nombre: n, codigo: codigos[i] || (nombres.length === 1 ? codigos.join(' ') : '') }));
+                                return (
+                                  <div className="flex flex-col gap-1" title={task.maquina}>
+                                    {filas.map((f, i) => (
+                                      <div key={i} className="flex items-start gap-1">
+                                        {f.codigo && (
+                                          <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[8px] font-mono font-bold shrink-0 mt-0.5">
+                                            {f.codigo}
+                                          </span>
+                                        )}
+                                        <span className="font-semibold text-gray-700 text-[9px] leading-snug break-words whitespace-normal min-w-0">
+                                          {f.nombre}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </td>
 
                             {/* Frecuencia Base */}
@@ -7845,30 +7895,19 @@ export default function GestionMantenimientoPage() {
                                 }
 
                                 return (
-                                  <div className="flex items-center gap-1 overflow-hidden">
-                                    {taskPlantas.slice(0, 2).map(cod => {
+                                  <div className="flex flex-col items-start gap-0.5">
+                                    {taskPlantas.map(cod => {
                                       const nom = plantasNomenclatura.find(pn => pn.codigo === cod);
                                       return (
-                                        <span 
-                                          key={cod} 
-                                          className="px-1.5 py-0.5 bg-sky-50 border border-sky-200 text-sky-900 text-[9.5px] font-bold rounded truncate max-w-[65px]"
+                                        <span
+                                          key={cod}
+                                          className="px-1.5 py-0.5 bg-sky-50 border border-sky-200 text-sky-900 text-[9.5px] font-bold rounded"
                                           title={`${cod} - ${nom?.nombre_oficial || cod}`}
                                         >
                                           {cod}
                                         </span>
                                       );
                                     })}
-                                    {taskPlantas.length > 2 && (
-                                      <span 
-                                        className="px-1 py-0.5 bg-slate-100 border border-slate-300 text-slate-700 text-[9px] font-bold rounded shrink-0" 
-                                        title={taskPlantas.slice(2).map(c => {
-                                          const nom = plantasNomenclatura.find(pn => pn.codigo === c);
-                                          return `${c} - ${nom?.nombre_oficial || c}`;
-                                        }).join(', ')}
-                                      >
-                                        +{taskPlantas.length - 2}
-                                      </span>
-                                    )}
                                   </div>
                                 );
                               })()}
