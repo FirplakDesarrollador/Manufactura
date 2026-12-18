@@ -297,6 +297,14 @@ export default function PlannerTecnicosColumnas({
     return isNaN(d.getTime()) ? new Date() : d;
   };
 
+  // Orden de las tarjetas (de más a menos urgente): 1) correctivos primero (siempre);
+  // 2) fecha (lo más atrasado/próximo arriba); 3) menor frecuencia primero (un D01 antes que un S04).
+  const ordenUrgencia = (a: EnrichedTaskCardData, b: EnrichedTaskCardData) => {
+    const corr = (i: EnrichedTaskCardData) => (i.tipo === 'correctivo' ? 0 : 1);
+    const frec = (i: EnrichedTaskCardData) => i.tipo === 'preventivo' ? (Number((i.item as MaintenanceTask).frecuencia) || 9999) : 0;
+    return corr(a) - corr(b) || a.rawTimestamp - b.rawTimestamp || frec(a) - frec(b);
+  };
+
   // Helper: Categorize tasks into Atrasadas, Hoy, Próximas with timestamps for sorting
   const categorizeTask = (task: MaintenanceTask): { category: TaskTimeCategory; dateLabel: string; dateStatus: 'overdue' | 'today' | 'upcoming'; rawTimestamp: number } => {
     const today = new Date();
@@ -456,17 +464,20 @@ export default function PlannerTecnicosColumnas({
     // Sort chronologically (oldest / earliest date first)
     const atrasadas = unassignedItems
       .filter(i => i.category === 'atrasadas')
-      .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+      .sort(ordenUrgencia);
     const hoy = unassignedItems
       .filter(i => i.category === 'hoy')
-      .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+      .sort(ordenUrgencia);
     const proximas = unassignedItems
       .filter(i => i.category === 'proximas')
-      .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+      .sort(ordenUrgencia);
 
     const totalHours = unassignedItems.reduce((sum, i) => sum + i.durationHours, 0);
     const prevCount = unassignedItems.filter(i => i.tipo === 'preventivo').length;
     const corrCount = unassignedItems.filter(i => i.tipo === 'correctivo').length;
+    // Aviso: preventivos de alta frecuencia (cada 1–2 días) sin asignar. Son los más críticos porque vuelven
+    // enseguida y no dan tiempo de reasignar a mano (a diferencia de un mensual, que el jefe ubica con tiempo).
+    const diariosSinAsignar = unassignedItems.filter(i => i.tipo === 'preventivo' && (Number((i.item as MaintenanceTask).frecuencia) || 9999) <= 2).length;
 
     return {
       all: unassignedItems,
@@ -477,6 +488,7 @@ export default function PlannerTecnicosColumnas({
       totalHours: Math.round(totalHours * 10) / 10,
       prevCount,
       corrCount,
+      diariosSinAsignar,
     };
   }, [tasks, correctiveRecords, searchQuery, technicians]);
 
@@ -556,16 +568,16 @@ export default function PlannerTecnicosColumnas({
         });
       });
 
-      // Sort chronologically (oldest / earliest date first across all sub-categories)
+      // Orden (de más a menos urgente): correctivos primero, luego fecha, luego menor frecuencia
       const atrasadas = techItems
         .filter(i => i.category === 'atrasadas')
-        .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+        .sort(ordenUrgencia);
       const hoy = techItems
         .filter(i => i.category === 'hoy')
-        .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+        .sort(ordenUrgencia);
       const proximas = techItems
         .filter(i => i.category === 'proximas')
-        .sort((a, b) => a.rawTimestamp - b.rawTimestamp);
+        .sort(ordenUrgencia);
 
       const prevCount = techItems.filter(i => i.tipo === 'preventivo').length;
       const corrCount = techItems.filter(i => i.tipo === 'correctivo').length;
@@ -936,6 +948,15 @@ export default function PlannerTecnicosColumnas({
                   <span className="text-[10px]">🚨</span> {unassignedData.corrCount} Corr.
                 </span>
               </div>
+              {unassignedData.diariosSinAsignar > 0 && (
+                <div
+                  className="mt-1 flex items-center gap-1 rounded-md bg-rose-100 border border-rose-300 text-rose-800 font-bold text-[9px] px-1.5 py-1"
+                  title="Preventivos de cada 1–2 días sin asignar: son los más urgentes porque vuelven enseguida y no dan tiempo de reasignar a mano. Usa Repartir o asígnalos ya."
+                >
+                  <span>⚠️</span>
+                  <span>{unassignedData.diariosSinAsignar} diario(s) sin asignar — asignar ya</span>
+                </div>
+              )}
             </div>
           </div>
 

@@ -6817,10 +6817,14 @@ export default function GestionMantenimientoPage() {
       });
     });
 
-    // Primero la prioridad que puso el técnico (arrastrando); sin prioridad, por fecha. En Próximas, dentro de cada día.
+    // Orden (de más a menos urgente): 1) prioridad que puso el técnico arrastrando; 2) correctivos primero;
+    // 3) fecha (lo más atrasado/próximo arriba); 4) menor frecuencia primero (un D01 antes que un S04).
     const prio = (it: EnrichedPortalItem) => { const k = clavePrioridadMT(it); return k && prioridadMT[k] != null ? prioridadMT[k] : Number.MAX_SAFE_INTEGER; };
     const dia = (ts: number) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
-    const porPrioridad = (a: EnrichedPortalItem, b: EnrichedPortalItem) => prio(a) - prio(b) || a.rawTimestamp - b.rawTimestamp;
+    const tipoCorr = (it: EnrichedPortalItem) => (it.type === 'correctivo' ? 0 : 1);
+    const frecIt = (it: EnrichedPortalItem) => it.type === 'preventivo' ? (Number((it.data as MaintenanceTask).frecuencia) || 9999) : 0;
+    const porPrioridad = (a: EnrichedPortalItem, b: EnrichedPortalItem) =>
+      prio(a) - prio(b) || tipoCorr(a) - tipoCorr(b) || a.rawTimestamp - b.rawTimestamp || frecIt(a) - frecIt(b);
     return {
       atrasadas: atrasadas.sort(porPrioridad),
       hoy: hoy.sort(porPrioridad),
