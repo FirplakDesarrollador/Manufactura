@@ -219,6 +219,56 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
   // Prioridad: primero los planes de menor frecuencia (diarios, cada 2, cada 3 días…), así toman la capacidad de los
   // técnicos antes que los semanales y mensuales
   const enPrioridad = [...planes].sort((a, b) => ordenPrioridad(a.frecuencia_dias, b.frecuencia_dias) || a.id - b.id);
+
+  // 6b. ESCALONADO (intercalar) por planta + frecuencia (18/12/2026): varios planes del mismo grupo (p. ej. los 17 de
+  // MBL cada 7 días) venían todos con el contador en 0 y vencían el MISMO día, apilando 30–40 h sobre pocos técnicos.
+  // Aquí se reparte la PRIMERA ocurrencia de cada plan a lo largo de su ciclo, eligiendo el día MENOS cargado en horas
+  // del grupo y saltando domingos. Como cada plan luego se repite desde su propia fecha (vence = última + frecuencia),
+  // el calendario queda escalonado de forma permanente: no hay que volver a tocarlo. La diaria (freq 1) no se escalona
+  // (ocurre todos los días igual) y un grupo de un solo plan tampoco (no hay nada que repartir).
+  const esDomingo = (f: string) => new Date(f + 'T12:00:00Z').getUTCDay() === 0;
+  const faseInicio = new Map<number, string>();
+  if (!opciones.soloRepartir) {
+    type Prep = { id: number; freq: number; inicio: string; horas: number };
+    const grupos = new Map<string, Prep[]>();
+    for (const p of enPrioridad) {
+      const freq = Math.max(1, Number(p.frecuencia_dias) || 1);
+      if (freq < 2) continue; // la diaria no se escalona
+      const ultima = ultimaProgramada.get(p.id) || null;
+      let vence: string;
+      if (ultima) vence = sumarDias(ultima, freq);
+      else {
+        const base = p.updated_at || p.created_at ? fechaColombia(new Date(p.updated_at || p.created_at)) : hoy;
+        const refSin = Math.min(freq, Math.min(freq, Math.max(0, Number(p.ref_frecuencia || 0))) + Math.max(0, diasEntre(base, hoy)));
+        vence = sumarDias(hoy, freq - refSin);
+      }
+      const inicio = vence < hoy ? hoy : vence;
+      if (inicio > fin) continue; // no entra en la ventana: no hace falta escalonarlo ahora
+      const pPlanta = (plantaDeMaquina(p) || p.planta || 'MS').trim();
+      const horas = (Number(p.duracion_minutos) || 60) / 60;
+      const key = `${pPlanta}|${freq}`;
+      let arr = grupos.get(key); if (!arr) { arr = []; grupos.set(key, arr); }
+      arr.push({ id: p.id, freq, inicio, horas });
+    }
+    for (const [, lista] of grupos) {
+      if (lista.length < 2) continue; // un solo plan: nada que repartir
+      const carga = new Map<string, number>(); // horas ya colocadas por fecha dentro del grupo
+      // Los de más horas primero (mejor acomodo); cada uno elige su día menos cargado dentro de su propio ciclo
+      for (const q of [...lista].sort((a, b) => b.horas - a.horas || a.id - b.id)) {
+        const tope = sumarDias(q.inicio, q.freq - 1);
+        const maxDia = tope < fin ? tope : fin; // no pasar de la ventana (no saltarse el ciclo)
+        let mejor = q.inicio, mejorCarga = Infinity;
+        for (let f = q.inicio; f <= maxDia; f = sumarDias(f, 1)) {
+          if (esDomingo(f)) continue;
+          const c = carga.get(f) || 0;
+          if (c < mejorCarga) { mejorCarga = c; mejor = f; }
+        }
+        carga.set(mejor, (carga.get(mejor) || 0) + q.horas);
+        faseInicio.set(q.id, mejor);
+      }
+    }
+  }
+
   for (const p of (opciones.soloRepartir ? [] : enPrioridad)) {
     const freq = Math.max(1, Number(p.frecuencia_dias) || 1);
     const refActual = Math.min(freq, Math.max(0, Number(p.ref_frecuencia || 0)));
@@ -237,12 +287,16 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
 
     let ultimaFinal = ultima;
     // Lo vencido no se repone hacia atrás: arranca hoy. Se crean todas las del plan que caen en la ventana.
-    let fecha = vence < hoy ? hoy : vence;
+    // Si el escalonado (6b) le asignó un día dentro de su ciclo, la primera ocurrencia arranca ahí (se reparte la carga).
+    let fecha = faseInicio.get(p.id) ?? (vence < hoy ? hoy : vence);
     while (fecha <= fin) {
       // Planes diarios: de lunes a sábado (el domingo no se genera; el lunes sigue normal) (12/12/2026)
-      if (freq === 1 && new Date(fecha + 'T12:00:00Z').getUTCDay() === 0) { fecha = sumarDias(fecha, 1); continue; }
-      const carga = cargaPorDia[fecha] || (cargaPorDia[fecha] = {});
-      const tecnicosHoy = tecnicosPorDia[fecha] || tecnicos;
+      if (freq === 1 && esDomingo(fecha)) { fecha = sumarDias(fecha, 1); continue; }
+      // Las demás frecuencias tampoco se trabajan en domingo: esa ocurrencia se corre al lunes (18/12/2026). La cadencia
+      // sigue desde la fecha natural (no hay deriva): la siguiente es fecha + frecuencia, no lunes + frecuencia.
+      const real = esDomingo(fecha) ? sumarDias(fecha, 1) : fecha;
+      const carga = cargaPorDia[real] || (cargaPorDia[real] = {});
+      const tecnicosHoy = tecnicosPorDia[real] || tecnicos;
       const pPlanta = (plantaDeMaquina(p) || p.planta || 'MS').trim();
       const horas = (Number(p.duracion_minutos) || 60) / 60;
       const asig = elegirTecnico(
@@ -265,9 +319,9 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
         id_tecnico: tec ? tec.id : null,
         tecnico_nombre: tec ? tec.nombre : 'Sin asignar',
         turno: p.tipo_intervencion || p.turno_requerido || 'NP',
-        fecha_programada: fecha,
-        fecha_ideal: fecha,
-        fecha_apertura: `${fecha}T08:00:00-05:00`,
+        fecha_programada: real,
+        fecha_ideal: real,
+        fecha_apertura: `${real}T08:00:00-05:00`,
         duracion_estimada_min: p.duracion_minutos || 60,
         estado: 'Pendiente',
         prioridad: 'Media',
@@ -276,7 +330,7 @@ export async function generarPreventivos(supabase: SupabaseClient, ahora: Date =
         fotos_antes: [],
         fotos_despues: []
       });
-      ultimaFinal = fecha;
+      ultimaFinal = real;
       fecha = sumarDias(fecha, freq);
     }
 
