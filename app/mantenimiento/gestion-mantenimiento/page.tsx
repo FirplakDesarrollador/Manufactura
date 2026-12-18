@@ -6689,9 +6689,38 @@ export default function GestionMantenimientoPage() {
     setPrioridadMT(m);
   };
   useEffect(() => { if (currentPortalTech) void cargarPrioridadMT(); }, [currentPortalTech?.id]);
+  // También al montar: el Planificador usa el mismo orden manual aunque no se esté viendo "como el técnico"
+  useEffect(() => { void cargarPrioridadMT(); }, []);
   const clavePrioridadMT = (it: { type: string; data: any }): string | null => {
     if (it.type === 'preventivo') return it.data?.ordenId ? `o:${it.data.ordenId}` : null;
     return it.data?.codigo ? `c:${it.data.codigo}` : null;
+  };
+  // Reordenar a mano en el Planificador: recibe la lista ya ordenada de una columna/día y la renumera 1..n (igual que Mis Tareas)
+  const reordenarPlanner = async (listaOrdenada: { tipo: 'preventivo' | 'correctivo'; item: any }[]) => {
+    const nuevo = { ...prioridadMT };
+    const updates: PromiseLike<any>[] = [];
+    listaOrdenada.forEach((it, i) => {
+      const n = i + 1;
+      if (it.tipo === 'preventivo') {
+        if (!it.item?.ordenId) return;
+        nuevo[`o:${it.item.ordenId}`] = n;
+        if (it.item?.codigoOT) nuevo[`c:${it.item.codigoOT}`] = n;
+        updates.push(supabase.from('mantenimiento_ordenes').update({ orden_prioridad: n }).eq('id', it.item.ordenId));
+      } else {
+        if (!it.item?.codigo) return;
+        nuevo[`c:${it.item.codigo}`] = n;
+        updates.push(supabase.from('mantenimiento_ordenes').update({ orden_prioridad: n }).eq('codigo', it.item.codigo));
+      }
+    });
+    setPrioridadMT(nuevo);
+    const res = await Promise.all(updates);
+    const err = res.find(r => r.error)?.error;
+    if (err) {
+      alert(/orden_prioridad/i.test(err.message)
+        ? 'Falta crear la columna de prioridad en la base: ejecute el SQL mant_orden_prioridad.sql.'
+        : `No se guardó el nuevo orden: ${err.message}`);
+      void cargarPrioridadMT();
+    }
   };
 
   // Planner Board Columns Categorization: Atrasadas, Hoy, Próximas, Completadas
@@ -7205,6 +7234,8 @@ export default function GestionMantenimientoPage() {
               onCambiarFechaCierre={cambiarFechaCierrePlanificador}
               onOpenCorrectivoDetail={(corr) => handleOpenCorrectivoDetail(corr as unknown as CorrectiveRecord)}
               onOpenPreventivoDetail={(task) => handleOpenPreventivoExecution(task as unknown as MaintenanceTask)}
+              ordenManual={prioridadMT}
+              onReordenarManual={puedeEditarPlanificador ? reordenarPlanner : undefined}
             />
           </div>
         )}
@@ -7230,6 +7261,7 @@ export default function GestionMantenimientoPage() {
               syncing={syncing}
               onOpenCorrectivoDetail={(corr) => { handleOpenCorrectivoDetail(corr as unknown as CorrectiveRecord); setDetalleSoloLectura(true); }}
               onOpenPreventivoDetail={(task) => { handleOpenPreventivoExecution(task as unknown as MaintenanceTask); setDetalleSoloLectura(true); }}
+              ordenManual={prioridadMT}
             />
           </div>
         )}
