@@ -16,7 +16,12 @@ type Articulo = { codigo: string; descripcion: string; unidad: string }
 type Socio = { codigo: string; nombre: string; tipo: string }
 type Stock = Record<string, { enStock: number; comprometido: number; pedido: number }>
 type Linea = Articulo & { id: number; cantidad: string; desde: string; hacia: string }
-type Reciente = { docNum: number; fecha: string; desde: string; hacia: string; comentario: string; estado: string }
+type Reciente = { docEntry: number; docNum: number; fecha: string; desde: string; hacia: string; comentario: string; estado: string }
+type LineaDetalle = { codigo: string; descripcion: string; cantidad: number; pendiente: number | null; unidad: string; desde: string; hacia: string; estado: string }
+type Detalle = {
+    docEntry: number; docNum: number; fecha: string; vence: string; fechaDoc: string; desde: string; hacia: string
+    comentario: string; estado: string; socio: string; nombreSocio: string; asiento: string; lineas: LineaDetalle[]
+}
 type Serie = { serie: number; nombre: string; siguiente: number; porDefecto: boolean }
 type Opcion = { codigo: number; nombre: string }
 type Lista =
@@ -124,6 +129,8 @@ export default function SolicitudTrasladoView() {
     const [enviando, setEnviando] = useState(false)
     const [recientes, setRecientes] = useState<Reciente[] | null>(null)
     const [cargandoRecientes, setCargandoRecientes] = useState(false)
+    // Detalle de una solicitud al hacer clic en una fila de las recientes
+    const [detalle, setDetalle] = useState<{ docNum: number; cargando: boolean; datos: Detalle | null; error: string }>({ docNum: 0, cargando: false, datos: null, error: '' })
     const idRef = useRef(1)
     const nuevoRef = useRef<HTMLInputElement>(null)
     // Lista rápida mientras se escribe en la fila nueva (se muestra debajo del campo, encima de la cuadrícula)
@@ -167,6 +174,15 @@ export default function SolicitudTrasladoView() {
     }, [])
     // Las recientes, después de los datos del formulario (no compiten con ellos en SAP)
     useEffect(() => { cargarMaestros().finally(cargarRecientes) }, [cargarMaestros, cargarRecientes])
+
+    // ---------- Detalle de una solicitud reciente ----------
+    const abrirDetalle = (r: Reciente) => {
+        setDetalle({ docNum: r.docNum, cargando: true, datos: null, error: '' })
+        api(`?accion=detalle&docEntry=${r.docEntry}`)
+            .then(j => setDetalle(d => (d.docNum === r.docNum ? { ...d, cargando: false, datos: j } : d)))
+            .catch(e => setDetalle(d => (d.docNum === r.docNum ? { ...d, cargando: false, error: e.message } : d)))
+    }
+    const cerrarDetalle = () => setDetalle({ docNum: 0, cargando: false, datos: null, error: '' })
 
     // ---------- Socio de negocios ----------
     const elegirSocio = async (codigo: string) => {
@@ -369,11 +385,12 @@ export default function SolicitudTrasladoView() {
         const esc = (e: KeyboardEvent) => {
             if (e.key !== 'Escape') return
             if (lista) setLista(null)
+            else if (detalle.docNum) cerrarDetalle()
             else if (confirmar && !enviando) setConfirmar(false)
         }
         window.addEventListener('keydown', esc)
         return () => window.removeEventListener('keydown', esc)
-    }, [lista, confirmar, enviando])
+    }, [lista, confirmar, enviando, detalle.docNum])
 
     const teclaLista = (e: React.KeyboardEvent) => {
         if (e.key === 'ArrowDown') { e.preventDefault(); setSeleccion(s => Math.min(s + 1, filasLista.length - 1)) }
@@ -668,8 +685,9 @@ export default function SolicitudTrasladoView() {
                             ) : recientes.length === 0 ? (
                                 <tr><td colSpan={6} className="py-3 text-center text-gray-500">Aún no hay solicitudes creadas desde la app</td></tr>
                             ) : recientes.map(r => (
-                                <tr key={r.docNum} className="hover:bg-[#fffbe6]">
-                                    <td className={`${td} font-mono font-bold`}>{r.docNum}</td>
+                                <tr key={r.docNum} onClick={() => abrirDetalle(r)} title="Ver el detalle de la solicitud"
+                                    className="hover:bg-[#fffbe6] cursor-pointer">
+                                    <td className={`${td} font-mono font-bold text-[#1f5fb0] underline decoration-dotted`}>{r.docNum}</td>
                                     <td className={td}>{fechaTexto(r.fecha)}</td>
                                     <td className={`${td} font-mono`}>{r.desde}</td>
                                     <td className={`${td} font-mono`}>{r.hacia}</td>
@@ -756,6 +774,79 @@ export default function SolicitudTrasladoView() {
                                 <BotonSap primario onClick={() => elegirDeLista(seleccion)} disabled={!filasLista.length}>Elegir</BotonSap>
                                 <BotonSap onClick={() => setLista(null)}>Cancelar</BotonSap>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ===== Detalle de una solicitud reciente ===== */}
+            {detalle.docNum > 0 && (
+                <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-start sm:items-center justify-center p-2 sm:p-5 overflow-y-auto"
+                    onMouseDown={e => { if (e.target === e.currentTarget) cerrarDetalle() }}>
+                    <div className="bg-[#eceae6] border border-[#7a7a7a] shadow-2xl w-full max-w-4xl text-black text-xs flex flex-col max-h-[94vh]">
+                        <div className="bg-gradient-to-r from-[#eceae6] to-[#d6d3cc] px-2.5 py-1 flex items-center border-b border-[#a3a3a3]">
+                            <div className="w-4 h-4 bg-amber-500 rounded-sm flex items-center justify-center text-[10px] text-white font-black select-none shadow-sm mr-2">S</div>
+                            <span className="font-semibold text-[11px]">Solicitud de traslado N° {detalle.datos?.docNum ?? detalle.docNum}</span>
+                            {detalle.datos && (
+                                <span className={`ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded-sm ${detalle.datos.estado === 'Abierta' ? 'bg-[#f4e3b0] text-[#7a5f0e]' : 'bg-[#cfe8d4] text-[#2f6b3c]'}`}>
+                                    {detalle.datos.estado === 'Abierta' ? 'Abierto' : 'Cerrado'}
+                                </span>
+                            )}
+                            <button onClick={cerrarDetalle} className="ml-auto text-gray-600 hover:text-black"><X size={14} /></button>
+                        </div>
+                        <div className="h-[3px] bg-[#f4b000]" />
+                        <div className="p-3 space-y-2 overflow-y-auto">
+                            {detalle.cargando ? (
+                                <div className="py-8 text-center text-gray-600 flex items-center justify-center gap-2"><Loader2 size={16} className="animate-spin" /> Consultando el detalle en SAP…</div>
+                            ) : detalle.error ? (
+                                <div className="py-6 text-center text-[#d14747] font-semibold">{detalle.error}</div>
+                            ) : detalle.datos ? (() => {
+                                const dt = detalle.datos
+                                return (
+                                    <>
+                                        <div className="grid grid-cols-2 gap-x-4 gap-y-0.5 bg-white border border-[#c9c6bf] p-2 text-[11px]">
+                                            <div><b>De almacén:</b> {dt.desde} {nombreBodega(dt.desde)}</div>
+                                            <div><b>Almacén destino:</b> {dt.hacia} {nombreBodega(dt.hacia)}</div>
+                                            <div><b>Contabilización:</b> {dt.fecha ? fechaTexto(dt.fecha) : '—'}</div>
+                                            <div><b>Vencimiento:</b> {dt.vence ? fechaTexto(dt.vence) : '—'}</div>
+                                            {dt.socio && <div className="col-span-2"><b>Socio de negocios:</b> {dt.socio} {dt.nombreSocio}</div>}
+                                            {dt.comentario && <div className="col-span-2"><b>Comentarios:</b> {dt.comentario}</div>}
+                                        </div>
+                                        <table className="border-collapse text-[11px] w-full bg-white border border-[#c9c6bf]">
+                                            <thead className="bg-[#eceae6] text-gray-700 sticky top-0">
+                                                <tr>
+                                                    <th className={`${th} w-8 text-center`}>#</th>
+                                                    <th className={`${th} w-[150px]`}>Artículo</th>
+                                                    <th className={th}>Descripción</th>
+                                                    <th className={`${th} w-[150px]`}>De → a</th>
+                                                    <th className={`${th} w-[90px] text-right`}>Cantidad</th>
+                                                    <th className={`${th} w-[95px] text-right`} title="Cantidad que aún falta por trasladar">Pendiente</th>
+                                                    <th className={`${th} w-[70px]`}>Unidad</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {dt.lineas.length === 0 ? (
+                                                    <tr><td colSpan={7} className="py-3 text-center text-gray-500">La solicitud no tiene líneas</td></tr>
+                                                ) : dt.lineas.map((l, i) => (
+                                                    <tr key={i} className="hover:bg-[#fffbe6]">
+                                                        <td className={`${td} text-center text-gray-600 bg-[#f7f6f3]`}>{i + 1}</td>
+                                                        <td className={`${td} font-mono font-bold`}>{l.codigo}</td>
+                                                        <td className={`${td} truncate max-w-0`} title={l.descripcion}>{l.descripcion}</td>
+                                                        <td className={`${td} whitespace-nowrap font-mono`}>{l.desde} → {l.hacia}</td>
+                                                        <td className={`${td} text-right font-bold whitespace-nowrap`}>{num(l.cantidad)}</td>
+                                                        <td className={`${td} text-right whitespace-nowrap ${l.pendiente ? 'text-[#7a5f0e] font-semibold' : 'text-gray-500'}`}>{l.pendiente == null ? '—' : num(l.pendiente)}</td>
+                                                        <td className={`${td} text-gray-700`}>{l.unidad}</td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                        <p className="text-[10px] text-gray-500">Datos leídos de SAP en tiempo real. La columna «Pendiente» es lo que aún no se ha trasladado.</p>
+                                    </>
+                                )
+                            })() : null}
+                        </div>
+                        <div className="flex gap-2 p-2 border-t border-[#c9c6bf]">
+                            <BotonSap onClick={cerrarDetalle}>Cerrar</BotonSap>
                         </div>
                     </div>
                 </div>
