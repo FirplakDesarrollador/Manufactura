@@ -6369,6 +6369,25 @@ export default function GestionMantenimientoPage() {
     const tech = technicians.find(t => t.id === techId);
     const idTec = techId === 9999 || !tech ? null : techId;
     const nombre = idTec && tech ? tech.name : 'Sin asignar';
+    // Aviso de sobrecarga al asignar a mano (18/12/2026): si el técnico queda por encima de su tope del día, pedir confirmación
+    if (idTec && tech) {
+      const dia = String(task.fechaCompromiso || '').slice(0, 10);
+      const cap = tech.capacity || systemSettings.baseCapacity || DAILY_CAPACITY_LIMIT;
+      const margen = (tech.overloadMarginPercent ?? systemSettings.defaultOverloadMargin ?? 10) / 100;
+      const tope = cap * (1 + margen);
+      const abiertas = ['Pendiente', 'En Proceso', 'En proceso', 'Incompleto'];
+      const yaHoras = dia ? ordenesPlanAbiertas
+        .filter(o => o.id_tecnico === idTec && String(o.fecha_programada || '').slice(0, 10) === dia && o.id !== task.ordenId && abiertas.includes(String(o.estado)))
+        .reduce((s, o) => s + (Number(o.duracion_estimada_min) || 60) / 60, 0) : 0;
+      const nuevo = yaHoras + (task.durationHours || 0);
+      if (dia && nuevo > tope + 0.01) {
+        const ok = window.confirm(
+          `${nombre} quedaría con ${nuevo.toFixed(1)} h el ${dia.split('-').reverse().join('/')} ` +
+          `(tope ${cap.toFixed(1)} h${margen ? ` +${Math.round(margen * 100)}%` : ''} = ${tope.toFixed(1)} h).\n\n¿Asignar de todas formas?`
+        );
+        if (!ok) return;
+      }
+    }
     setOrdenesPlanAbiertas(prev => prev.map(o => o.id === task.ordenId ? { ...o, id_tecnico: idTec, tecnico_nombre: nombre } : o));
     let { error } = await supabase.from('mantenimiento_ordenes').update({ id_tecnico: idTec, tecnico_nombre: nombre, asignacion_manual: true }).eq('id', task.ordenId);
     if (error && /asignacion_manual/i.test(error.message)) ({ error } = await supabase.from('mantenimiento_ordenes').update({ id_tecnico: idTec, tecnico_nombre: nombre }).eq('id', task.ordenId));
