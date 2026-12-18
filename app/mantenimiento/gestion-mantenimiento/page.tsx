@@ -7690,13 +7690,13 @@ export default function GestionMantenimientoPage() {
                     <col className="w-[9.5%]" />
                     <col className="w-[19%]" />
                     <col className="w-[4%]" />
-                    <col className="w-[12%]" />
+                    <col className="w-[17%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[5%]" />
                     <col className="w-[7.5%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[4.5%]" />
-                    <col className="w-[14%]" />
+                    <col className="w-[9%]" />
                     <col className="w-[5%]" />
                   </colgroup>
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
@@ -7706,7 +7706,7 @@ export default function GestionMantenimientoPage() {
                       <th className="py-2 px-1 font-bold">{cabPrev('nomenclatura', 'Nomencl.')}</th>
                       <th className="py-2 px-1.5 font-bold">{cabPrev('title', 'Título del mantenimiento')}</th>
                       <th className="py-2 px-1 font-bold text-center">{cabPrev('planta', 'Planta', 'center')}</th>
-                      <th className="py-2 px-1.5 font-bold max-w-[200px]">{cabPrev('maquina', 'Máquinas / Equipos')}</th>
+                      <th className="py-2 px-1.5 font-bold max-w-[300px]">{cabPrev('maquina', 'Máquinas / Equipos')}</th>
                       <th className="py-2 px-1 font-bold text-center whitespace-nowrap">{cabPrev('frecuencia', 'Frec.', 'center')}</th>
                       <th className="py-2 px-1 font-bold text-center whitespace-nowrap">{cabPrev('refFrecuencia', 'Cont.', 'center')}</th>
                       <th className="py-2 px-1 font-bold text-center whitespace-nowrap" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)"><span className="text-[8.5px] uppercase tracking-tight">Próxima</span></th>
@@ -7764,7 +7764,7 @@ export default function GestionMantenimientoPage() {
                             </td>
 
                             {/* Máquina / Equipo — un activo por renglón (código + nombre) */}
-                            <td className="py-2 px-1.5 text-gray-800 font-medium max-w-[200px]">
+                            <td className="py-2 px-1.5 text-gray-800 font-medium max-w-[300px]">
                               {(() => {
                                 const nombres = (task.maquina || '').split('|').map(s => s.trim()).filter(Boolean);
                                 const codigos = (task.codigoMaquina || '').split('|').map(s => s.trim()).filter(Boolean);
@@ -7859,30 +7859,19 @@ export default function GestionMantenimientoPage() {
                                 }
 
                                 return (
-                                  <div className="flex items-center gap-1 overflow-hidden">
-                                    {taskPlantas.slice(0, 2).map(cod => {
+                                  <div className="flex flex-col items-start gap-0.5">
+                                    {taskPlantas.map(cod => {
                                       const nom = plantasNomenclatura.find(pn => pn.codigo === cod);
                                       return (
-                                        <span 
-                                          key={cod} 
-                                          className="px-1.5 py-0.5 bg-sky-50 border border-sky-200 text-sky-900 text-[9.5px] font-bold rounded truncate max-w-[65px]"
+                                        <span
+                                          key={cod}
+                                          className="px-1.5 py-0.5 bg-sky-50 border border-sky-200 text-sky-900 text-[9.5px] font-bold rounded"
                                           title={`${cod} - ${nom?.nombre_oficial || cod}`}
                                         >
                                           {cod}
                                         </span>
                                       );
                                     })}
-                                    {taskPlantas.length > 2 && (
-                                      <span 
-                                        className="px-1 py-0.5 bg-slate-100 border border-slate-300 text-slate-700 text-[9px] font-bold rounded shrink-0" 
-                                        title={taskPlantas.slice(2).map(c => {
-                                          const nom = plantasNomenclatura.find(pn => pn.codigo === c);
-                                          return `${c} - ${nom?.nombre_oficial || c}`;
-                                        }).join(', ')}
-                                      >
-                                        +{taskPlantas.length - 2}
-                                      </span>
-                                    )}
                                   </div>
                                 );
                               })()}
