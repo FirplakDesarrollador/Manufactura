@@ -8,6 +8,7 @@ import { sapBaseUrl } from '@/lib/sapTraslados';
 //   GET ?accion=articulos&q=texto           → artículos de inventario cuyo código o nombre contiene el texto (máx. 20)
 //   GET ?accion=stock&item=X                → stock del artículo por almacén
 //   GET ?accion=recientes                   → últimas solicitudes creadas desde la app
+//   GET ?accion=detalle&docEntry=X          → detalle completo de una solicitud (encabezado + líneas)
 //   GET ?accion=maestros                    → series del documento, listas de precios y empleados de ventas
 //   GET ?accion=socios&q=texto              → socios de negocios por código o nombre (máx. 20)
 //   GET ?accion=socio&codigo=X              → personas de contacto y direcciones de entrega del socio
@@ -94,10 +95,32 @@ export async function GET(request: Request) {
             const j = await getJson(`/InventoryTransferRequests?$select=DocEntry,DocNum,DocDate,FromWarehouse,ToWarehouse,Comments,DocumentStatus&$filter=${encodeURIComponent(f)}&$orderby=DocEntry desc&$top=15`);
             return NextResponse.json({
                 solicitudes: (j.value || []).map((x: any) => ({
-                    docNum: x.DocNum, fecha: String(x.DocDate || '').slice(0, 10), desde: x.FromWarehouse || '', hacia: x.ToWarehouse || '',
+                    docEntry: x.DocEntry, docNum: x.DocNum, fecha: String(x.DocDate || '').slice(0, 10), desde: x.FromWarehouse || '', hacia: x.ToWarehouse || '',
                     comentario: String(x.Comments || ''), estado: x.DocumentStatus === 'bost_Open' ? 'Abierta' : 'Cerrada',
                 })),
             });
+        }
+        if (accion === 'detalle') {
+            // Detalle completo de una solicitud creada desde la app (encabezado + líneas), por DocEntry
+            const docEntry = Number(p.get('docEntry'))
+            if (!Number.isInteger(docEntry) || docEntry < 0) return NextResponse.json({ error: 'Solicitud inválida' }, { status: 400 })
+            const r = await fetchSAP(`${sapBaseUrl()}/InventoryTransferRequests(${docEntry})?$select=DocEntry,DocNum,DocDate,DueDate,TaxDate,FromWarehouse,ToWarehouse,Comments,DocumentStatus,CardCode,CardName,SalesPersonCode,JournalMemo,StockTransferLines`, { method: 'GET', cache: 'no-store', signal: LIMITE() })
+            if (r.status === 404) return NextResponse.json({ error: `La solicitud ${docEntry} no existe en SAP` }, { status: 404 })
+            if (!r.ok) throw new Error(await errorSap(r))
+            const x = await r.json()
+            return NextResponse.json({
+                docEntry: x.DocEntry, docNum: x.DocNum,
+                fecha: String(x.DocDate || '').slice(0, 10), vence: String(x.DueDate || '').slice(0, 10), fechaDoc: String(x.TaxDate || '').slice(0, 10),
+                desde: x.FromWarehouse || '', hacia: x.ToWarehouse || '',
+                comentario: String(x.Comments || ''), estado: x.DocumentStatus === 'bost_Open' ? 'Abierta' : 'Cerrada',
+                socio: x.CardCode || '', nombreSocio: x.CardName || '', asiento: String(x.JournalMemo || ''),
+                lineas: (x.StockTransferLines || []).map((l: any) => ({
+                    codigo: String(l.ItemCode || '').trim(), descripcion: String(l.ItemDescription || '').trim(),
+                    cantidad: Number(l.Quantity) || 0, pendiente: l.RemainingOpenQuantity != null ? Number(l.RemainingOpenQuantity) : null,
+                    unidad: String(l.MeasureUnit || l.UoMCode || '').trim(), desde: l.FromWarehouseCode || '', hacia: l.WarehouseCode || '',
+                    estado: l.LineStatus === 'bost_Open' ? 'Abierta' : 'Cerrada',
+                })),
+            })
         }
         if (accion === 'maestros') {
             // Cada maestro por separado: si uno falla, los demás igual llegan (la pantalla muestra el error del que falte)

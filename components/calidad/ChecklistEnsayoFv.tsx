@@ -46,7 +46,8 @@ export default function ChecklistEnsayoFv({ valor, onCambio, referencia, of }: {
                 <label className="text-[10px] font-black uppercase text-slate-500">Hora inicial
                     <input type="time" value={valor.hora_inicial || ''} onChange={e => set('hora_inicial', e.target.value)} className={campo} /></label>
                 <label className="text-[10px] font-black uppercase text-slate-500">Hora final
-                    <input type="time" value={valor.hora_final || ''} onChange={e => set('hora_final', e.target.value)} className={campo} /></label>
+                    <input type="time" value={valor.hora_final || ''} onChange={e => set('hora_final', e.target.value)} className={campo} />
+                    <span className="block mt-0.5 text-[9px] font-semibold normal-case text-slate-400">Si la dejas vacía, se toma la hora de cierre.</span></label>
                 <label className="text-[10px] font-black uppercase text-slate-500">Responsable de ensamble
                     <input value={valor.responsable_ensamble || ''} onChange={e => set('responsable_ensamble', e.target.value)} className={campo} /></label>
                 <label className="text-[10px] font-black uppercase text-slate-500">Responsable de ensayo
