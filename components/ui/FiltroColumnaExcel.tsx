@@ -13,7 +13,7 @@ export type Orden = { col: string; dir: 'asc' | 'desc' } | null
  *  hasta marcar los valores que se quieren ver, como en Excel. Sin valores = todos. */
 export const NINGUNO = '\u0000ninguno'
 
-export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, onSeleccion, orden, onOrden, alinear = 'left', ayuda, tema = 'oscuro' }: {
+export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, onSeleccion, orden, onOrden, alinear = 'left', ayuda, tema = 'oscuro', compacto = false }: {
     col: string
     titulo: string
     /** Valores posibles con su cantidad de filas */
@@ -26,6 +26,8 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
     ayuda?: string
     /** 'oscuro' (encabezado navy, texto blanco) o 'claro' (encabezado claro, texto gris) */
     tema?: 'oscuro' | 'claro'
+    /** Encabezado más pequeño (tablas con muchas columnas) */
+    compacto?: boolean
 }) {
     const claro = tema === 'claro'
     const colActivo = claro ? 'text-amber-600' : 'text-amber-300'
@@ -70,14 +72,14 @@ export default function FiltroColumnaExcel({ col, titulo, valores, seleccion, on
             <span className={`inline-flex items-center gap-0.5 ${alinear === 'center' ? 'justify-center' : ''}`}>
                 <button type="button" title={ayuda ? `${ayuda}. Clic para ordenar` : `Ordenar por ${titulo}`}
                     onClick={() => onOrden(ordenada === 'asc' ? { col, dir: 'desc' } : ordenada === 'desc' ? null : { col, dir: 'asc' })}
-                    className={`inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider leading-tight text-left rounded px-1 py-0.5 ${hover} ${activo || ordenada ? colActivo : colTitulo}`}>
+                    className={`inline-flex items-center gap-1 ${compacto ? 'text-[8.5px] tracking-tight gap-0.5 px-0.5' : 'text-[10px] tracking-wider px-1'} font-bold uppercase leading-tight text-left rounded py-0.5 ${hover} ${activo || ordenada ? colActivo : colTitulo}`}>
                     {titulo}
                     {/* Sin flechas cuando no está ordenada (el orden se elige en el embudo); solo indica la columna ordenada */}
-                    {ordenada === 'asc' ? <ArrowUp size={12} /> : ordenada === 'desc' ? <ArrowDown size={12} /> : null}
+                    {ordenada === 'asc' ? <ArrowUp size={compacto ? 10 : 12} /> : ordenada === 'desc' ? <ArrowDown size={compacto ? 10 : 12} /> : null}
                 </button>
                 <button ref={btn} type="button" onClick={abrir} title={`Filtrar ${titulo}`}
-                    className={`p-0.5 rounded ${hover} shrink-0 ${activo ? colActivo : colFiltro}`}>
-                    <Filter size={11} className={activo ? colFiltroFill : 'opacity-70'} />
+                    className={`${compacto ? 'p-0' : 'p-0.5'} rounded ${hover} shrink-0 ${activo ? colActivo : colFiltro}`}>
+                    <Filter size={compacto ? 9 : 11} className={activo ? colFiltroFill : 'opacity-70'} />
                 </button>
             </span>
             {abierto && typeof document !== 'undefined' && createPortal(

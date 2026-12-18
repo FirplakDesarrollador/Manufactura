@@ -5881,10 +5881,13 @@ export default function GestionMantenimientoPage() {
 
   // Encabezado de columna con filtro y orden (mismo patrón de Repuestos)
   const cabExcel = (fc: { valores: Record<string, ValorFiltro[]>; filtros: Record<string, string[]>; setFiltro: (c: string, v: string[]) => void },
-    col: string, titulo: string, orden: OrdenColumna, onOrden: (o: OrdenColumna) => void, alinear: 'left' | 'center' = 'left') => (
+    col: string, titulo: string, orden: OrdenColumna, onOrden: (o: OrdenColumna) => void, alinear: 'left' | 'center' = 'left', compacto = false) => (
     <FiltroColumnaExcel col={col} titulo={titulo} valores={fc.valores[col] || []} seleccion={fc.filtros[col] || []}
-      onSeleccion={v => fc.setFiltro(col, v)} orden={orden} onOrden={onOrden} alinear={alinear} />
+      onSeleccion={v => fc.setFiltro(col, v)} orden={orden} onOrden={onOrden} alinear={alinear} compacto={compacto} />
   );
+  // Encabezado compacto para la tabla de Preventivo (muchas columnas): letra más pequeña para que no se encimen
+  const cabPrev = (col: string, titulo: string, alinear: 'left' | 'center' = 'left') =>
+    cabExcel(fcPrev, col, titulo, ordenPrev, onOrdenPrev, alinear, true);
 
   const totalMaquinasPages = Math.ceil(filteredMaquinasList.length / maquinasPageSize) || 1;
 
@@ -7682,12 +7685,12 @@ export default function GestionMantenimientoPage() {
               <div className="hidden md:block w-full overflow-auto max-h-[700px]">
                 <table className="w-full min-w-[1100px] table-fixed text-left text-[11px] border-collapse">
                   <colgroup>
-                    <col className="w-[3%]" />
-                    <col className="w-[8%]" />
+                    <col className="w-[2.5%]" />
+                    <col className="w-[6.5%]" />
                     <col className="w-[9.5%]" />
                     <col className="w-[19%]" />
                     <col className="w-[4%]" />
-                    <col className="w-[10.5%]" />
+                    <col className="w-[12%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[5%]" />
                     <col className="w-[7.5%]" />
@@ -7698,19 +7701,19 @@ export default function GestionMantenimientoPage() {
                   </colgroup>
                   <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
                     <tr>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'id', '#', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'code', 'Código', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'nomenclatura', 'Nomenclatura', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold px-2">{cabExcel(fcPrev, 'title', 'Título del mantenimiento', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'planta', 'Planta', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold px-2 max-w-[200px] whitespace-nowrap">{cabExcel(fcPrev, 'maquina', 'Máquinas / Equipos', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1 font-bold text-center whitespace-nowrap">{cabExcel(fcPrev, 'frecuencia', 'Frec.', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1 font-bold text-center whitespace-nowrap">{cabExcel(fcPrev, 'refFrecuencia', 'Cont.', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1 font-bold text-center whitespace-nowrap" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)">Próxima</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'durationMinutes', 'Dur.', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'tipoIntervencion', 'Turno', ordenPrev, onOrdenPrev, 'center')}</th>
-                      <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'plantas', 'Planta / Especialidad', ordenPrev, onOrdenPrev)}</th>
-                      <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'activo', 'Estado', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('id', '#', 'center')}</th>
+                      <th className="py-2 px-1 font-bold">{cabPrev('code', 'Código')}</th>
+                      <th className="py-2 px-1 font-bold">{cabPrev('nomenclatura', 'Nomencl.')}</th>
+                      <th className="py-2 px-1.5 font-bold">{cabPrev('title', 'Título del mantenimiento')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('planta', 'Planta', 'center')}</th>
+                      <th className="py-2 px-1.5 font-bold max-w-[200px]">{cabPrev('maquina', 'Máquinas / Equipos')}</th>
+                      <th className="py-2 px-1 font-bold text-center whitespace-nowrap">{cabPrev('frecuencia', 'Frec.', 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center whitespace-nowrap">{cabPrev('refFrecuencia', 'Cont.', 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center whitespace-nowrap" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)"><span className="text-[8.5px] uppercase tracking-tight">Próxima</span></th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('durationMinutes', 'Dur.', 'center')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('tipoIntervencion', 'Turno', 'center')}</th>
+                      <th className="py-2 px-1 font-bold">{cabPrev('plantas', 'Planta / Especialidad')}</th>
+                      <th className="py-2 px-1 font-bold text-center">{cabPrev('activo', 'Estado', 'center')}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
