@@ -65,6 +65,17 @@ export default function CalidadMsReportPage() {
     const [checklist, setChecklist] = useState<ChecklistEnsayo>(checklistVacio())
     const cargarBaneras = useCallback(() => { banerasParaEnsayo().then(setBaneras).catch(() => setBaneras([])) }, [])
     useEffect(() => { if (planta.conOf && etapaFv === 2) cargarBaneras() }, [planta.conOf, etapaFv, cargarBaneras])
+    // Ensayo (Inspección 2): al abrir, sugiere fecha de fabricación (hoy) y hora inicial (ahora) para agilizar. La hora
+    // final se deja vacía: si no se escribe, se toma la hora de cierre al guardar (ver continueSave). Todo es editable.
+    useEffect(() => {
+        if (planta.conOf && etapaFv === 2 && piezaSel) {
+            setChecklist(c => {
+                if (c.fecha_fabricacion || c.hora_inicial) return c
+                const n = new Date(); const dd = (x: number) => String(x).padStart(2, '0')
+                return { ...c, fecha_fabricacion: `${n.getFullYear()}-${dd(n.getMonth() + 1)}-${dd(n.getDate())}`, hora_inicial: `${dd(n.getHours())}:${dd(n.getMinutes())}` }
+            })
+        }
+    }, [planta.conOf, etapaFv, piezaSel])
     const elegirBanera = (clave: string) => {
         setBaneraSel(clave)
         const b = baneras.find(x => x.clave === clave)
@@ -390,6 +401,16 @@ export default function CalidadMsReportPage() {
         if (fotosUrls.length) fotoUrl = fotosUrls[0]
 
         const escrito = planta.conSerial && (moldeManual || serialManual)
+        // Checklist del ensayo: si quedaron vacías, se completan al cerrar — fecha de fabricación (hoy), hora inicial y
+        // hora final con la hora de cierre (ahora). Lo que el inspector haya escrito se respeta.
+        const _n = new Date(); const _dd = (x: number) => String(x).padStart(2, '0')
+        const _horaCierre = `${_dd(_n.getHours())}:${_dd(_n.getMinutes())}`
+        const checklistGuardado: ChecklistEnsayo = {
+            ...checklist,
+            fecha_fabricacion: checklist.fecha_fabricacion || `${_n.getFullYear()}-${_dd(_n.getMonth() + 1)}-${_dd(_n.getDate())}`,
+            hora_inicial: checklist.hora_inicial || _horaCierre,
+            hora_final: checklist.hora_final || _horaCierre,
+        }
         const reportData = {
             producto_id: moldeManual ? null : parseInt(selectedProduct),
             create_by: user?.localId,
@@ -401,7 +422,7 @@ export default function CalidadMsReportPage() {
             ...(planta.conLinea ? { linea: planta.conOf ? null : linea, orden_fabricacion: ordenFab.trim() || null } : {}),
             // FV por etapas: etapa, pieza, destino y serial del molde
             ...(planta.conOf ? { etapa: etapaFv, registrer: piezaSel || null, destino: notificaPiso ? destinoFv : null, molde_serial: piezaObj?.molde_serial || (esUnidadSinPiso(piezaSel) ? `Unidad ${numeroUnidadSinPiso(piezaSel)}` : null) } : {}),
-            ...(planta.conOf && etapaFv === 2 ? { checklist } : {}),
+            ...(planta.conOf && etapaFv === 2 ? { checklist: checklistGuardado } : {}),
             ...(moldeRef ? { Molde: moldeRef } : {}),
             // RMOLD: serial del molde revisado (opcional)
             ...(planta.conSerial && selectedMolde && !escrito ? { Molde: moldesTipo.find(m => String(m.id) === selectedMolde)?.serial ?? moldeRef, molde_id: parseInt(selectedMolde) } : {}),
@@ -482,7 +503,8 @@ export default function CalidadMsReportPage() {
             if (sinCorr.length) { alert(`Indique si se corrigió el problema en los puntos en NO: ${sinCorr.map(p => p.id).join(', ')}.`); return }
             const pendientes = noSinCorregir(checklist)
             if (pendientes.length && destinoFv === 'Guacales') { alert(`La bañera tiene ${pendientes.length} punto(s) en NO sin corregir (${pendientes.map(p => p.id).join(', ')}): no puede pasar a la Inspección 3.\n\nEnvíela a Reparación o a Destrucción.`); return }
-            if (!checklist.hora_inicial || !checklist.hora_final) { alert('Escriba la hora inicial y la hora final del ensayo.'); return }
+            // La hora final se toma sola al cerrar (hora de cierre) si se deja vacía; solo se pide la inicial.
+            if (!checklist.hora_inicial) { alert('Escriba la hora inicial del ensayo.'); return }
         }
         if (planta.conOf) {
             if (cargandoPiezas) { alert('Cargando las unidades de la OF, espere un momento.'); return }
