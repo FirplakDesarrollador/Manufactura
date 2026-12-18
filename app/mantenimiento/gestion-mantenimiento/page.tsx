@@ -5338,6 +5338,21 @@ export default function GestionMantenimientoPage() {
   const ordenPrev: OrdenColumna = pmpSortField === 'id' && pmpSortAsc ? null : { col: pmpSortField, dir: pmpSortAsc ? 'asc' : 'desc' };
   const onOrdenPrev = (o: OrdenColumna) => { if (!o) { setPmpSortField('id'); setPmpSortAsc(true); } else { setPmpSortField(o.col as PmpSortField); setPmpSortAsc(o.dir === 'asc'); } };
 
+  // Próxima orden por plan (18/12/2026): la fecha de la OT abierta más temprana del plan, para ver el escalonado en la
+  // tabla de Preventivo (el CONTADOR no lo refleja: se reinicia al generar). Rojo si está atrasada; verde si es futura.
+  const proximaOrdenPorPlan = useMemo(() => {
+    const hoyCol = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date());
+    const m = new Map<number, { fecha: string; atrasada: boolean }>();
+    for (const o of ordenesPlanAbiertas) {
+      const pid = o.id_plan_preventivo as number | null;
+      const f = String(o.fecha_programada || '').slice(0, 10);
+      if (!pid || !f) continue;
+      const prev = m.get(pid);
+      if (!prev || f < prev.fecha) m.set(pid, { fecha: f, atrasada: f < hoyCol });
+    }
+    return m;
+  }, [ordenesPlanAbiertas]);
+
   // Active Technicians List memoized (avoids .filter in every row)
   const activeTechniciansList = useMemo(() => {
     return technicians.filter(t => t.id !== 9999 && t.name);
@@ -7675,6 +7690,7 @@ export default function GestionMantenimientoPage() {
                     <col className="w-[14%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[5.5%]" />
+                    <col className="w-[6.5%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[4.5%]" />
                     <col className="w-[10.5%]" />
@@ -7690,6 +7706,7 @@ export default function GestionMantenimientoPage() {
                       <th className="py-2.5 px-1.5 font-bold px-2 min-w-[150px] max-w-[240px]">{cabExcel(fcPrev, 'maquina', 'Máquinas / Equipos', ordenPrev, onOrdenPrev)}</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'frecuencia', 'Frec.', ordenPrev, onOrdenPrev, 'center')}</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'refFrecuencia', 'Contador', ordenPrev, onOrdenPrev, 'center')}</th>
+                      <th className="py-2.5 px-1.5 font-bold text-center" title="Fecha de la próxima orden de trabajo (aquí se ve el escalonado; el Contador no lo refleja)">Próxima orden</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'durationMinutes', 'Dur.', ordenPrev, onOrdenPrev, 'center')}</th>
                       <th className="py-2.5 px-1.5 font-bold text-center">{cabExcel(fcPrev, 'tipoIntervencion', 'Turno', ordenPrev, onOrdenPrev, 'center')}</th>
                       <th className="py-2.5 px-1.5 font-bold">{cabExcel(fcPrev, 'plantas', 'Planta / Especialidad', ordenPrev, onOrdenPrev)}</th>
@@ -7699,7 +7716,7 @@ export default function GestionMantenimientoPage() {
                   <tbody className="divide-y divide-gray-200">
                     {filteredPreventivoTasks.length === 0 ? (
                       <tr>
-                        <td colSpan={12} className="py-12 text-center text-gray-400">
+                        <td colSpan={13} className="py-12 text-center text-gray-400">
                           No se encontraron mantenimientos en la base de datos con los filtros seleccionados.
                         </td>
                       </tr>
@@ -7773,6 +7790,24 @@ export default function GestionMantenimientoPage() {
                               }`}>
                                 {task.refFrecuencia}d
                               </span>
+                            </td>
+
+                            {/* Próxima orden (fecha de la próxima OT; aquí se ve el escalonado) */}
+                            <td className="py-2 px-0.5 text-center overflow-hidden">
+                              {(() => {
+                                const po = proximaOrdenPorPlan.get(task.id);
+                                if (!po) return <span className="text-gray-300 text-[10px]">—</span>;
+                                const [, mo, d] = po.fecha.split('-');
+                                const dia = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'][new Date(po.fecha + 'T12:00:00Z').getUTCDay()];
+                                return (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded border text-[10px] font-bold inline-block whitespace-nowrap ${po.atrasada ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'}`}
+                                    title={po.atrasada ? `Orden atrasada (${po.fecha})` : `Próxima orden: ${po.fecha}`}
+                                  >
+                                    {dia} {d}/{mo}
+                                  </span>
+                                );
+                              })()}
                             </td>
 
                             {/* Duración Estándar */}
