@@ -7763,18 +7763,29 @@ export default function GestionMantenimientoPage() {
                               </span>
                             </td>
 
-                            {/* Máquina / Equipo */}
+                            {/* Máquina / Equipo — un activo por renglón (código + nombre) */}
                             <td className="py-2 px-1.5 text-gray-800 font-medium max-w-[200px]">
-                              <div className="flex items-start gap-1" title={task.maquina}>
-                                {task.codigoMaquina && (
-                                  <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[8px] font-mono font-bold shrink-0 mt-0.5">
-                                    {task.codigoMaquina}
-                                  </span>
-                                )}
-                                <span className="font-semibold text-gray-700 text-[9px] leading-snug break-words whitespace-normal min-w-0">
-                                  {task.maquina}
-                                </span>
-                              </div>
+                              {(() => {
+                                const nombres = (task.maquina || '').split('|').map(s => s.trim()).filter(Boolean);
+                                const codigos = (task.codigoMaquina || '').split('|').map(s => s.trim()).filter(Boolean);
+                                const filas = (nombres.length ? nombres : ['']).map((n, i) => ({ nombre: n, codigo: codigos[i] || (nombres.length === 1 ? codigos.join(' ') : '') }));
+                                return (
+                                  <div className="flex flex-col gap-1" title={task.maquina}>
+                                    {filas.map((f, i) => (
+                                      <div key={i} className="flex items-start gap-1">
+                                        {f.codigo && (
+                                          <span className="px-1 py-0.5 bg-[#324354]/10 text-[#324354] border border-[#324354]/20 rounded text-[8px] font-mono font-bold shrink-0 mt-0.5">
+                                            {f.codigo}
+                                          </span>
+                                        )}
+                                        <span className="font-semibold text-gray-700 text-[9px] leading-snug break-words whitespace-normal min-w-0">
+                                          {f.nombre}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             </td>
 
                             {/* Frecuencia Base */}
