@@ -91,8 +91,9 @@ const GRUPOS_ARTICULOS = [
 
 // Página de Inventarios Cíclicos con integración SAP Service Layer
 
+type PestanaInv = 'conteo' | 'historial' | 'programacion' | 'ejecutar' | 'configuracion'
 
-export default function InventariosCiclicosPage() {
+export default function InventariosCiclicosPage({ embebida = false, mostrarSubnav = true }: { embebida?: boolean; mostrarSubnav?: boolean } = {}) {
     const router = useRouter()
     const [userEmail, setUserEmail] = useState<string>('')
     const [loading, setLoading] = useState(true)
@@ -103,7 +104,7 @@ export default function InventariosCiclicosPage() {
     const [filtroAlmacen, setFiltroAlmacen] = useState('TODOS')
     const [filtroPlanta, setFiltroPlanta] = useState('TODAS')
     const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'Pendiente' | 'Exacto' | 'Discrepancia'>('TODOS')
-    const [pestañaActiva, setPestañaActiva] = useState<'conteo' | 'historial' | 'programacion' | 'ejecutar' | 'configuracion'>('conteo')
+    const [pestañaActiva, setPestañaActiva] = useState<PestanaInv>('conteo')
 
     // Modal de registro rápido de conteo
     const [modalConteo, setModalConteo] = useState<ConteoItem | null>(null)
@@ -120,9 +121,9 @@ export default function InventariosCiclicosPage() {
     const [sapCodigoHasta, setSapCodigoHasta] = useState('')
     const [sapGrupoArticulos, setSapGrupoArticulos] = useState('TODOS')
     const [sapCuentasMayor, setSapCuentasMayor] = useState(false)
-    const [sapAlmacenesSeleccionados, setSapAlmacenesSeleccionados] = useState<string[]>([
-        'MP-06', 'MP-07', 'MP-08', 'MP-09', 'MP-10', 'MP-11'
-    ])
+    const [sapAlmacenesSeleccionados, setSapAlmacenesSeleccionados] = useState<string[]>(
+        embebida ? [] : ['MP-06', 'MP-07', 'MP-08', 'MP-09', 'MP-10', 'MP-11']
+    )
     const [sapVisualizar, setSapVisualizar] = useState<'articulos' | 'cuentas'>('articulos')
     const [sapGrupoPorAlmacen, setSapGrupoPorAlmacen] = useState(true)
     const [sapVisualizarSinTransacciones, setSapVisualizarSinTransacciones] = useState(false)
@@ -175,10 +176,17 @@ export default function InventariosCiclicosPage() {
             setLoading(true)
             const { data: { user } } = await supabase.auth.getUser()
             if (!user) {
-                router.push('/login')
+                if (!embebida) router.push('/login')
+                setLoading(false)
                 return
             }
             setUserEmail(user.email || '')
+
+            // Embebida dentro de la pestaña SAP: esa pantalla ya validó sesión y permisos
+            if (embebida) {
+                setLoading(false)
+                return
+            }
 
             const emailLower = (user.email || '').toLowerCase()
             if (emailLower === 'analista2.desarrollo@firplak.com') {
@@ -204,7 +212,12 @@ export default function InventariosCiclicosPage() {
             setLoading(false)
         }
         checkAuth()
-    }, [router])
+    }, [router, embebida])
+
+    // Embebida dentro de la pestaña SAP: abrir directo el modal de criterios de selección
+    useEffect(() => {
+        if (embebida && !loading) setMostrarModalSAP(true)
+    }, [embebida, loading])
 
     // Toggle de almacén en formulario SAP
     const toggleAlmacenSAP = (codigo: string) => {
@@ -398,7 +411,11 @@ export default function InventariosCiclicosPage() {
     }
 
     if (loading) {
-        return (
+        return embebida ? (
+            <div className="flex items-center justify-center py-20">
+                <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-[#324354]"></div>
+            </div>
+        ) : (
             <div className="min-h-screen bg-[#324354] flex items-center justify-center">
                 <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-[#F6F3EE]"></div>
             </div>
@@ -406,19 +423,41 @@ export default function InventariosCiclicosPage() {
     }
 
     return (
-        <div className="min-h-screen flex flex-col bg-[#F6F3EE] font-sans text-[#000000]">
-            {/* Header Firplak */}
-            <Header
-                title="Inventarios Cíclicos"
-                subtitle="Control y Conteo Cíclico en Planta · SAP Service Layer"
-                backUrl="/home"
-                userEmail={userEmail}
-                showLogout={true}
-                compact={false}
-            />
+        <div className={`${embebida ? '' : 'min-h-screen'} flex flex-col bg-[#F6F3EE] font-sans text-[#000000]`}>
+            {/* Header Firplak (oculto cuando va embebida dentro de la pestaña SAP) */}
+            {!embebida && (
+                <Header
+                    title="Inventarios Cíclicos"
+                    subtitle="Control y Conteo Cíclico en Planta · SAP Service Layer"
+                    backUrl="/home"
+                    userEmail={userEmail}
+                    showLogout={true}
+                    compact={false}
+                />
+            )}
 
-            <main className="flex-1 max-w-[1700px] w-full mx-auto px-4 md:px-8 py-5 space-y-6">
-                
+            <main className={`flex-1 max-w-[1700px] w-full mx-auto ${embebida ? 'px-2 md:px-3 py-3' : 'px-4 md:px-8 py-5'} space-y-6`}>
+
+                {/* 0. SUB-PESTAÑAS (barra superior; se puede ocultar con la flecha de la pestaña en SAP) */}
+                {mostrarSubnav && (
+                    <div className="flex bg-white p-1.5 rounded-2xl border border-[#e2ded5] shadow-xs flex-row flex-nowrap gap-1 justify-start md:justify-center overflow-x-auto scrollbar-hide">
+                        {([
+                            ['conteo', 'Auditoría y conteo'],
+                            ['historial', 'Histórico y Ajustes'],
+                            ['programacion', 'Cronograma'],
+                            ['ejecutar', 'Ejecutar inventario'],
+                            ['configuracion', 'Configuración'],
+                        ] as const).map(([val, label]) => (
+                            <button key={val} type="button" onClick={() => setPestañaActiva(val)}
+                                className={`flex items-center gap-1.5 h-9 px-4 rounded-lg font-bold text-xs md:text-sm whitespace-nowrap shrink-0 transition-all ${
+                                    pestañaActiva === val ? 'bg-[#324354] text-white shadow-xs' : 'text-[#7B8E90] hover:text-[#324354]'
+                                }`}>
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                )}
+
                 {/* 1. KPI CARDS */}
                 <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 md:gap-4">
                     {/* Total Programados */}
@@ -508,63 +547,11 @@ export default function InventariosCiclicosPage() {
 
                 {/* 2. BARRA DE CONTROLES, PESTAÑAS Y DISPARADOR SAP */}
                 <div className="bg-white p-4 rounded-2xl border border-[#e2ded5] shadow-xs space-y-3">
-                    <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
-                        {/* Selector de Pestañas */}
-                        <div className="flex bg-[#F6F3EE] p-1 rounded-xl w-full md:w-auto">
-                            <button
-                                onClick={() => setPestañaActiva('conteo')}
-                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
-                                    pestañaActiva === 'conteo'
-                                        ? 'bg-[#324354] text-white shadow-xs'
-                                        : 'text-[#7B8E90] hover:text-[#324354]'
-                                }`}
-                            >
-                                Auditoría y conteo
-                            </button>
-                            <button
-                                onClick={() => setPestañaActiva('historial')}
-                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
-                                    pestañaActiva === 'historial'
-                                        ? 'bg-[#324354] text-white shadow-xs'
-                                        : 'text-[#7B8E90] hover:text-[#324354]'
-                                }`}
-                            >
-                                Histórico y Ajustes
-                            </button>
-                            <button
-                                onClick={() => setPestañaActiva('programacion')}
-                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
-                                    pestañaActiva === 'programacion'
-                                        ? 'bg-[#324354] text-white shadow-xs'
-                                        : 'text-[#7B8E90] hover:text-[#324354]'
-                                }`}
-                            >
-                                Cronograma
-                            </button>
-                            <button
-                                onClick={() => setPestañaActiva('ejecutar')}
-                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
-                                    pestañaActiva === 'ejecutar'
-                                        ? 'bg-[#324354] text-white shadow-xs'
-                                        : 'text-[#7B8E90] hover:text-[#324354]'
-                                }`}
-                            >
-                                Ejecutar inventario
-                            </button>
-                            <button
-                                onClick={() => setPestañaActiva('configuracion')}
-                                className={`flex-1 md:flex-none px-4 py-2 rounded-lg text-xs md:text-sm font-bold transition-all ${
-                                    pestañaActiva === 'configuracion'
-                                        ? 'bg-[#324354] text-white shadow-xs'
-                                        : 'text-[#7B8E90] hover:text-[#324354]'
-                                }`}
-                            >
-                                Configuración
-                            </button>
-                        </div>
+                    <div className="flex flex-col md:flex-row gap-3 items-center justify-start">
+                        {/* Las sub-pestañas se muestran arriba, sobre los KPIs */}
 
                         {/* Botones de acción: Criterios SAP + Exportar Excel */}
-                        <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+                        <div className="flex items-center gap-2 w-full md:w-auto justify-start">
                             <button
                                 onClick={() => setMostrarModalSAP(true)}
                                 className="px-4 py-2 bg-[#deb841] hover:bg-[#c9a532] text-[#324354] rounded-xl text-xs font-black transition-all flex items-center gap-2 shadow-xs active:scale-95"

@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase } from '@/lib/supabase'
 import { useRouter } from 'next/navigation'
 import Header from '@/components/opt-sistemica/Header'
@@ -8,9 +9,11 @@ import componentsData from './components_data.json'
 import * as XLSX from 'xlsx'
 import { toast } from 'sonner'
 import { imprimirOrdenes } from '@/lib/imprimirOrdenes'
-import { Boxes, FileSpreadsheet, Download, RefreshCw, Copy, Check, PackageSearch, Search, Loader2, Printer, Calendar, AlertTriangle, Camera, ArrowLeftRight } from 'lucide-react'
+import { Boxes, FileSpreadsheet, Download, RefreshCw, Copy, Check, PackageSearch, Search, Loader2, Printer, Calendar, AlertTriangle, Camera, ArrowLeftRight, ClipboardList, ChevronDown, ChevronUp } from 'lucide-react'
 import LiberacionMueblesView from '@/components/liberacion-muebles/LiberacionMueblesView'
 import SolicitudTrasladoView from '@/components/sap/SolicitudTrasladoView'
+import InventariosCiclicosPage from '@/app/inventarios-ciclicos/page'
+import CarruselPestanas from '@/components/ui/CarruselPestanas'
 
 interface ComponentItem {
     id: number;
@@ -464,7 +467,9 @@ export default function ConsultaSAPPage() {
     const [loading, setLoading] = useState(true)
 
     // SubHeader Tabs: Consulta Ordenes vs Consulta por Producto vs Query - Semáforo vs Query - Ordenes Liberadas vs Query - Entregas Producción vs Liberación Muebles
-    const [subHeaderTab, setSubHeaderTab] = useState<'consulta-ordenes' | 'consulta-producto' | 'query-semaforo' | 'query-ordenes-liberadas' | 'query-entregas-produccion' | 'liberacion-muebles' | 'solicitud-traslados-pedidos'>('consulta-ordenes')
+    const [subHeaderTab, setSubHeaderTab] = useState<'consulta-ordenes' | 'consulta-producto' | 'query-semaforo' | 'query-ordenes-liberadas' | 'query-entregas-produccion' | 'liberacion-muebles' | 'solicitud-traslados-pedidos' | 'informe-auditoria-stocks'>('consulta-ordenes')
+    // La flecha de la pestaña "Inventarios Cíclicos" oculta/muestra su barra de sub-pestañas
+    const [invSubnavAbierta, setInvSubnavAbierta] = useState(true)
 
     // Estados Consulta por Producto (Datos maestros de artículo) - Inicialmente Vacíos
     const [itemCodeInput, setItemCodeInput] = useState("")
@@ -475,6 +480,56 @@ export default function ConsultaSAPPage() {
     const [itemMatches, setItemMatches] = useState<Array<{ itemCode: string; itemName: string }>>([])
     const [itemFaltantes, setItemFaltantes] = useState<string[]>([])
     const [itemEstadoSap, setItemEstadoSap] = useState<'sin-consulta' | 'ok' | 'error'>('sin-consulta')
+
+    // ===== Buscador unificado de artículos (código o descripción, se anticipa mientras escribe) =====
+    const [prodBusqueda, setProdBusqueda] = useState('')
+    const [prodSug, setProdSug] = useState<Array<{ codigo: string; descripcion: string; unidad: string }>>([])
+    const [prodSugAbierta, setProdSugAbierta] = useState(false)
+    const [prodSugIdx, setProdSugIdx] = useState(0)
+    const [prodSugCargando, setProdSugCargando] = useState(false)
+    const [prodSugPos, setProdSugPos] = useState<{ left: number; top: number; width: number } | null>(null)
+    const prodInputRef = useRef<HTMLInputElement>(null)
+
+    // Busca mientras escribe (espera un momento a que deje de escribir y cancela la consulta anterior)
+    useEffect(() => {
+        const t = prodBusqueda.trim()
+        if (t.length < 2) { setProdSug([]); setProdSugAbierta(false); setProdSugCargando(false); return }
+        let vigente = true
+        const ctrl = new AbortController()
+        setProdSugCargando(true)
+        const id = setTimeout(() => {
+            supabase.auth.getSession()
+                .then(({ data }) => fetch(`/api/sap/solicitud-traslado?accion=articulos&q=${encodeURIComponent(t)}`, {
+                    signal: ctrl.signal,
+                    headers: { Authorization: `Bearer ${data.session?.access_token ?? ''}` },
+                }))
+                .then(r => r.json())
+                .then(j => {
+                    if (!vigente) return
+                    setProdSug(j.articulos || []); setProdSugIdx(0)
+                    const r2 = prodInputRef.current?.getBoundingClientRect()
+                    if (r2) setProdSugPos({ left: r2.left, top: r2.bottom + 1, width: Math.max(r2.width, 520) })
+                    setProdSugAbierta(document.activeElement === prodInputRef.current)
+                })
+                .catch(() => { if (vigente) setProdSug([]) })
+                .finally(() => { if (vigente) setProdSugCargando(false) })
+        }, 180)
+        return () => { vigente = false; ctrl.abort(); clearTimeout(id) }
+    }, [prodBusqueda])
+
+    // La lista sigue al campo si la página se desplaza o cambia de tamaño
+    useEffect(() => {
+        if (!prodSugAbierta) return
+        const mover = () => { const r = prodInputRef.current?.getBoundingClientRect(); if (r) setProdSugPos({ left: r.left, top: r.bottom + 1, width: Math.max(r.width, 520) }) }
+        window.addEventListener('scroll', mover, true); window.addEventListener('resize', mover)
+        return () => { window.removeEventListener('scroll', mover, true); window.removeEventListener('resize', mover) }
+    }, [prodSugAbierta])
+
+    const elegirProd = (codigo: string) => {
+        setProdSugAbierta(false); setProdSug([])
+        setProdBusqueda(codigo)
+        void handleItemSearch('code', codigo)
+    }
 
     const handleItemSearch = async (byField: 'code' | 'name', searchTermOverride?: string) => {
         const val = searchTermOverride || (byField === 'code' ? itemCodeInput.trim() : itemNameInput.trim());
@@ -1239,7 +1294,7 @@ export default function ConsultaSAPPage() {
 
             {/* SUBHEADER BAR FIXED WITH TABS */}
             <div className={`${embebida ? 'hidden' : ''} bg-white border-b border-[#e2ded5] px-3 shadow-2xs relative z-30 w-full font-sans py-1.5 xl:py-0 xl:h-10 flex items-center sticky top-0`}>
-                <div className="max-w-7xl mx-auto flex flex-row w-full flex-nowrap gap-2 justify-center overflow-x-auto scrollbar-hide py-0.5">
+                <CarruselPestanas className="max-w-7xl mx-auto">
                     {/* 1. Consulta Ordenes */}
                     <button
                         onClick={() => setSubHeaderTab('consulta-ordenes')}
@@ -1250,7 +1305,7 @@ export default function ConsultaSAPPage() {
                         }`}
                     >
                         <Boxes size={16} />
-                        <span>Consulta Ordenes</span>
+                        <span>Ordenes</span>
                     </button>
 
                     {/* 2. Consulta por Producto */}
@@ -1263,7 +1318,7 @@ export default function ConsultaSAPPage() {
                         }`}
                     >
                         <PackageSearch size={16} />
-                        <span>Consulta por Producto</span>
+                        <span>Producto</span>
                     </button>
 
                     {/* 3. Query - Semáforo */}
@@ -1276,7 +1331,7 @@ export default function ConsultaSAPPage() {
                         }`}
                     >
                         <FileSpreadsheet size={16} />
-                        <span>Query - Semáforo</span>
+                        <span>Semáforo</span>
                     </button>
 
                     {/* 4. Query - Ordenes Liberadas (Nuevo) */}
@@ -1289,7 +1344,7 @@ export default function ConsultaSAPPage() {
                         }`}
                     >
                         <FileSpreadsheet size={16} />
-                        <span>Query - Ordenes Liberadas</span>
+                        <span>Ordenes Liberadas</span>
                     </button>
 
                     {/* 5. Query - Entregas Producción (Nuevo) */}
@@ -1302,7 +1357,7 @@ export default function ConsultaSAPPage() {
                         }`}
                     >
                         <FileSpreadsheet size={16} />
-                        <span>Query - Entregas Producción</span>
+                        <span>Entregas Producción</span>
                     </button>
 
                     {/* 6. Liberación Muebles */}
@@ -1328,9 +1383,28 @@ export default function ConsultaSAPPage() {
                         }`}
                     >
                         <ArrowLeftRight size={16} />
-                        <span>Solicitud de Traslados y Pedidos</span>
+                        <span>Solicitud de traslado</span>
                     </button>
-                </div>
+
+                    {/* 8. Informe Auditoría Stocks (Inventarios Cíclicos embebido) */}
+                    <button
+                        onClick={() => {
+                            // Si ya está activa, el clic alterna el subnivel; si no, la activa (y lo muestra)
+                            if (subHeaderTab === 'informe-auditoria-stocks') setInvSubnavAbierta(v => !v)
+                            else { setSubHeaderTab('informe-auditoria-stocks'); setInvSubnavAbierta(true) }
+                        }}
+                        className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold transition-all text-[11px] sm:text-xs cursor-pointer whitespace-nowrap ${
+                            subHeaderTab === 'informe-auditoria-stocks'
+                                ? 'bg-[#324354] text-white shadow-md'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        }`}
+                        title={subHeaderTab === 'informe-auditoria-stocks' ? (invSubnavAbierta ? 'Ocultar sub-pestañas' : 'Mostrar sub-pestañas') : undefined}
+                    >
+                        <ClipboardList size={16} />
+                        <span>Inventarios Cíclicos</span>
+                        {subHeaderTab === 'informe-auditoria-stocks' && (invSubnavAbierta ? <ChevronUp size={15} /> : <ChevronDown size={15} />)}
+                    </button>
+                </CarruselPestanas>
             </div>
 
             {embebida && subHeaderTab !== 'consulta-ordenes' && (
@@ -2419,78 +2493,59 @@ export default function ConsultaSAPPage() {
                                     {/* LEFT COLUMN FIELDS - WIDENED TO REACH THE RIGHT AREA */}
                                     <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-6 gap-y-1.5 w-full">
                                         
-                                         {/* NÚMERO DE ARTÍCULO (COMPACT SKU FIELD) */}
-                                        <div className="flex items-center shrink-0">
+                                        {/* BUSCADOR UNIFICADO: código o descripción, se anticipa mientras escribe */}
+                                        <div className="flex items-center flex-1 min-w-[320px]">
                                             <span className="shrink-0 mr-2 text-[11px] font-bold text-gray-900 select-none flex items-center whitespace-nowrap">
-                                                Número de artículo <SapLinkArrow />
+                                                Número de artículo o descripción <SapLinkArrow />
                                             </span>
-                                            <div className="flex items-center gap-1 w-[290px]">
+                                            <div className="relative flex items-center flex-1">
+                                                <Search size={13} className="absolute left-2 text-gray-500 pointer-events-none" />
                                                 <input
+                                                    ref={prodInputRef}
                                                     type="text"
-                                                    value={itemCodeInput}
-                                                    onChange={(e) => setItemCodeInput(e.target.value)}
-                                                    onKeyDown={(e) => e.key === 'Enter' && handleItemSearch('code')}
-                                                    className="w-full bg-[#fffde6] text-black text-xs font-mono font-bold px-2 py-1 outline-none border border-[#b2b2b2] focus:bg-white select-text"
-                                                    placeholder="Ej: VBAN01-0039-000-0100"
+                                                    value={prodBusqueda}
+                                                    onChange={(e) => setProdBusqueda(e.target.value)}
+                                                    onFocus={() => { if (prodSug.length) setProdSugAbierta(true) }}
+                                                    onBlur={() => setTimeout(() => setProdSugAbierta(false), 150)}
+                                                    onKeyDown={(e) => {
+                                                        const abierta = prodSugAbierta && prodSug.length > 0 && !prodSugCargando
+                                                        if (abierta && e.key === 'ArrowDown') { e.preventDefault(); setProdSugIdx(i => Math.min(i + 1, prodSug.length - 1)); return }
+                                                        if (abierta && e.key === 'ArrowUp') { e.preventDefault(); setProdSugIdx(i => Math.max(i - 1, 0)); return }
+                                                        if (e.key === 'Enter') {
+                                                            e.preventDefault()
+                                                            if (abierta) elegirProd(prodSug[prodSugIdx].codigo)
+                                                            else if (prodBusqueda.trim()) void handleItemSearch('code', prodBusqueda.trim())
+                                                        }
+                                                        if (e.key === 'Escape') setProdSugAbierta(false)
+                                                    }}
+                                                    className="w-full bg-[#fffde6] text-black text-xs font-mono font-bold pl-7 pr-7 py-1 outline-none border border-[#b2b2b2] focus:bg-white select-text"
+                                                    placeholder="Escriba el número o la descripción del artículo"
+                                                    autoComplete="off"
                                                 />
-                                                <button
-                                                    onClick={() => handleItemSearch('code')}
-                                                    disabled={itemLoading}
-                                                    className="bg-[#324354] hover:bg-[#253342] text-white px-2.5 py-1 text-xs font-bold transition-colors flex items-center gap-1 shadow-sm shrink-0 cursor-pointer"
-                                                    title="Buscar por Número de artículo"
-                                                >
-                                                    <Search size={13} />
-                                                    <span>Buscar</span>
-                                                </button>
+                                                {(itemLoading || prodSugCargando) && <Loader2 size={14} className="absolute right-2 animate-spin text-[#324354]" />}
                                             </div>
                                         </div>
-
-                                        {/* DESCRIPCIÓN (WIDE SEARCHABLE FIELD) */}
-                                        <div className="flex items-center flex-1 min-w-[300px]">
-                                            <span className="shrink-0 mr-2 text-[11px] font-bold text-gray-900 select-none">Descripción</span>
-                                            <div className="flex items-center gap-1 flex-1">
-                                                <input
-                                                    type="text"
-                                                    value={itemNameInput}
-                                                    onChange={(e) => setItemNameInput(e.target.value)}
-                                                    onKeyDown={(e) => e.key === 'Enter' && handleItemSearch('name')}
-                                                    className="w-full bg-[#fffde6] text-black text-xs font-medium px-2 py-1 outline-none border border-[#b2b2b2] focus:bg-white select-text"
-                                                    placeholder="Ej: LAVAMANOS SIENA 79X48"
-                                                />
-                                                <button
-                                                    onClick={() => handleItemSearch('name')}
-                                                    disabled={itemLoading}
-                                                    className="bg-[#324354] hover:bg-[#253342] text-white px-2.5 py-1 text-xs font-bold transition-colors flex items-center gap-1 shadow-sm shrink-0 cursor-pointer"
-                                                    title="Buscar por Descripción de artículo"
-                                                >
-                                                    <Search size={13} />
-                                                    <span>Buscar</span>
-                                                </button>
-                                            </div>
-                                        </div>
-
-                                        {/* COINCIDENCIAS DE BÚSQUEDA - DESPLEGABLE ANCHO */}
-                                        {itemMatches.length > 1 && (
-                                            <div className="ml-[140px] w-full max-w-4xl bg-white border-2 border-amber-400 p-2 shadow-xl rounded-b-lg max-h-56 overflow-y-auto text-xs z-20">
-                                                <div className="flex items-center justify-between font-bold text-amber-900 bg-amber-50 px-2 py-1.5 rounded mb-1.5 border border-amber-200">
-                                                    <span>Coincidencias encontradas en SAP ({itemMatches.length}):</span>
-                                                    <span className="text-[10px] font-normal text-amber-700">Haz clic en un producto para seleccionarlo</span>
-                                                </div>
-                                                <div className="space-y-1">
-                                                    {itemMatches.map((m, idx) => (
-                                                        <div
-                                                            key={idx}
-                                                            onClick={() => handleItemSearch('code', m.itemCode)}
-                                                            className="hover:bg-blue-50 hover:border-blue-300 p-2 cursor-pointer rounded border border-slate-100 flex items-center justify-between gap-4 font-sans transition-all active:scale-[0.99]"
-                                                        >
-                                                            <span className="font-mono font-bold text-blue-900 shrink-0 text-xs bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">{m.itemCode}</span>
-                                                            <span className="text-gray-800 font-medium text-xs flex-1 text-right leading-snug">{m.itemName}</span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        )}
                                     </div>
+
+                                    {/* Lista rápida de artículos mientras escribe (portal a <body>, para que no la recorte ni descoloque la ventana SAP) */}
+                                    {prodSugAbierta && prodSugPos && (prodSug.length > 0 || prodSugCargando) && createPortal(
+                                        <div style={{ left: prodSugPos.left, top: prodSugPos.top, width: prodSugPos.width }}
+                                            className="fixed z-[140] bg-white border border-[#7a7a7a] shadow-xl text-[11px] text-black max-h-[280px] overflow-y-auto"
+                                            onMouseDown={(e) => e.preventDefault()}>
+                                            {prodSugCargando && <div className="px-2 h-[22px] flex items-center gap-1 text-gray-500 bg-[#f7f6f3] border-b border-[#e2e0db]"><Loader2 size={11} className="animate-spin" /> Buscando…</div>}
+                                            {!prodSugCargando && prodSug.length === 0 ? (
+                                                <div className="px-2 py-1.5 text-gray-500">Ningún artículo coincide</div>
+                                            ) : prodSug.map((a, i) => (
+                                                <div key={a.codigo} onMouseEnter={() => setProdSugIdx(i)} onClick={() => elegirProd(a.codigo)}
+                                                    className={`flex items-center gap-3 px-2 h-[24px] cursor-pointer border-b border-[#f0eee9] ${i === prodSugIdx && !prodSugCargando ? 'bg-[#f4b000]/50' : 'hover:bg-slate-50'}`}>
+                                                    <span className="font-mono font-bold w-[180px] shrink-0">{a.codigo}</span>
+                                                    <span className="truncate flex-1">{a.descripcion}</span>
+                                                    <span className="text-gray-500 shrink-0">{a.unidad}</span>
+                                                </div>
+                                            ))}
+                                        </div>,
+                                        document.body
+                                    )}
                                 </div>
                             </div>
 
@@ -3062,6 +3117,10 @@ export default function ConsultaSAPPage() {
             ) : subHeaderTab === 'solicitud-traslados-pedidos' ? (
                 <main className="flex-1 max-w-[1700px] w-full mx-auto p-2 md:p-3 font-sans">
                     <SolicitudTrasladoView />
+                </main>
+            ) : subHeaderTab === 'informe-auditoria-stocks' ? (
+                <main className="flex-1 w-full mx-auto font-sans">
+                    <InventariosCiclicosPage embebida mostrarSubnav={invSubnavAbierta} />
                 </main>
             ) : null}
         </div>
