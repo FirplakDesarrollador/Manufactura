@@ -130,7 +130,7 @@ export function totalEmpaque(m: Partial<ManualMs>, cual: 'hoy' | 'ayer'): TotalE
 }
 // Último informe anterior a la fecha: lo que dejó en empaque es lo que se descuenta hoy
 export const informeAnteriorMs = (informes: InformeMsGuardado[], fecha: string) =>
-    informes.filter(i => i.fecha < fecha).sort((x, y) => (x.fecha < y.fecha ? 1 : -1))[0] || null;
+    informes.filter(i => i.fecha < fecha).sort((x, y) => y.fecha.localeCompare(x.fecha) || y.updated_at.localeCompare(x.updated_at))[0] || null;
 
 const conEmpaque = (valor: string, hoy: number, ayer: number) => {
     const v = num(valor);
@@ -545,6 +545,20 @@ export async function cargarInformesMs(client: SupabaseClient): Promise<InformeM
         .limit(60);
     if (error) throw new Error(mensajeTabla(error));
     return (data as InformeMsGuardado[]) || [];
+}
+
+// El mismo informe anterior, leído en el momento: otra persona pudo completar sus piezas empacadas con esta pantalla ya abierta
+export async function cargarInformeAnteriorMs(client: SupabaseClient, fecha: string): Promise<InformeMsGuardado | null> {
+    const { data, error } = await client
+        .from('informe_turno_ms')
+        .select('id, fecha, usuario_email, datos, texto, updated_at')
+        .eq('activo', true)
+        .lt('fecha', fecha)
+        .order('fecha', { ascending: false })
+        .order('updated_at', { ascending: false })
+        .limit(1);
+    if (error) throw new Error(mensajeTabla(error));
+    return (data as InformeMsGuardado[])?.[0] || null;
 }
 
 export async function guardarInformeMs(
