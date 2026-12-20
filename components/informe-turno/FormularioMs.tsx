@@ -9,7 +9,7 @@ import AusentismoFila from './AusentismoFila';
 import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
     CAUSAS_PARO_MS, PROCESOS_PARO_REAL, totalMesones, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
-    TIPOS_EMPAQUE, TOLERANCIA_REFLEJADOS_MIN, informeAnteriorMs, INICIO_CUENTA_MESONES, kilosDelDia, mesonesFabricados, piezasDelDia, totalEmpaque, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarEntregadoMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
+    TIPOS_EMPAQUE, TOLERANCIA_REFLEJADOS_MIN, informeAnteriorMs, INICIO_CUENTA_MESONES, kilosDelDia, mesonesFabricados, piezasDelDia, totalEmpaque, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarEntregadoMs, cargarInformeAnteriorMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
     manualVacio, tiempoAReportarMs
 } from '@/lib/informe-turno/ms';
 import { catalogoParos } from '@/lib/productividad/datos';
@@ -153,7 +153,22 @@ export default function FormularioMs() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fecha, existente?.id]);
 
-    const anterior = useMemo(() => informeAnteriorMs(informes, fecha), [informes, fecha]);
+    // Informe anterior: se vuelve a leer al cambiar de fecha, al guardar y al volver a la pestaña, por si otra persona lo corrigió
+    const [anteriorLeido, setAnteriorLeido] = useState<{ fecha: string; informe: InformeMsGuardado | null } | null>(null);
+    useEffect(() => {
+        let vivo = true;
+        const leer = () => {
+            if (document.hidden) return;
+            cargarInformeAnteriorMs(supabase, fecha)
+                .then(informe => { if (vivo) setAnteriorLeido({ fecha, informe }); })
+                .catch(() => { /* se usa el de la lista de informes */ });
+        };
+        leer();
+        document.addEventListener('visibilitychange', leer);
+        window.addEventListener('focus', leer);
+        return () => { vivo = false; document.removeEventListener('visibilitychange', leer); window.removeEventListener('focus', leer); };
+    }, [fecha, recarga]);
+    const anterior = useMemo(() => (anteriorLeido?.fecha === fecha ? anteriorLeido.informe : informeAnteriorMs(informes, fecha)), [anteriorLeido, informes, fecha]);
     // Acabado y Kilos: lo entregado en Control de Piso, salvo que se escriba otro valor o se borre ('-')
     const entregado = auto?.entregado?.piezas ? auto.entregado : null;
     // Empacadas del día anterior: salen siempre del último informe guardado (no se escriben)
@@ -545,6 +560,12 @@ export default function FormularioMs() {
                                 <tr className="border-t border-slate-300 font-black text-sm text-[#324354]"><td className="text-left pt-1">Cuenta para hoy</td><td className="pt-1">{cifra(piezasReales)}</td><td className="pt-1">{cifra(kilosReales)}</td></tr>
                             </tbody>
                         </table>
+                        {anterior && empAyer.vacio && (
+                            <p className="mt-2 text-[11px] font-bold text-amber-800">
+                                El informe del {fechaCorta(anterior.fecha)} quedó sin piezas empacadas, por eso no se resta nada.{' '}
+                                <button type="button" onClick={() => setFecha(anterior.fecha)} className="underline hover:text-[#324354]">Abrir ese informe</button> para diligenciarlas y guardar (guarde primero lo que lleva en este).
+                            </p>
+                        )}
                     </div>
                 </div>
 
