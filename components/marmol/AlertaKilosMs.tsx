@@ -71,11 +71,17 @@ function Detalle({ estado: e, onClose }: { estado: EstadoKilosMs; onClose: () =>
                     ))}
                 </div>
 
+                {e.ayer > 0 && (
+                    <p className="text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded-lg px-3 py-2">
+                        Lo entregado incluye <b>{kg(e.ayer)}</b> empacados el {e.ayerFecha?.split('-').reverse().join('/')} que salieron en la primera entrega y no cuentan para hoy: por eso &quot;Debería ir&quot; los suma.
+                    </p>
+                )}
+
                 <div>
                     <h3 className="text-sm font-black mb-1">Para llegar a la meta</h3>
                     {e.siguientes.length
                         ? <ul className="text-sm space-y-0.5">{e.siguientes.map(s => <li key={s.numero} className="flex justify-between"><span>Entrega {s.numero} (antes de las {s.hora})</span><b>{kg(s.kilos)}</b></li>)}</ul>
-                        : <p className="text-sm">Ya pasó la última entrega programada: quedan faltando <b>{kg(e.meta - e.entregado)}</b> para la meta.</p>}
+                        : <p className="text-sm">Ya pasó la última entrega programada: quedan faltando <b>{kg(e.meta + e.ayer - e.entregado)}</b> para la meta.</p>}
                 </div>
 
                 <div>
