@@ -1,8 +1,9 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { Home, ChevronDown, Save, Info, Paperclip, Camera, X, AlertTriangle } from 'lucide-react'
+import { Home, ChevronDown, Save, Info, Paperclip, Camera, X, AlertTriangle, ExternalLink, Loader2 } from 'lucide-react'
+import { matchesLabor, normalizeString } from '@/lib/hdt/indicadores'
 import { createOPTObservation } from '../actions'
 import { supabase } from '@/lib/supabase'
 import { SearchableSelect } from '@/components/opt/ui/SearchableSelect'
@@ -53,6 +54,33 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
             : null
     )
     const [puestoValue, setPuestoValue] = useState(initialData?.['Puesto'] ?? '')
+    const [plantaValue, setPlantaValue] = useState<string>(initialData?.['Planta'] ?? 'Marmol sintetico')
+
+    // HDT vigentes: al elegir el puesto se muestran las que coinciden con él (misma regla de Estadísticas HDT)
+    type HdtPuesto = { id: string; codigo: string | null; labor: string | null; proceso: string | null; planta: string | null; version: number | null }
+    const [hdts, setHdts] = useState<HdtPuesto[] | null>(null)
+    const [errorHdts, setErrorHdts] = useState('')
+    useEffect(() => {
+        let vivo = true
+        supabase.from('hdts').select('id, codigo, labor, proceso, planta, version').eq('is_current', true).limit(5000)
+            .then(({ data, error }) => { if (!vivo) return; if (error) setErrorHdts(error.message); setHdts((data as HdtPuesto[]) || []) })
+        return () => { vivo = false }
+    }, [])
+    const hdtsPuesto = useMemo(() => {
+        if (!hdts || !puestoValue.trim()) return []
+        const cargo = normalizeString(puestoValue)
+        // Planta del puesto: la sigla del cargo manda (Vaciador FV → Fibra de Vidrio); si no tiene, la planta elegida
+        const sigla = puestoValue.toLowerCase().split(/[^a-z]+/)
+        const planta = sigla.includes('fv') ? 'fibra' : sigla.includes('ms') ? 'marmo' : sigla.includes('cefi') ? 'cefi'
+            : sigla.includes('mbl') || sigla.includes('muebles') ? 'muebl' : normalizeString(plantaValue).slice(0, 5)
+        const coinciden = hdts.filter(h => matchesLabor(h.labor, puestoValue, h.proceso))
+        // Si hay HDT de esa planta solo se muestran esas; si no, las de cualquier planta
+        const dePlanta = coinciden.filter(h => normalizeString(h.planta || '').startsWith(planta))
+        const nivel = (h: HdtPuesto) => { const l = normalizeString(h.labor || ''); return l === cargo ? 0 : l.includes(cargo) || cargo.includes(l) ? 1 : 2 }
+        return (dePlanta.length ? dePlanta : coinciden)
+            .sort((a, b) => nivel(a) - nivel(b) || (a.labor || '').localeCompare(b.labor || ''))
+            .slice(0, 8)
+    }, [hdts, puestoValue, plantaValue])
 
     const [activePopup, setActivePopup] = useState<string | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
@@ -74,8 +102,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
         herramientas: "¿Las herramientas están limpias y funcionales? ¿Cuentan con sus protecciones? ¿Se evidencia algún daño que represente riesgo?",
         defectos: "¿El operario puede identificar los defectos más comunes? ¿Sabe cómo actuar al detectarlos?",
         indicadores: "¿El operario conoce su meta diaria? ¿Sabe cuál es su desempeño actual vs la meta?",
-        productoConforme: "¿El producto actual cumple con todas las especificaciones de calidad?",
-        hdtContent: "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. \n\nDuis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim anim id est laborum."
+        productoConforme: "¿El producto actual cumple con todas las especificaciones de calidad?"
     }
 
     const InfoPopup = ({ name, text }: { name: string, text: string }) => (
@@ -332,6 +359,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                                 name="planta"
                                 className={`w-full h-12 border-2 border-[#254153] rounded-sm px-4 bg-white text-lg appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#749094] ${isReadOnly ? 'bg-gray-100 cursor-not-allowed' : ''}`}
                                 defaultValue={initialData?.['Planta'] ?? 'Marmol sintetico'}
+                                onChange={e => setPlantaValue(e.target.value)}
                                 disabled={isReadOnly}
                                 required={!isReadOnly}
                             >
@@ -574,13 +602,33 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                                 Ver HDT
                             </button>
                             {activePopup === 'VER_HDT' && (
-                                <div className="absolute right-0 top-full mt-2 w-72 p-4 bg-white border-2 border-gray-100 rounded-sm shadow-xl z-20 text-sm text-primary italic">
-                                    {helpTexts.hdtContent.split('\n\n').map((p, i) => (
-                                        <React.Fragment key={i}>
-                                            {i > 0 && <div className="my-2 border-t border-gray-100" />}
-                                            <p>{p}</p>
-                                        </React.Fragment>
-                                    ))}
+                                <div className="absolute right-0 top-full mt-2 w-80 max-w-[85vw] p-3 bg-white border-2 border-gray-100 rounded-sm shadow-xl z-20 text-sm text-[#254153]">
+                                    {!puestoValue.trim() ? (
+                                        <p className="italic text-gray-500">Seleccione primero el puesto.</p>
+                                    ) : hdts === null ? (
+                                        <p className="flex items-center gap-2 text-gray-500"><Loader2 size={14} className="animate-spin" /> Buscando HDT…</p>
+                                    ) : errorHdts ? (
+                                        <p className="text-[#d14747]">No se pudieron cargar las HDT: {errorHdts}</p>
+                                    ) : hdtsPuesto.length === 0 ? (
+                                        <p className="italic text-gray-500">No hay una HDT vigente que coincida con el puesto «{puestoValue}».</p>
+                                    ) : (
+                                        <>
+                                            <p className="text-[11px] font-bold uppercase text-gray-500 mb-1">HDT del puesto{hdtsPuesto.length > 1 ? ` (${hdtsPuesto.length})` : ''}</p>
+                                            <ul className="divide-y divide-gray-100">
+                                                {hdtsPuesto.map(h => (
+                                                    <li key={h.id}>
+                                                        <a href={`/hdt/view/${h.id}`} target="_blank" rel="noreferrer" className="flex items-start gap-2 py-2 hover:bg-[#F6F3EE] px-1 rounded-sm">
+                                                            <span className="flex-1 min-w-0">
+                                                                <span className="block font-semibold leading-tight">{h.labor || h.proceso || 'Sin nombre'}</span>
+                                                                <span className="block text-[11px] text-gray-500">{[h.codigo, h.proceso && h.proceso !== h.labor ? h.proceso : null, h.planta, h.version != null ? `v${h.version}` : null].filter(Boolean).join(' · ')}</span>
+                                                            </span>
+                                                            <ExternalLink size={14} className="mt-0.5 shrink-0 text-[#749094]" />
+                                                        </a>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </>
+                                    )}
                                 </div>
                             )}
                         </div>
