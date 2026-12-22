@@ -117,22 +117,24 @@ export const REGLAS_INICIALES: ReglasSP = {
         'Una planta marcada en 0 % se promediaba igual que las demás: por eso esas casillas quedan "Por definir" hasta que los garantes confirmen si aplica.',
     ],
     herramientas: [
-        { codigo: 'TE', nombre: 'Trabajo Estandarizado', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
-        { codigo: 'EE', nombre: 'Entrenamiento Estandarizado', fuente: 'App · HILU de Talento Humano (% de operarios en nivel L o U)', roles: roles('aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
-        { codigo: 'AF', nombre: 'Hora-Hora / AF', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica'), plantas: plantas('AAAAA000000'), frecuencia: { 'Supervisor': { semana: 4, festivo: 3 } } },
+        { codigo: 'TE', nombre: 'Trabajo Estandarizado', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
+        { codigo: 'EE', nombre: 'Entrenamiento Estandarizado', fuente: 'App · HILU de Talento Humano (% de operarios en nivel L o U)', roles: roles('aplica', 'aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAAAA0AA') },
+        { codigo: 'AF', nombre: 'Hora-Hora / AF', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('aplica', 'aplica', 'aplica', 'no_aplica', 'aplica'), plantas: plantas('AAAAA000000'), frecuencia: { 'Supervisor': { semana: 4, festivo: 3 }, 'Especialista': { semana: 2, festivo: 1 } } },
         { codigo: 'BIT', nombre: 'Bitácora', fuente: 'App · Agendamiento OPT Sistémica', nota: 'En el Excel todas las plantas estaban en 0 %.', roles: roles('aplica', 'aplica', 'aplica'), plantas: plantas('00000000000') },
         { codigo: 'GI', nombre: 'Gestión de Indicadores', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('no_aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAA00AA0') },
         { codigo: '5S', nombre: "5'S", fuente: 'Sin medición (solo plan de formación)', nota: 'Aparece en el plan de formación de supervisores y jefes, pero no en sus hojas de cumplimiento.', roles: roles('no_aplica', 'formacion', 'formacion'), plantas: plantas('NNNNNNNNNNN') },
-        { codigo: 'RRC', nombre: 'Respuesta Rápida Calidad (RRC)', fuente: FUENTE_RRC, nota: 'Plantas según la asistencia RRC del Excel; Mantenimiento no aparece.', roles: roles('no_aplica', 'aplica', 'aplica'), plantas: plantas('AAA0A00A0A0') },
-        { codigo: 'OPT', nombre: 'OPT Operativa', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('no_aplica', 'aplica', 'aplica'), plantas: plantas('0AAAA000000'), frecuencia: { 'Supervisor': { semana: 1, festivo: 1 } } },
-        { codigo: 'OPTS', nombre: 'OPT Sistémica', fuente: 'Solo histórico Excel ILU', roles: roles('no_aplica', 'no_aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAA00AA0'), frecuencia: { 'Jefe': { semana: 1, festivo: 1 }, 'Gerente': { semana: 1, periodo: 'mes' } } },
+        { codigo: 'RRC', nombre: 'Respuesta Rápida Calidad (RRC)', fuente: FUENTE_RRC, nota: 'Plantas según la asistencia RRC del Excel; Mantenimiento no aparece.', roles: roles('no_aplica', 'aplica', 'aplica', 'no_aplica', 'aplica'), plantas: plantas('AAA0A00A0A0'), frecuencia: { 'Especialista': { semana: 5, festivo: 4 } } },
+        { codigo: 'OPT', nombre: 'OPT Operativa', fuente: 'App · Agendamiento OPT Sistémica', roles: roles('no_aplica', 'aplica', 'aplica', 'no_aplica', 'aplica'), plantas: plantas('0AAAA000000'), frecuencia: { 'Supervisor': { semana: 1, festivo: 1 }, 'Especialista': { semana: 1, festivo: 1 } } },
+        { codigo: 'OPTS', nombre: 'OPT Sistémica', fuente: 'Solo histórico Excel ILU', roles: roles('no_aplica', 'no_aplica', 'aplica', 'aplica', 'aplica'), plantas: plantas('AAAAAA00AA0'), frecuencia: { 'Jefe': { semana: 1, festivo: 1 }, 'Gerente': { semana: 1, periodo: 'mes' }, 'Especialista': { semana: 5, festivo: 4 } } },
         { codigo: 'MA', nombre: 'Mantenimiento Autónomo', fuente: 'App · Agendamiento OPT Sistémica', nota: 'Existe en la app, pero no en el Excel ILU: sin regla definida.', roles: roles('por_definir', 'por_definir', 'por_definir'), plantas: plantas('NNNNNNNNNNN') },
         { codigo: 'BE', nombre: 'Bajas Estadísticas', fuente: 'App · Agendamiento OPT Sistémica', nota: 'Existe en la app, pero no en el Excel ILU: sin regla definida.', roles: roles('por_definir', 'por_definir', 'por_definir'), plantas: plantas('NNNNNNNNNNN') },
     ],
     // Nombres completos de la base de personal (Talento Humano). Juan David Montoya y Edisson Hernandez
     // no están activos en la base: quedan con su nombre del Excel y se marcan en pantalla.
     personas: {
-        'Especialista': [],
+        'Especialista': [
+            'Maria Isabel Escobar Laurens',
+        ],
         'Líder': [
             'Jhonny Rafael Ortiz Tovar',
             'Henry Jose Estevez del Prado',
@@ -150,7 +152,6 @@ export const REGLAS_INICIALES: ReglasSP = {
             'Alejandro Gonzalez Cano',
             'Santiago Londoño Agudelo',
             'Arley Guillermo Taborda Torres',
-            'Maria Isabel Escobar Laurens',
             'Jair Alejandro Alvarez Davila',
             'Brian Stiven Sánchez Hernández',
             'Jose Manuel Zambrano Serna',
@@ -185,7 +186,7 @@ export const REGLAS_INICIALES: ReglasSP = {
         'Alejandro Gonzalez Cano': 'MBLES',
         'Santiago Londoño Agudelo': 'ALMACEN',
         'Arley Guillermo Taborda Torres': 'CEDI',
-        'Maria Isabel Escobar Laurens': 'CALIDAD',
+        'Maria Isabel Escobar Laurens': ['RMOLD', 'CALID'],
         'Jair Alejandro Alvarez Davila': 'CALIDAD',
         'Brian Stiven Sánchez Hernández': TRANSVERSAL,
         'Jose Manuel Zambrano Serna': TRANSVERSAL,
