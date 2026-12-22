@@ -42,12 +42,20 @@ export async function updateOrdenFabricacion(id: number, data: Partial<OrdenFabr
     }
 }
 
+// Quién y cuándo eliminó la OF (22/12/2026): antes solo quedaba "Eliminado/Cancelado por Usuario App".
+// Se conserva ese comienzo para que todo lo que lo busque lo siga reconociendo.
+async function marcaEliminacion(): Promise<string> {
+    const { data } = await supabase.auth.getUser()
+    const cuando = new Date().toLocaleString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+    return `Eliminado/Cancelado por Usuario App: ${data.user?.email || 'usuario sin correo'} · ${cuando}`
+}
+
 export async function deleteOrdenFabricacion(id: number) {
     const { error } = await supabase
         .from('ordenes_fabricacion')
         .update({
             pendiente: false,
-            modificado_por: 'Eliminado/Cancelado por Usuario App'
+            modificado_por: await marcaEliminacion()
         })
         .eq('id', id)
 
