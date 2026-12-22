@@ -9,6 +9,7 @@ import FormularioRmold from '@/components/informe-turno/FormularioRmold';
 import FormularioMs from '@/components/informe-turno/FormularioMs';
 import FormularioFv from '@/components/informe-turno/FormularioFv';
 import FormularioQz from '@/components/informe-turno/FormularioQz';
+import FormularioCefi from '@/components/informe-turno/FormularioCefi';
 import FormularioCalidadMs from '@/components/informe-turno/FormularioCalidadMs';
 import { supabase } from '@/lib/supabase';
 
@@ -19,9 +20,9 @@ const PLANTAS: { id: PlantaInforme; label: string; nombre: string; activa: boole
     { id: 'MS', label: 'MS', nombre: 'Mármol Sintético', activa: true },
     { id: 'CALMS', label: 'Calidad MS', nombre: 'Reporte de calidad MS hora a hora', activa: true },
     { id: 'FV', label: 'FV', nombre: 'Fibra de Vidrio', activa: true },
-    { id: 'QZ', label: 'QZ', nombre: 'Quarzstone', activa: true },
-    { id: 'MBL', label: 'MBL', nombre: 'Muebles', activa: false },
-    { id: 'CEFI', label: 'CEFI', nombre: 'CEFI', activa: false }
+    { id: 'QZ', label: 'QZ', nombre: 'Quarzstone y RTM', activa: true },
+    { id: 'CEFI', label: 'CEFI', nombre: 'CEFI', activa: true },
+    { id: 'MBL', label: 'MBL', nombre: 'Muebles', activa: false }
 ];
 
 export default function InformeTurnoPage() {
@@ -81,6 +82,7 @@ export default function InformeTurnoPage() {
                 {actual.id === 'CALMS' && <FormularioCalidadMs />}
                 {actual.id === 'FV' && <FormularioFv />}
                 {actual.id === 'QZ' && <FormularioQz />}
+                {actual.id === 'CEFI' && <FormularioCefi />}
             </main>
         </div>
     );
