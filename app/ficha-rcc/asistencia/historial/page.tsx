@@ -34,6 +34,9 @@ export default function HistorialAsistenciaPage() {
   const [filas, setFilas] = useState<Fila[]>([]);
   // '' = todas las plantas (vista por planta); si trae una planta, se ve el detalle individual de esa planta
   const [plantaSel, setPlantaSel] = useState<string>('');
+  // buscadores: por persona (nombre) y por planta (proceso)
+  const [buscaPersona, setBuscaPersona] = useState('');
+  const [buscaPlanta, setBuscaPlanta] = useState('');
 
   useEffect(() => {
     const init = async () => {
@@ -130,8 +133,8 @@ export default function HistorialAsistenciaPage() {
   }, [personas, dias, estadoPorDiaPersona]);
 
   const pctDia = (dia: string) => {
-    const tot = procesos.length;
-    const pres = procesos.filter(p => plantaPresente(dia, p.nombre)).length;
+    const tot = procesosVista.length;
+    const pres = procesosVista.filter(p => plantaPresente(dia, p.nombre)).length;
     return tot > 0 ? Math.round((pres / tot) * 100) : 0;
   };
 
@@ -145,7 +148,25 @@ export default function HistorialAsistenciaPage() {
     return <span title={estado || (ok ? 'Presente' : 'Ausente')} style={{ color, fontWeight: 800, fontSize: '16px' }}>{txt}</span>;
   };
 
-  const personasPlantaSel = personas.filter(p => p.procesoNombre === plantaSel);
+  const normTxt = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  // Columnas a mostrar según buscadores:
+  //  - buscaPersona con texto → modo "por persona": personas (de cualquier planta) que coincidan
+  //  - si no, pero hay planta elegida → individual de esa planta
+  //  - si no → modo "por planta" (columnas = procesos, filtrados por buscaPlanta)
+  const modoPersona = buscaPersona.trim().length > 0;
+  const modoColsPersona = modoPersona || plantaSel !== '';
+  const procesosVista = useMemo(
+    () => procesos.filter(p => !buscaPlanta.trim() || normTxt(p.nombre).includes(normTxt(buscaPlanta))),
+    [procesos, buscaPlanta]
+  );
+  const personasVista = useMemo(() => {
+    if (modoPersona) return personas.filter(p =>
+      normTxt(p.nombre).includes(normTxt(buscaPersona)) &&
+      (!buscaPlanta.trim() || normTxt(p.procesoNombre).includes(normTxt(buscaPlanta)))
+    );
+    if (plantaSel) return personas.filter(p => p.procesoNombre === plantaSel);
+    return [];
+  }, [modoPersona, buscaPersona, buscaPlanta, personas, plantaSel]);
 
   if (loading) {
     return (
@@ -173,7 +194,7 @@ export default function HistorialAsistenciaPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px', marginBottom: '22px' }}>
               <div>
                 <h2 style={{ color: 'var(--primary)', marginBottom: '8px' }}>Historial de Asistencia</h2>
-                <p style={{ color: 'var(--text-muted)', margin: 0 }}>Verificación día a día de quién asistió, con un OK por planta. Los porcentajes se calculan sobre el rango mostrado.</p>
+                <p style={{ color: 'var(--text-muted)', margin: 0 }}>Verificación día a día de quién asistió, por planta y por persona. Busca por fecha, por persona o por planta. Los porcentajes se calculan sobre el rango mostrado.</p>
               </div>
               <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
                 <div>
@@ -191,6 +212,20 @@ export default function HistorialAsistenciaPage() {
                   <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 600 }}>Hasta</label>
                   <input type="date" className="input-field" style={{ marginBottom: 0, width: '150px', fontWeight: 600 }} value={hasta} min={desde} onChange={e => setHasta(e.target.value)} />
                 </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 600 }}>Buscar persona</label>
+                  <input type="text" className="input-field" placeholder="Nombre…" style={{ marginBottom: 0, width: '190px', fontWeight: 600 }} value={buscaPersona} onChange={e => setBuscaPersona(e.target.value)} />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 600 }}>Buscar planta</label>
+                  <input type="text" className="input-field" placeholder="Planta / proceso…" style={{ marginBottom: 0, width: '170px', fontWeight: 600 }} value={buscaPlanta} onChange={e => setBuscaPlanta(e.target.value)} />
+                </div>
+                {(buscaPersona || buscaPlanta) && (
+                  <button type="button" onClick={() => { setBuscaPersona(''); setBuscaPlanta(''); }}
+                    style={{ height: '38px', padding: '0 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-muted)', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}>
+                    Limpiar
+                  </button>
+                )}
               </div>
             </div>
 
@@ -204,15 +239,19 @@ export default function HistorialAsistenciaPage() {
 
             {dias.length === 0 ? (
               <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>No hay registros de asistencia en el rango seleccionado.</div>
+            ) : modoColsPersona && personasVista.length === 0 ? (
+              <div style={{ padding: '30px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                {modoPersona ? `Ninguna persona coincide con «${buscaPersona}»${buscaPlanta ? ` en «${buscaPlanta}»` : ''}.` : 'No hay personas en esta planta.'}
+              </div>
             ) : (
               <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: '12px' }}>
                 <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: '13px', background: 'var(--surface)' }}>
                   <thead>
                     <tr style={{ background: 'var(--primary)', color: 'var(--surface)' }}>
                       <th style={{ ...colStyle, textAlign: 'left', position: 'sticky', left: 0, background: 'var(--primary)', zIndex: 2, minWidth: '140px' }}>Día</th>
-                      {plantaSel === '' ? (
+                      {!modoColsPersona ? (
                         <>
-                          {procesos.map(p => (
+                          {procesosVista.map(p => (
                             <th key={String(p.id)} style={{ ...colStyle, borderBottom: 'none', minWidth: '96px' }}>
                               <div style={{ fontWeight: 700 }}>{p.nombre}</div>
                               {pctPlanta[p.nombre] != null && (
@@ -224,9 +263,10 @@ export default function HistorialAsistenciaPage() {
                         </>
                       ) : (
                         <>
-                          {personasPlantaSel.map((p, i) => (
+                          {personasVista.map((p, i) => (
                             <th key={i} style={{ ...colStyle, borderBottom: 'none', minWidth: '110px', maxWidth: '150px', whiteSpace: 'normal' }}>
                               <div style={{ fontWeight: 700, fontSize: '12px', lineHeight: 1.1 }}>{p.nombre}</div>
+                              {modoPersona && <div style={{ fontSize: '10px', opacity: 0.8, fontWeight: 600 }}>{p.procesoNombre}</div>}
                               {pctPersona[p.nombre] != null && (
                                 <div style={{ fontSize: '11px', opacity: 0.85 }}>{pctPersona[p.nombre]}%</div>
                               )}
@@ -240,9 +280,9 @@ export default function HistorialAsistenciaPage() {
                     {dias.map((dia, rIdx) => (
                       <tr key={dia} style={{ background: rIdx % 2 ? 'rgba(0,0,0,0.015)' : 'transparent' }}>
                         <td style={{ ...colStyle, textAlign: 'left', fontWeight: 600, color: 'var(--text-primary)', position: 'sticky', left: 0, background: rIdx % 2 ? '#f5f3ee' : 'var(--surface)', zIndex: 1, textTransform: 'capitalize' }}>{fechaCorta(dia)}</td>
-                        {plantaSel === '' ? (
+                        {!modoColsPersona ? (
                           <>
-                            {procesos.map(p => {
+                            {procesosVista.map(p => {
                               const ok = plantaPresente(dia, p.nombre);
                               return <td key={String(p.id)} style={colStyle}>{okCell(ok)}</td>;
                             })}
@@ -250,7 +290,7 @@ export default function HistorialAsistenciaPage() {
                           </>
                         ) : (
                           <>
-                            {personasPlantaSel.map((p, i) => {
+                            {personasVista.map((p, i) => {
                               const e = estadoPorDiaPersona.get(`${dia}|${p.nombre}`);
                               return <td key={i} style={colStyle}>{e === undefined ? <span style={{ color: '#cfcabb' }}>·</span> : okCell(e === 'Presente', e)}</td>;
                             })}
@@ -262,9 +302,9 @@ export default function HistorialAsistenciaPage() {
                   <tfoot>
                     <tr style={{ background: 'rgba(0,0,0,0.04)', fontWeight: 700 }}>
                       <td style={{ ...colStyle, textAlign: 'left', position: 'sticky', left: 0, background: '#ebe7df', zIndex: 1 }}>Asistencia ({dias.length} día(s))</td>
-                      {plantaSel === '' ? (
+                      {!modoColsPersona ? (
                         <>
-                          {procesos.map(p => (
+                          {procesosVista.map(p => (
                             <td key={String(p.id)} style={{ ...colStyle, color: pctPlanta[p.nombre] != null ? colorPct(pctPlanta[p.nombre]!) : 'var(--text-muted)' }}>
                               {pctPlanta[p.nombre] != null ? `${pctPlanta[p.nombre]}%` : '—'}
                             </td>
@@ -273,7 +313,7 @@ export default function HistorialAsistenciaPage() {
                         </>
                       ) : (
                         <>
-                          {personasPlantaSel.map((p, i) => (
+                          {personasVista.map((p, i) => (
                             <td key={i} style={{ ...colStyle, color: pctPersona[p.nombre] != null ? colorPct(pctPersona[p.nombre]!) : 'var(--text-muted)' }}>
                               {pctPersona[p.nombre] != null ? `${pctPersona[p.nombre]}%` : '—'}
                             </td>
@@ -286,7 +326,11 @@ export default function HistorialAsistenciaPage() {
               </div>
             )}
 
-            {plantaSel !== '' && (
+            {modoPersona ? (
+              <p style={{ marginTop: '14px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                Vista por persona: {personasVista.length} persona(s) que coinciden con «{buscaPersona}»{buscaPlanta ? ` en «${buscaPlanta}»` : ''}. El % es sobre los días con registro de cada persona en el rango.
+              </p>
+            ) : plantaSel !== '' && (
               <p style={{ marginTop: '14px', fontSize: '12px', color: 'var(--text-muted)' }}>
                 Vista individual de <strong>{plantaSel}</strong>. El indicador por planta (regla del Sistema de Producción: la planta asiste si al menos una persona del proceso está presente) se ve en la vista «Por planta».
               </p>

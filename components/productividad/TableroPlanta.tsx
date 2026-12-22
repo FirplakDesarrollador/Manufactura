@@ -301,7 +301,10 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
         const r = [...m.entries()].map(([key, valor]) => ({ key, valor })).sort((a, b) => b.valor - a.valor)
         return top ? r.slice(0, top) : r
     }
-    const parosVista = (paros || []).filter(p => enVista(p.fecha) && (tipo === 'TODOS' || (p.tipo || '').toUpperCase() === tipo))
+    // Lista superior (causas principales): respeta el periodo, el tipo y —filtro cruzado— el modo de pérdida elegido en
+    // la gráfica inferior, para que al tocar una barra de "Paros por modo de pérdida" se filtren también las causas.
+    const parosVista = (paros || []).filter(p => enVista(p.fecha) && (tipo === 'TODOS' || (p.tipo || '').toUpperCase() === tipo)
+        && (!modoSel || (p.modo_perdida || 'SIN CLASIFICAR').trim().toUpperCase() === modoSel))
     const porModo = agrupar(parosTipo, p => p.modo_perdida)
     const parosModo = modoSel ? parosTipo.filter(p => (p.modo_perdida || 'SIN CLASIFICAR').trim().toUpperCase() === modoSel) : parosTipo
     const minutosParos = suma(parosModo.map(p => p.minutos))

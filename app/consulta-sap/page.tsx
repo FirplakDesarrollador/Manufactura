@@ -2465,6 +2465,7 @@ export default function ConsultaSAPPage() {
                                 </div>
                                 <span className="font-semibold text-gray-800 text-[11px] tracking-wide">
                                     Datos maestros de artículo{activeItem.itemCode ? ` - ${activeItem.itemCode}` : ''}
+                                    {activeItem.itemName ? <span className="font-bold text-[#324354]"> · {activeItem.itemName}</span> : ''}
                                 </span>
                             </div>
                             
@@ -2494,8 +2495,8 @@ export default function ConsultaSAPPage() {
                                     <div className="flex flex-wrap lg:flex-nowrap items-center gap-x-6 gap-y-1.5 w-full">
                                         
                                         {/* BUSCADOR UNIFICADO: código o descripción, se anticipa mientras escribe */}
-                                        <div className="flex items-center flex-1 min-w-[320px]">
-                                            <span className="shrink-0 mr-2 text-[11px] font-bold text-gray-900 select-none flex items-center whitespace-nowrap">
+                                        <div className="flex flex-col sm:flex-row sm:items-center flex-1 min-w-0 sm:min-w-[320px] gap-1 sm:gap-0 w-full">
+                                            <span className="shrink-0 sm:mr-2 text-[11px] font-bold text-gray-900 select-none flex items-center whitespace-nowrap">
                                                 Número de artículo o descripción <SapLinkArrow />
                                             </span>
                                             <div className="relative flex items-center flex-1">
@@ -2591,7 +2592,7 @@ export default function ConsultaSAPPage() {
                                             </div>
 
                                             {/* TABLA DE ALMACENES CON LAS 21 COLUMNAS COMPLETAS DE SAP B1 */}
-                                            <div className="bg-white border border-[#a3a3a3] shadow-inner overflow-x-auto max-h-[350px] overflow-y-auto">
+                                            <div className="bg-white border border-[#a3a3a3] shadow-inner overflow-x-auto min-h-[280px] max-h-[60vh] overflow-y-auto">
                                                 <table className="w-full border-collapse text-[11px] font-sans table-auto whitespace-nowrap">
                                                     <thead className="sticky top-0 bg-[#eceae6] border-b border-[#c2c0bb] shadow-sm select-none z-10">
                                                         <tr className="text-gray-800 font-semibold">
