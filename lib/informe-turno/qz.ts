@@ -44,10 +44,9 @@ export const aNum = (s: string | undefined) => {
     return t === '' || Number.isNaN(Number(t)) ? null : Number(t);
 };
 
-/** Total del día (BD_RTM "Total piezas dia RTM") = Quarzstone acabado + RTM acabado. null: falta escribirlo. */
+/** Total del día = Quarzstone acabado (en QZ ya no se hace RTM desde el 18/12/2026). null: falta escribirlo. */
 export function acabadoQz(m: ManualQz): number | null {
-    const q = aNum(m.qzAcabado), r = aNum(m.rtmAcabado);
-    return q == null && r == null ? null : (q ?? 0) + (r ?? 0);
+    return aNum(m.qzAcabado);
 }
 
 /** Minutos a reflejar ("Ajuste de tiempo" de BD_RTM): (meta − acabado) × tiempo laborado ÷ meta. */
@@ -80,7 +79,6 @@ export function construirTextoQz(fecha: string, m: ManualQz): string {
         `*AUSENTISMO:*${aus.length ? '' : ' Sin ausentismo'}`,
         ...aus.map(x => `-${x.nombre.trim()}${x.motivo.trim() ? ` ${x.motivo.trim().toLowerCase()}` : ''}`), '',
         '*QUARZSTONE*', `Perforadas: ${valor(m.qzPerforadas)}`, `Acabado: ${valor(m.qzAcabado)}`, '',
-        '*RTM*', `Inyección: ${valor(m.rtmInyeccion)}`, `Acabado: ${valor(m.rtmAcabado)}`, '',
         `*Total piezas acabadas: ${total ?? '-'} de ${meta ?? '-'}*`,
         `*Productividad: ${total == null || !meta ? '-' : `${Math.round((total / meta) * 1000) / 10}%`.replace('.', ',')}*`, '',
         '*PAROS REALES:*', ...paros(m.parosReales, 'Sin paros reales'), '',

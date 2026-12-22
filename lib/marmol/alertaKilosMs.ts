@@ -1,11 +1,13 @@
 import { supabase } from '@/lib/supabase'
 import { cargarDotacionMs } from '@/lib/informe-turno/dotacionMs'
-import { cargarEntregadoMs } from '@/lib/informe-turno/ms'
+import { cargarEntregadoMs, cargarInformeAnteriorMs, totalEmpaque } from '@/lib/informe-turno/ms'
 
 // Alerta de kilos de MS (16/12/2026): avisa cuando lo entregado va más de 300 kg por debajo de lo que debería ir.
 // Entregas y % de los kilos del día acumulado en cada una: historial de digitado del 20/11 al 15/12/2026
 // (lunes a viernes 4 entregas, sábado 2). "hora" = cuando esa entrega ya terminó de digitarse; antes no se exige.
 // La meta es KG OBJETIVO DIA del Esquema de Personal, la misma del Informe de Turno.
+// Las piezas que quedaron empacadas el día anterior (Informe de Turno) se entregan hoy en la primera entrega pero no
+// cuentan para hoy (21/12/2026): se suman a lo que debe ir desde la primera entrega y a lo que falta para la meta.
 export const LIMITE_CAIDA_KG = 300
 export interface CorteEntrega { hora: string; parte: number }
 const SEMANA: CorteEntrega[] = [{ hora: '08:45', parte: 0.31 }, { hora: '11:00', parte: 0.55 }, { hora: '13:10', parte: 0.79 }, { hora: '14:50', parte: 1 }]
@@ -22,23 +24,25 @@ export interface EstadoKilosMs {
     caida: number         // esperado − entregado (positivo = por debajo)
     alerta: boolean
     meta: number
+    ayer: number          // kilos empacados el día anterior que se entregan hoy y no cuentan para hoy
+    ayerFecha: string | null
     siguientes: { numero: number; hora: string; kilos: number }[] // kilos que debe llevar cada entrega que falta para llegar a la meta
 }
 
 /** Estado a una hora "HH:MM"; null si todavía no termina la primera entrega o no hay meta */
-export function estadoKilos(meta: number, entregado: number, dia: number, hora: string): EstadoKilosMs | null {
+export function estadoKilos(meta: number, entregado: number, dia: number, hora: string, ayer = 0, ayerFecha: string | null = null): EstadoKilosMs | null {
     const cortes = entregasDelDia(dia)
     const pasadas = cortes.filter(c => c.hora <= hora).length
     if (!pasadas || !(meta > 0)) return null
     const parte = cortes[pasadas - 1].parte
-    const esperado = Math.round(meta * parte)
+    const esperado = Math.round(meta * parte + ayer) // lo del día anterior sale completo en la primera entrega
     const caida = Math.round(esperado - entregado)
-    const falta = Math.max(0, meta - entregado)
+    const falta = Math.max(0, meta + ayer - entregado)
     const siguientes = cortes.slice(pasadas).map((c, i) => ({
         numero: pasadas + i + 1, hora: c.hora,
         kilos: Math.round(falta * (c.parte - cortes[pasadas + i - 1].parte) / (1 - parte))
     }))
-    return { numero: pasadas, total: cortes.length, esperado, entregado, caida, alerta: caida > LIMITE_CAIDA_KG, meta, siguientes }
+    return { numero: pasadas, total: cortes.length, esperado, entregado, caida, alerta: caida > LIMITE_CAIDA_KG, meta, ayer: Math.round(ayer), ayerFecha, siguientes }
 }
 
 /** Fecha, día y hora de Colombia, sin depender del reloj configurado en el equipo */
@@ -50,8 +54,12 @@ export function ahoraColombia(d = new Date()) {
 export async function leerEstadoKilosMs(): Promise<EstadoKilosMs | null> {
     const { fecha, dia, hora } = ahoraColombia()
     if (!entregasDelDia(dia).some(c => c.hora <= hora)) return null
-    const [dotacion, entregado] = await Promise.all([cargarDotacionMs(fecha), cargarEntregadoMs(supabase, fecha)])
-    return estadoKilos(dotacion.metaKilos || 0, entregado.kilos, dia, hora)
+    const [dotacion, entregado, anterior] = await Promise.all([
+        cargarDotacionMs(fecha), cargarEntregadoMs(supabase, fecha),
+        cargarInformeAnteriorMs(supabase, fecha).catch(() => null) // si no se puede leer, la alerta sigue sin descontar
+    ])
+    const ayer = anterior?.datos?.manual ? totalEmpaque(anterior.datos.manual, 'hoy').kilos : 0
+    return estadoKilos(dotacion.metaKilos || 0, entregado.kilos, dia, hora, ayer, ayer > 0 ? anterior!.fecha : null)
 }
 
 // Piezas de órdenes abiertas que están más cerca de entregarse: de ahí salen los kilos para recuperar la caída
