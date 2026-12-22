@@ -21,12 +21,12 @@ export async function registrarProductividadDesdeInformeQz(fecha: string, m: Man
     const base = (reg.dia || ult)?.detalle as Record<string, unknown> | undefined
     const tiempo = aNum(m.tiempo) ?? TIEMPO_LABORADO_QZ, meta = aNum(m.meta) ?? META_QZ_INICIAL, mo = aNum(m.moTeorica) ?? MO_TEORICA_QZ
     const ausentes = m.ausentismos.filter(x => x.nombre.trim()).length
-    const qz = aNum(m.qzAcabado) ?? 0, rtm = aNum(m.rtmAcabado) ?? 0
+    const qz = aNum(m.qzAcabado) ?? 0, rtm = 0 // en QZ ya no se hace RTM
     const dia = {
         fecha, planta: 'RTM', tiempo_min: tiempo, mo_teorica: mo, mo_real: Math.max(0, mo - ausentes), obj_piezas: meta, obj_prod: params.objetivo_productividad,
         detalle: {
             tcp_min: base?.tcp_min ?? 50, obj_tmp: base?.obj_tmp ?? 20, obj_fppm: base?.obj_fppm ?? 2, ausentismo: ausentes,
-            rtm_inyeccion: aNum(m.rtmInyeccion) ?? 0, rtm_acabado: rtm, quarzstone_perforadas: aNum(m.qzPerforadas) ?? 0, quarzstone_acabado: qz,
+            rtm_inyeccion: 0, rtm_acabado: rtm, quarzstone_perforadas: aNum(m.qzPerforadas) ?? 0, quarzstone_acabado: qz,
             acabado_por_hora: tiempo ? (qz + rtm) / (tiempo / 60) : null,
         },
     } as unknown as DiaPlanta

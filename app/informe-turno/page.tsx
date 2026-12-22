@@ -19,7 +19,7 @@ const PLANTAS: { id: PlantaInforme; label: string; nombre: string; activa: boole
     { id: 'MS', label: 'MS', nombre: 'Mármol Sintético', activa: true },
     { id: 'CALMS', label: 'Calidad MS', nombre: 'Reporte de calidad MS hora a hora', activa: true },
     { id: 'FV', label: 'FV', nombre: 'Fibra de Vidrio', activa: true },
-    { id: 'QZ', label: 'QZ', nombre: 'Quarzstone y RTM', activa: true },
+    { id: 'QZ', label: 'QZ', nombre: 'Quarzstone', activa: true },
     { id: 'MBL', label: 'MBL', nombre: 'Muebles', activa: false },
     { id: 'CEFI', label: 'CEFI', nombre: 'CEFI', activa: false }
 ];

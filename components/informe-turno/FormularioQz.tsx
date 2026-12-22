@@ -18,7 +18,7 @@ type ListaParos = 'parosReales' | 'reflejados';
 const clave = (c: string) => c.trim().toLowerCase().replace(/\s+/g, ' ');
 const mensajeDe = (e: unknown, defecto: string) => (e as { message?: string })?.message || defecto;
 
-// Informe de Turno → QZ (Quarzstone y RTM). Al guardar también queda en Productividad como RTM / Quarzstone.
+// Informe de Turno → QZ (Quarzstone; ya no se hace RTM). Al guardar también queda en Productividad como RTM / Quarzstone.
 export default function FormularioQz() {
     const [fecha, setFecha] = useState(hoyBogota());
     const [informes, setInformes] = useState<InformeQzGuardado[]>([]);
@@ -99,7 +99,7 @@ export default function FormularioQz() {
     const validar = (): ResultadoGuardar | null => {
         if (cargando) return { ok: false, texto: 'Se están leyendo los datos. Intente de nuevo en unos segundos.' };
         if (!(Number(aNum(m.meta)) > 0) || !(Number(aNum(m.tiempo)) > 0)) return { ok: false, texto: 'Escriba la meta de piezas y el tiempo laborado.' };
-        if (total == null) return { ok: false, texto: 'Falta el acabado de Quarzstone o RTM. Si no hubo piezas, escriba 0.' };
+        if (total == null) return { ok: false, texto: 'Falta el acabado de Quarzstone. Si no hubo piezas, escriba 0.' };
         if (repetidos) return { ok: false, texto: 'Hay paros repetidos con la misma descripción. Sume los minutos en una sola fila y quite la repetida.' };
         if (excedido) return { ok: false, texto: `Los paros reflejados suman ${reflejado} min y el tiempo a reflejar es ${reflejar} min. Ajuste los minutos.` };
         return null;
@@ -179,7 +179,7 @@ export default function FormularioQz() {
             <section className={`lg:col-span-7 bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border ${existente ? 'border-amber-400 ring-4 ring-amber-100' : 'border-[#e2ded5]'} space-y-5`}>
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
                     <div>
-                        <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">QZ · Quarzstone y RTM</span>
+                        <span className="text-xs font-black uppercase bg-[#324354]/10 text-[#324354] px-2.5 py-1 rounded-md">QZ · Quarzstone</span>
                         <h2 className="text-lg font-black text-[#324354] mt-1.5">Informe final de turno</h2>
                         <p className="text-xs text-slate-500 capitalize">{fechaLarga(fecha)}</p>
                     </div>
@@ -221,15 +221,9 @@ export default function FormularioQz() {
                         {numero('tiempo', 'Tiempo laborado (min)')}
                         {numero('moTeorica', 'Personas')}
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="rounded-xl border border-slate-200 p-3">
-                            <span className="block text-[11px] font-black uppercase text-slate-600 mb-2">Quarzstone</span>
-                            <div className="grid grid-cols-2 gap-2">{numero('qzPerforadas', 'Perforadas')}{numero('qzAcabado', 'Acabado')}</div>
-                        </div>
-                        <div className="rounded-xl border border-slate-200 p-3">
-                            <span className="block text-[11px] font-black uppercase text-slate-600 mb-2">RTM</span>
-                            <div className="grid grid-cols-2 gap-2">{numero('rtmInyeccion', 'Inyección')}{numero('rtmAcabado', 'Acabado')}</div>
-                        </div>
+                    <div className="rounded-xl border border-slate-200 p-3">
+                        <span className="block text-[11px] font-black uppercase text-slate-600 mb-2">Quarzstone</span>
+                        <div className="grid grid-cols-2 gap-2">{numero('qzPerforadas', 'Perforadas')}{numero('qzAcabado', 'Acabado')}</div>
                     </div>
                     <div className="grid grid-cols-2 gap-2 mt-3">
                         <Dato t="Total acabado / meta" v={`${total ?? '—'} / ${meta ?? '—'}`} />
