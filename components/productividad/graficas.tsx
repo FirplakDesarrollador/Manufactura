@@ -1,6 +1,8 @@
 'use client'
 
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Maximize2, Minimize2, X } from 'lucide-react'
 import {
     ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Cell, LabelList, ReferenceLine, LineChart, Line, ComposedChart, Legend
 } from 'recharts'
@@ -20,13 +22,43 @@ const EJE = { fontSize: 11, fill: SAGE }
 const tooltipCaja = 'bg-white border border-slate-200 rounded-xl shadow-md p-2.5 text-[11px] min-w-[150px]'
 
 export function Recuadro({ titulo, children, alto = 300, derecha }: { titulo: string; children: React.ReactNode; alto?: number; derecha?: React.ReactNode }) {
+    const [full, setFull] = useState(false)
+    useEffect(() => {
+        if (!full) return
+        const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setFull(false) }
+        document.addEventListener('keydown', esc)
+        return () => document.removeEventListener('keydown', esc)
+    }, [full])
+    const botonFull = (
+        <button type="button" onClick={() => setFull(f => !f)} title={full ? 'Salir de pantalla completa' : 'Ampliar a pantalla completa'}
+            aria-label={full ? 'Salir de pantalla completa' : 'Ampliar a pantalla completa'}
+            className="shrink-0 p-1 rounded-md text-slate-400 hover:text-[#324354] hover:bg-slate-100">
+            {full ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </button>
+    )
     return (
         <div className="bg-white rounded-xl p-3 shadow-xs border border-slate-200 min-w-0">
             <div className="flex items-center justify-between gap-2 mb-1">
-                <h3 className="text-xs sm:text-sm font-black text-[#324354]">{titulo}</h3>
-                {derecha}
+                <h3 className="text-xs sm:text-sm font-black text-[#324354] min-w-0 truncate">{titulo}</h3>
+                <div className="flex items-center gap-1 shrink-0">{derecha}{botonFull}</div>
             </div>
             <div style={{ height: alto }}>{children}</div>
+            {full && createPortal(
+                <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5" onMouseDown={e => { if (e.target === e.currentTarget) setFull(false) }}>
+                    <div className="bg-white rounded-2xl border-2 border-[#324354] shadow-2xl w-full max-w-[1600px] h-[94vh] flex flex-col p-3 sm:p-4">
+                        <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
+                            <h3 className="text-base sm:text-lg font-black text-[#324354] min-w-0 truncate">{titulo}</h3>
+                            <div className="flex items-center gap-2 shrink-0">
+                                {derecha}
+                                <button type="button" onClick={() => setFull(false)} title="Cerrar (Esc)" aria-label="Cerrar"
+                                    className="p-1.5 rounded-md text-slate-500 hover:text-[#324354] hover:bg-slate-100 border border-slate-300">
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                        <div className="flex-1 min-h-0">{children}</div>
+                    </div>
+                </div>, document.body)}
         </div>
     )
 }

@@ -10,6 +10,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { supabaseTalentoHumano } from '@/lib/supabase_talento_humano';
 import FiltroPbi from '@/components/calidad/FiltroPbi';
+import BuscadorPersona from '@/components/sistema-produccion/BuscadorPersona';
 import {
     HistoricoSP, META_SP, PLANTAS_SP, cargarPlantasSP, codigoPlantaSP,
     aliasPersonaSP, colorSemaforo, hoyIso, nombreHerramienta, nombrePlanta, promedio, semanaDe
@@ -423,7 +424,10 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         const usuarios = new Map<number, { nombre: string; correo: string | null }>(crudo.usuarios.map((u: any) => [u.id, { nombre: u.nombre, correo: u.correo }]));
         const plantas = new Map<number, string>(crudo.plantas.map((x: any) => [x.id, x.nombre]));
         const ej: Ejecucion[] = [];
-        crudo.hh.forEach((x: any) => ej.push({ herr: 'AF', fecha: fechaLocal(x.fecha), quien: x.realizado_por || x.creado_por || nombreDeCorreo(x.creado_por_email), email: nombreDeCorreo(x.creado_por_email), planta: x.planta }));
+        // La columna real es "Realizado por" (con espacio), quien EJECUTÓ la observación: ese es el que se mide, no quien
+        // la creó. Antes se leía x.realizado_por (no existe) → caía a creado_por y dejaba sin medir a supervisores que
+        // registran bajo otra cuenta (ej. María Isabel). Fallback a creado_por/correo cuando "Realizado por" está vacío.
+        crudo.hh.forEach((x: any) => ej.push({ herr: 'AF', fecha: fechaLocal(x.fecha), quien: x['Realizado por'] || x.realizado_por || x.creado_por || nombreDeCorreo(x.creado_por_email), email: nombreDeCorreo(x.creado_por_email), planta: x.planta }));
         crudo.opt.forEach((x: any) => ej.push({ herr: 'OPT', fecha: fechaLocal(x.Create_at), quien: nombreDeCorreo(x['Created By']) || nombreDeCorreo(x.Created), email: nombreDeCorreo(x.Created), planta: x.Planta }));
         crudo.opts.forEach((x: any) => ej.push({ herr: 'OPTS', fecha: fechaLocal(x.created_at), quien: nombreDeCorreo(x.user_email), planta: x.planta }));
         // Bitácora: un día por supervisor con al menos una actividad completada
@@ -764,6 +768,8 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
         // Ocultas en las reglas actuales: no salen en la gráfica ni en el resumen por persona
         return [...m.values()].filter(p => !oculta(p.nombre));
     }, [historico, cuposApp, rrcApp, oculta]);
+    // Opciones del filtro "Persona" del encabezado: todas las personas medidas, ordenadas por nombre
+    const opcionesPersona = useMemo(() => personas.map(p => p.nombre).sort((a, b) => a.localeCompare(b)), [personas]);
     const porPersona = useMemo(() => {
         // Con filtro de planta, una persona solo aparece si esa planta es su planta OFICIAL (un supervisor de Calidad no
         // sale bajo MS/FV aunque ejecute allí: los de calidad se miden solo como Calidad)
@@ -1178,6 +1184,8 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                         <FiltroPbi compacto titulo="Mes" seleccion={meses.map(String)} opciones={MESES.map((m, i) => ({ value: String(i + 1), label: m }))} onChange={cambiarMeses} onBorrar={() => cambiarMeses([])} puedeBorrar={meses.length > 0} />
                         <FiltroPbi compacto titulo="Semana" seleccion={semanasSel} opciones={opcionesSemana} onChange={cambiarSemanas} onBorrar={() => cambiarSemanas([])} puedeBorrar={semanasSel.length > 0} />
                         <FiltroPbi compacto titulo="Día" seleccion={diasSel} opciones={opcionesDia} onChange={cambiarDias} onBorrar={() => cambiarDias([])} puedeBorrar={diasSel.length > 0} />
+                        {/* Persona: buscador de una sola persona (escribir para autocompletar); equivale a hacer clic en su barra */}
+                        <BuscadorPersona value={selPersona} opciones={opcionesPersona} onChange={setSelPersona} />
                     </div>
                 </div>
 
