@@ -1259,14 +1259,14 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                         </div>
                     </div>
                     <div className="lg:col-span-5 bg-white rounded-xl p-2.5 shadow-xs border border-slate-200">
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <div className="flex flex-nowrap items-center justify-between gap-2 mb-1.5">
                             <h3 className="min-w-0 truncate text-xs sm:text-sm font-black text-slate-800">Cumplimiento por Persona</h3>
-                            <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-[10px] shrink-0">
+                            <select value={rol} onChange={e => setRol(e.target.value as Rol | 'todos')}
+                                className="shrink-0 h-6 rounded-md border border-slate-300 bg-white px-1.5 text-[10px] font-bold text-[#324354] outline-none focus:ring-2 focus:ring-[#324354]/20 cursor-pointer">
                                 {([['todos', 'Todos'], ['Jefe', 'Jefes'], ['Supervisor', 'Supervisores'], ['Especialista', 'Especialistas'], ['Líder', 'Líderes']] as const).map(([r, t]) => (
-                                    <button key={r} onClick={() => setRol(r)}
-                                        className={`px-1.5 py-0.5 rounded-md font-bold transition-all ${rol === r ? 'bg-[#324354] text-white shadow-xs' : 'text-slate-600 hover:text-black'}`}>{t}</button>
+                                    <option key={r} value={r}>{t}</option>
                                 ))}
-                            </div>
+                            </select>
                         </div>
                         <div className="h-[var(--sp-h)] w-full overflow-y-auto overflow-x-hidden [scrollbar-gutter:stable]">
                             {loading ? cargador : !porPersona.length ? vacio('Sin datos por persona.') : (
