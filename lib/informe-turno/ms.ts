@@ -113,7 +113,7 @@ export const TIPOS_EMPAQUE = [
     { hoy: 'empPequenas', ayer: 'antPequenas', nombre: 'Piezas pequeñas', kg: 10 },
     { hoy: 'empMesones', ayer: 'antMesones', nombre: 'Mesones', kg: 25 },
     { hoy: 'empMesasBarras', ayer: 'antMesasBarras', nombre: 'Mesas-barras', kg: 20 },
-    { hoy: 'empOtrasGrandes', ayer: 'antOtrasGrandes', nombre: 'Otras grandes', kg: 20 }   // suman en piezas y kilos, pero no cuentan como mesones
+    { hoy: 'empOtrasGrandes', ayer: 'antOtrasGrandes', nombre: 'Otras grandes', kg: 25 }   // suman en piezas y kilos, pero no cuentan como mesones
 ] as const;
 
 export interface TotalEmpaque { piezas: number; kilos: number; vacio: boolean }
