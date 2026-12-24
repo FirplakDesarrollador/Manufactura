@@ -1,7 +1,7 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, BarChart3, ClipboardEdit, Download, Factory, ListOrdered, Loader2, Search, TrendingUp } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, BarChart3, ClipboardEdit, Download, Factory, ListOrdered, Loader2, Maximize2, Minimize2, Search, TrendingUp } from 'lucide-react'
 import FiltroPbi, { semanaIso } from '@/components/calidad/FiltroPbi'
 import {
     FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PARAMETROS_INICIALES, PLANTAS_PROD, indicadoresFirplak, prodPlanta, promedio,
@@ -63,6 +63,19 @@ export default function ProductividadView() {
     const [periodo, setPeriodo] = useState<Periodo>({ anios: [anioActual], meses: [], semanas: [], dias: [] })
     const [plantasSel, setPlantasSel] = useState<string[]>([])
 
+    // Pantalla completa (para presentar en TV/junta): agranda el recuadro a toda la pantalla
+    const seccionRef = useRef<HTMLElement>(null)
+    const [pantallaCompleta, setPantallaCompleta] = useState(false)
+    useEffect(() => {
+        const onChange = () => setPantallaCompleta(document.fullscreenElement === seccionRef.current)
+        document.addEventListener('fullscreenchange', onChange)
+        return () => document.removeEventListener('fullscreenchange', onChange)
+    }, [])
+    const alternarPantallaCompleta = () => {
+        if (document.fullscreenElement) { document.exitFullscreen?.(); return }
+        seccionRef.current?.requestFullscreen?.().catch(() => {})
+    }
+
     useEffect(() => {
         let vivo = true
         setCargando(true)
@@ -110,20 +123,29 @@ export default function ProductividadView() {
     )
 
     return (
-        <section className="bg-white rounded-2xl p-3.5 sm:p-4 shadow-sm border border-[#e2ded5] space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100">
-                <div className="min-w-0">
+        <section ref={seccionRef} className={`relative bg-white shadow-sm border border-[#e2ded5] space-y-3 ${pantallaCompleta ? 'rounded-none p-4 overflow-y-auto' : 'rounded-2xl p-3.5 sm:p-4'}`}>
+            <div className="pb-3 border-b border-slate-100 space-y-2">
+                {/* Fila 1: título a la izquierda; filtros y pantalla completa arriba a la derecha */}
+                <div className="flex flex-wrap items-start justify-between gap-3">
                     <h2 className="text-base sm:text-lg font-black text-[#324354]">Productividad de las plantas</h2>
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                        {PESTANAS.map(t => (
-                            <button key={t.id} onClick={() => setPestana(t.id)}
-                                className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap ${pestana === t.id ? 'bg-[#324354] text-white shadow-md' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
-                                {t.icono}{t.label}
-                            </button>
-                        ))}
+                    <div className="flex items-start gap-2 ml-auto">
+                        {pestana !== 'registro' && filtros}
+                        <button type="button" onClick={alternarPantallaCompleta}
+                            className="p-1.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg shadow-2xs shrink-0"
+                            title={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa (para presentar en TV o reunión)'}>
+                            {pantallaCompleta ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                        </button>
                     </div>
                 </div>
-                {pestana !== 'registro' && filtros}
+                {/* Fila 2: pestañas debajo del título */}
+                <div className="flex flex-wrap gap-1.5">
+                    {PESTANAS.map(t => (
+                        <button key={t.id} onClick={() => setPestana(t.id)}
+                            className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap ${pestana === t.id ? 'bg-[#324354] text-white shadow-md' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
+                            {t.icono}{t.label}
+                        </button>
+                    ))}
+                </div>
             </div>
 
             {error && (
