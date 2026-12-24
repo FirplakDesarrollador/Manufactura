@@ -226,8 +226,11 @@ const INICIO_KG_TABLERO_MS = '2026-01-01'
 const prodTablero = (d: DiaPlanta, p: ParametrosProd) =>
     (d.planta === 'MS' && d.fecha >= INICIO_KG_TABLERO_MS && d.pct_prod_kg != null ? d.pct_prod_kg : prodPlanta(d, p))
 
-export default function TableroPlanta({ params, periodo, variosAnios, version }: { params: ParametrosProd; periodo: PeriodoPlanta; variosAnios: boolean; version: number }) {
-    const [planta, setPlanta] = useState<PlantaProd>('MS')
+export default function TableroPlanta({ params, periodo, variosAnios, version, planta: plantaProp, onPlanta }: { params: ParametrosProd; periodo: PeriodoPlanta; variosAnios: boolean; version: number; planta?: PlantaProd; onPlanta?: (p: PlantaProd) => void }) {
+    // La planta puede venir controlada desde el filtro "Por planta" del encabezado; si no, se maneja aquí con las pastillas
+    const [plantaInterna, setPlantaInterna] = useState<PlantaProd>('MS')
+    const planta = plantaProp ?? plantaInterna
+    const setPlanta = (p: PlantaProd) => (onPlanta ?? setPlantaInterna)(p)
     const [dias, setDias] = useState<DiaPlanta[] | null>(null)
     const [paros, setParos] = useState<Paro[] | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -332,8 +335,9 @@ export default function TableroPlanta({ params, periodo, variosAnios, version }:
             {/* Encabezado fijo al bajar: planta, lo que se está viendo e indicadores (debajo del banner y las pestañas) */}
             <div className="sticky top-[88px] z-20 bg-white -mx-1 px-1 pt-1 pb-2 border-b border-slate-100 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Pastillas de planta: solo cuando NO está controlada por el filtro "Por planta" del encabezado */}
                 <div className="flex flex-wrap gap-1">
-                    {PLANTAS_PROD.map(p => (
+                    {!onPlanta && PLANTAS_PROD.map(p => (
                         <button key={p} onClick={() => { setPlanta(p); setModoSel(null) }} title={NOMBRE_PLANTA_PROD[p]}
                             className={`h-7 px-2.5 rounded-lg text-[11px] font-black ${planta === p ? 'bg-[#324354] text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}>{p} <span className="font-semibold hidden md:inline">· {NOMBRE_PLANTA_PROD[p]}</span></button>
                     ))}

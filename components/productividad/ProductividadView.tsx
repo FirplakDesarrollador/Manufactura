@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, BarChart3, ClipboardEdit, Download, Factory, ListOrdered, Loader2, Maximize2, Minimize2, Search, TrendingUp } from 'lucide-react'
+import { AlertTriangle, BarChart3, Download, ListOrdered, Loader2, Maximize2, Minimize2, Search } from 'lucide-react'
 import FiltroPbi, { semanaIso } from '@/components/calidad/FiltroPbi'
 import {
     FAMILIAS, NOMBRE_FAMILIA, NOMBRE_PLANTA_PROD, PARAMETROS_INICIALES, PLANTAS_PROD, indicadoresFirplak, prodPlanta, promedio,
@@ -17,13 +17,13 @@ import TableroPlanta from './TableroPlanta'
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 type Pestana = 'general' | 'paros' | 'detalle' | 'planta' | 'registro'
+// Pestañas en botón (General y Por planta están unificadas en un desplegable aparte)
 const PESTANAS: { id: Pestana; label: string; icono: React.ReactNode }[] = [
-    { id: 'general', label: 'General FIRPLAK', icono: <TrendingUp size={14} /> },
     { id: 'paros', label: 'Paros y pérdidas', icono: <BarChart3 size={14} /> },
     { id: 'detalle', label: 'Detalle de paros', icono: <ListOrdered size={14} /> },
-    { id: 'planta', label: 'Por planta', icono: <Factory size={14} /> },
-    { id: 'registro', label: 'Registrar día', icono: <ClipboardEdit size={14} /> },
 ]
+// Orden de las plantas en el desplegable de vista (como lo pidió el usuario)
+const ORDEN_VISTA_PLANTA: PlantaProd[] = ['MS', 'FV', 'RTM', 'MBL', 'CEFI']
 
 const hoy = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bogota' }).format(new Date())
 const etiquetaMes = (k: string, variosAnios: boolean) => `${MESES[Number(k.slice(5, 7)) - 1].slice(0, 3)}${variosAnios ? ` ${k.slice(2, 4)}` : ''}`
@@ -61,7 +61,10 @@ export default function ProductividadView() {
 
     const anioActual = Number(hoy().slice(0, 4))
     const [periodo, setPeriodo] = useState<Periodo>({ anios: [anioActual], meses: [], semanas: [], dias: [] })
-    const [plantasSel, setPlantasSel] = useState<string[]>([])
+    // Ya no hay filtro de planta aparte: la vista por planta se elige en el desplegable unificado. General/Paros/Detalle muestran todas.
+    const plantasSel: string[] = []
+    // Planta del tablero "Por planta" (ahora es un filtro desplegable, ya no una pestaña)
+    const [plantaPlanta, setPlantaPlanta] = useState<PlantaProd>('MS')
 
     // Pantalla completa (para presentar en TV/junta): agranda el recuadro a toda la pantalla
     const seccionRef = useRef<HTMLElement>(null)
@@ -111,10 +114,7 @@ export default function ProductividadView() {
     })
 
     const filtros = (
-        <div className="flex flex-wrap items-start gap-2 justify-end">
-            {pestana !== 'planta' && pestana !== 'registro' && (
-                <FiltroPbi compacto titulo="Planta" seleccion={plantasSel} opciones={PLANTAS_PROD.map(p => ({ value: p, label: `${p} · ${NOMBRE_PLANTA_PROD[p]}` }))} onChange={setPlantasSel} onBorrar={() => setPlantasSel([])} puedeBorrar={plantasSel.length > 0} />
-            )}
+        <div className="flex flex-nowrap items-center gap-2 justify-end">
             <FiltroPbi compacto titulo="Año" seleccion={periodo.anios.map(String)} opciones={aniosDisp.map(a => ({ value: String(a), label: String(a) }))} onChange={v => set('anios', v.map(Number))} onBorrar={() => set('anios', [])} puedeBorrar={periodo.anios.length > 0} />
             <FiltroPbi compacto titulo="Mes" seleccion={periodo.meses.map(String)} opciones={MESES.map((m, i) => ({ value: String(i + 1), label: m }))} onChange={v => set('meses', v.map(Number))} onBorrar={() => set('meses', [])} puedeBorrar={periodo.meses.length > 0} />
             <FiltroPbi compacto titulo="Semana" seleccion={periodo.semanas} opciones={opcSemana} onChange={v => set('semanas', v)} onBorrar={() => set('semanas', [])} puedeBorrar={periodo.semanas.length > 0} />
@@ -124,27 +124,33 @@ export default function ProductividadView() {
 
     return (
         <section ref={seccionRef} className={`relative bg-white shadow-sm border border-[#e2ded5] space-y-3 ${pantallaCompleta ? 'rounded-none p-4 overflow-y-auto' : 'rounded-2xl p-3.5 sm:p-4'}`}>
-            <div className="pb-3 border-b border-slate-100 space-y-2">
-                {/* Fila 1: título a la izquierda; filtros y pantalla completa arriba a la derecha */}
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                    <h2 className="text-base sm:text-lg font-black text-[#324354]">Productividad de las plantas</h2>
-                    <div className="flex items-start gap-2 ml-auto">
-                        {pestana !== 'registro' && filtros}
-                        <button type="button" onClick={alternarPantallaCompleta}
-                            className="p-1.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg shadow-2xs shrink-0"
-                            title={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa (para presentar en TV o reunión)'}>
-                            {pantallaCompleta ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-                        </button>
-                    </div>
-                </div>
-                {/* Fila 2: pestañas debajo del título */}
-                <div className="flex flex-wrap gap-1.5">
+            {/* Todo en un solo renglón: título, vista (General/planta), pestañas, filtros de periodo y pantalla completa.
+                flex-nowrap + overflow-x-auto: en pantallas angostas se desplaza en horizontal en vez de bajar a otra fila. */}
+            <div className="flex flex-nowrap items-center gap-x-3 gap-y-2 pb-3 border-b border-slate-100 overflow-x-auto scrollbar-hide">
+                <h2 className="text-base sm:text-lg font-black text-[#324354] whitespace-nowrap shrink-0">Productividad de las plantas</h2>
+                <div className="flex items-center gap-1.5 shrink-0">
+                    {/* Vista principal unificada en un solo desplegable: General FIRPLAK o una planta. Muestra siempre la activa */}
+                    <select value={pestana === 'planta' ? plantaPlanta : 'general'}
+                        onChange={e => { const v = e.target.value; if (v === 'general') { setPestana('general') } else { setPlantaPlanta(v as PlantaProd); setPestana('planta') } }}
+                        title="Elegir la vista: General FIRPLAK o una planta"
+                        className={`h-7 px-2.5 rounded-lg font-bold text-[11px] sm:text-xs cursor-pointer outline-none border-0 ${pestana === 'general' || pestana === 'planta' ? 'bg-[#324354] text-white shadow-md' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
+                        <option value="general">General FIRPLAK</option>
+                        {ORDEN_VISTA_PLANTA.map(p => <option key={p} value={p}>{p} · {NOMBRE_PLANTA_PROD[p]}</option>)}
+                    </select>
                     {PESTANAS.map(t => (
                         <button key={t.id} onClick={() => setPestana(t.id)}
                             className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap ${pestana === t.id ? 'bg-[#324354] text-white shadow-md' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
                             {t.icono}{t.label}
                         </button>
                     ))}
+                </div>
+                <div className="flex items-center gap-2 ml-auto shrink-0">
+                    {pestana !== 'registro' && filtros}
+                    <button type="button" onClick={alternarPantallaCompleta}
+                        className="p-1.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg shadow-2xs shrink-0"
+                        title={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa (para presentar en TV o reunión)'}>
+                        {pantallaCompleta ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+                    </button>
                 </div>
             </div>
 
@@ -161,7 +167,7 @@ export default function ProductividadView() {
             ) : pestana === 'detalle' ? (
                 paros ? <DetalleParos paros={paros} periodo={periodo} plantas={plantasSel} /> : <div className="py-20 flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>
             ) : pestana === 'planta' ? (
-                <TableroPlanta params={params} periodo={periodo} variosAnios={variosAnios} version={version} />
+                <TableroPlanta params={params} periodo={periodo} variosAnios={variosAnios} version={version} planta={plantaPlanta} onPlanta={setPlantaPlanta} />
             ) : (
                 <RegistroProduccionDia params={params} onGuardado={() => { setVersion(v => v + 1); setParos(null) }} />
             )}
