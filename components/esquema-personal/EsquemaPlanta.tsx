@@ -12,7 +12,7 @@ import PegarWhatsappModal from './PegarWhatsappModal';
 import EditarEstructuraModal, { type ValoresEstructura } from './EditarEstructuraModal';
 import { descargarEsquemaExcel } from './descargarExcel';
 import { type Vigencia, fechaVigencia, fijarVigencia, hoyEsquema, mananaEsquema } from '@/lib/esquema-vigencia';
-import { dotacionDeEsquema, FACTOR_KG_MS, JORNADA_MS_SEMANA, OBJ_PHH_MS } from '@/lib/informe-turno/dotacionMs';
+import { dotacionDeEsquema, FACTOR_KG_MS, JORNADA_MS_SEMANA, jornadaMs, OBJ_PHH_MS } from '@/lib/informe-turno/dotacionMs';
 import { metaPiezasFv, PZ_PERSONA_FV } from '@/lib/informe-turno/dotacionFv';
 import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
 import {
@@ -293,7 +293,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     // FV: meta de piezas del día = personas del esquema (Real, sin supervisor) × 1,4
     const esFv = planta.codigo.trim().toUpperCase() === 'FV';
     const metaFv = esFv && resumen ? metaPiezasFv(resumen.real) : null;
-    const metaHoy = esqHoyCuenta && realHoy != null ? (metaMs ? dotacionDeEsquema(esqHoyCuenta, JORNADA_MS_SEMANA, metaMs.objPhh).meta : esFv ? metaPiezasFv(realHoy) : null) : null;
+    const metaHoy = esqHoyCuenta && realHoy != null ? (metaMs ? dotacionDeEsquema(esqHoyCuenta, jornadaMs(new Date().toLocaleDateString('en-CA')), metaMs.objPhh).meta : esFv ? metaPiezasFv(realHoy) : null) : null;
     const metaEsquema = metaMs?.meta ?? metaFv;
     const hoyDistinto = realHoy != null && resumen != null && (realHoy !== resumen.real || metaHoy !== metaEsquema);
     const q = sinTildes(buscar.trim());
