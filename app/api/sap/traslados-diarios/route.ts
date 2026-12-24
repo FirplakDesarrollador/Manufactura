@@ -28,7 +28,9 @@ export async function GET(request: Request) {
         let url: string | null = `${baseUrl}/StockTransfers?$filter=${encodeURIComponent(filtro)}&$select=DocEntry,DocNum,DocDate,FromWarehouse,ToWarehouse,Comments,DocumentStatus,StockTransferLines&$orderby=DocEntry desc`;
         const docs: any[] = [];
         for (let pag = 0; url && pag < 40; pag++) {
-            const r = await fetchSAP(url, { method: 'GET', headers: { Prefer: 'odata.maxpagesize=100' } as any });
+            // Si el cliente canceló (cambió de planta/fecha), no seguir ocupando la sesión de SAP con una consulta que ya no se usará
+            if (request.signal.aborted) return NextResponse.json({ error: 'Consulta cancelada' }, { status: 499 });
+            const r = await fetchSAP(url, { method: 'GET', headers: { Prefer: 'odata.maxpagesize=500' } as any });
             if (!r.ok) return NextResponse.json({ error: `SAP respondió ${r.status} al consultar los traslados` }, { status: 502 });
             const d = await r.json();
             for (const x of d.value || []) {

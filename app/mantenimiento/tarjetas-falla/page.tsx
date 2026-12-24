@@ -45,6 +45,7 @@ import MachineSearchAutocomplete from '@/components/mantenimiento/MachineSearchA
 import { getNextConsecutiveCode } from '@/lib/consecutivos';
 import { obtenerCodigoPlanta } from '@/lib/nomenclaturaPlantas';
 import * as XLSX from 'xlsx';
+import FiltroColumnaExcel, { type Orden } from '@/components/ui/FiltroColumnaExcel';
 
 type TpmColor = 'roja' | 'azul' | 'amarilla' | 'verde';
 type TarjetaSortField = 'evidencia' | 'codigo' | 'tipo_tarjeta' | 'maquina' | 'planta' | 'fecha_apertura' | 'descripcion_que' | 'detectada_por' | 'prioridad' | 'estado' | 'accion_inmediata' | 'plazo' | 'tecnico_asignado';
@@ -135,6 +136,17 @@ export default function TarjetasAnomaliasPage() {
   // Sorting state
   const [sortField, setSortField] = useState<TarjetaSortField>('fecha_apertura');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
+  // Filtros por columna estilo Excel (encabezados): { columna: [valores marcados] }
+  const [filtros, setFiltros] = useState<Record<string, string[]>>({});
+
+  // Guarda el caché local SIN las fotos base64 (pesan demasiado para localStorage) y tolera cuota excedida.
+  const cacheTarjetasLigero = (list: TarjetaTpm[]) => {
+    if (typeof window === 'undefined') return;
+    try {
+      const liviano = list.map(t => ({ ...t, fotos: (t.fotos && t.fotos.length) ? [] : t.fotos }));
+      localStorage.setItem('firplak_tarjetas_tpm_records', JSON.stringify(liviano));
+    } catch { /* cuota excedida: se ignora, los datos ya están en estado */ }
+  };
 
   const handleSort = (field: TarjetaSortField) => {
     if (sortField === field) {
@@ -497,7 +509,7 @@ export default function TarjetasAnomaliasPage() {
               detectada_por: d.detectada_por || d.responsable || d.reportado_por || 'Operador',
               descripcion_que: d.descripcion_que || d.descripcion_anomalia || d.sintoma || d.falla || 'Anomalía detectada',
               sintoma: d.descripcion_que || d.descripcion_anomalia || d.sintoma || d.falla || 'Anomalía detectada',
-              prioridad: (d.prioridad as any) || 'Alta',
+              prioridad: (d.prioridad === 'A' ? 'Alta' : d.prioridad === 'B' ? 'Media' : d.prioridad === 'C' ? 'Baja' : (d.prioridad as any)) || 'Alta',
               accion_inmediata: d.accion_inmediata || d.accion_correctiva || d.observacion || d.observaciones || '',
               accion_tomada: d.accion_inmediata || d.accion_correctiva || d.observacion || d.observaciones || '',
               estado,
@@ -617,7 +629,11 @@ export default function TarjetasAnomaliasPage() {
 
       setTarjetas(combined);
       if (typeof window !== 'undefined') {
-        localStorage.setItem('firplak_tarjetas_tpm_records', JSON.stringify(combined));
+        // Caché ligero: sin las fotos base64 (pesan demasiado para localStorage); las fotos se recargan de la BD.
+        try {
+          const liviano = combined.map(t => ({ ...t, fotos: (t.fotos && t.fotos.length) ? [] : t.fotos }));
+          localStorage.setItem('firplak_tarjetas_tpm_records', JSON.stringify(liviano));
+        } catch { /* cuota excedida: se ignora, los datos ya están en pantalla */ }
       }
     } catch (err) {
       console.warn('Error fetching tarjetas:', err);
@@ -820,13 +836,7 @@ export default function TarjetasAnomaliasPage() {
 
       setTarjetas(prev => {
         const next = [newRecord, ...prev.filter(p => p.codigo !== newCode)];
-        if (typeof window !== 'undefined') {
-          try {
-            localStorage.setItem('firplak_tarjetas_tpm_records', JSON.stringify(next));
-          } catch (e) {
-            console.warn('LocalStorage save warning:', e);
-          }
-        }
+        cacheTarjetasLigero(next);
         return next;
       });
 
@@ -1004,9 +1014,7 @@ export default function TarjetasAnomaliasPage() {
       // 3. Update local state and localStorage
       setTarjetas(prev => {
         const next = prev.map(t => t.id === updated.id ? updated : t);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('firplak_tarjetas_tpm_records', JSON.stringify(next));
-        }
+        cacheTarjetasLigero(next);
         return next;
       });
       setSelectedTarjetaDetail(null);
@@ -1021,9 +1029,7 @@ export default function TarjetasAnomaliasPage() {
   const handleUpdateStatus = async (id: number | string, newStatus: 'abierta' | 'en_proceso' | 'cerrada') => {
     setTarjetas(prev => {
       const next = prev.map(t => (t.id === id ? { ...t, estado: newStatus } : t));
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('firplak_tarjetas_tpm_records', JSON.stringify(next));
-      }
+      cacheTarjetasLigero(next);
       return next;
     });
 
@@ -1047,8 +1053,42 @@ export default function TarjetasAnomaliasPage() {
   };
 
   // Filtered and Sorted Tarjetas
+  // Valor mostrado de cada columna filtrable (debe coincidir con lo que ve el usuario)
+  const estadoLabelTarjeta = (e: string) => e === 'cerrada' ? 'Cerrada / Resuelta' : e === 'en_proceso' ? 'En Proceso' : 'Abierta';
+  const fechaCortaTarjeta = (t: TarjetaTpm) => {
+    const f = String(t.fecha_apertura || '').trim();
+    const iso = f.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+    const dmy = f.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    if (dmy) return `${dmy[1].padStart(2, '0')}/${dmy[2].padStart(2, '0')}/${dmy[3].length === 2 ? '20' + dmy[3] : dmy[3]}`;
+    return f.slice(0, 10) || '—';
+  };
+  const valorColTarjeta = (t: TarjetaTpm, col: string): string => {
+    switch (col) {
+      case 'codigo': return t.codigo || '—';
+      case 'maquina': return t.maquina || 'Equipo General';
+      case 'planta': return t.planta || 'Sin área';
+      case 'descripcion_que': return t.descripcion_que || '—';
+      case 'prioridad': return t.prioridad || '—';
+      case 'fecha_apertura': return fechaCortaTarjeta(t);
+      case 'tecnico_asignado': return t.tecnico_asignado || 'Sin asignar';
+      case 'estado': return estadoLabelTarjeta(t.estado);
+      case 'detectada_por': return t.detectada_por || 'Sin asignar';
+      default: return '';
+    }
+  };
+  const pasaFiltroCol = (t: TarjetaTpm, col: string) => {
+    const sel = filtros[col];
+    if (!sel || !sel.length) return true;
+    return sel.includes(valorColTarjeta(t, col));
+  };
+  // Puente entre el ordenamiento del encabezado Excel y el sortField/sortAsc existente
+  const ordenActual: Orden = sortField ? { col: sortField, dir: sortAsc ? 'asc' : 'desc' } : null;
+  const setOrden = (o: Orden) => { if (o) { setSortField(o.col as TarjetaSortField); setSortAsc(o.dir === 'asc'); } };
+
   const filteredTarjetas = useMemo(() => {
     const list = tarjetas.filter(item => {
+      if (!Object.keys(filtros).every(col => pasaFiltroCol(item, col))) return false;
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
         const matches =
@@ -1109,7 +1149,33 @@ export default function TarjetasAnomaliasPage() {
       const comp = String(valA).localeCompare(String(valB), 'es', { numeric: true, sensitivity: 'base' });
       return sortAsc ? comp : -comp;
     });
-  }, [tarjetas, searchTerm, filterColor, filterEstado, filterPrioridad, filterPlanta, sortField, sortAsc]);
+  }, [tarjetas, searchTerm, filterColor, filterEstado, filterPrioridad, filterPlanta, sortField, sortAsc, filtros]);
+
+  // Valores posibles de cada columna (con conteo), según búsqueda y filtros de las OTRAS columnas (como Excel)
+  const columnasFiltrables = ['codigo', 'maquina', 'planta', 'descripcion_que', 'prioridad', 'fecha_apertura', 'tecnico_asignado', 'estado', 'detectada_por'];
+  const valoresCol = (col: string): { valor: string; n: number }[] => {
+    const m = new Map<string, number>();
+    tarjetas.forEach(t => {
+      if (searchTerm.trim()) {
+        const q = searchTerm.toLowerCase();
+        const match = t.codigo.toLowerCase().includes(q) || t.maquina.toLowerCase().includes(q) || t.planta.toLowerCase().includes(q) ||
+          t.detectada_por.toLowerCase().includes(q) || t.descripcion_que.toLowerCase().includes(q) ||
+          (t.fecha_apertura && t.fecha_apertura.toLowerCase().includes(q)) || (t.accion_inmediata && t.accion_inmediata.toLowerCase().includes(q));
+        if (!match) return;
+      }
+      if (filterColor !== 'todos' && t.tipo_tarjeta !== filterColor) return;
+      if (filterEstado !== 'todos' && t.estado !== filterEstado) return;
+      if (filterPrioridad !== 'todas' && t.prioridad !== filterPrioridad) return;
+      if (filterPlanta !== 'todas' && t.planta !== filterPlanta) return;
+      for (const c of Object.keys(filtros)) if (c !== col && !pasaFiltroCol(t, c)) return;
+      const v = valorColTarjeta(t, col);
+      m.set(v, (m.get(v) || 0) + 1);
+    });
+    const arr = [...m.entries()].map(([valor, n]) => ({ valor, n }));
+    if (col === 'fecha_apertura') arr.sort((a, b) => a.valor.split('/').reverse().join().localeCompare(b.valor.split('/').reverse().join()));
+    else arr.sort((a, b) => a.valor.localeCompare(b.valor, 'es', { numeric: true }));
+    return arr;
+  };
 
   // KPI Metrics Calculation
   const stats = useMemo(() => {
@@ -1136,14 +1202,18 @@ export default function TarjetasAnomaliasPage() {
         '#': idx + 1,
         'Código': t.codigo,
         'Tipo / Color TPM': t.tipo_tarjeta === 'roja' ? 'Roja (Mantenimiento)' : t.tipo_tarjeta === 'azul' ? 'Azul (Autónomo)' : t.tipo_tarjeta === 'amarilla' ? 'Amarilla (Seguridad/5S)' : 'Verde (Mejora Kaizen)',
+        'Origen': t.origen || 'Tarjeta TPM',
         'Máquinas y Equipos': t.maquina,
         'Planta': t.planta,
         'Reportado Por (Empleado)': t.detectada_por,
         'Anomalía / Falla Detectada': t.descripcion_que,
         'Prioridad': t.prioridad,
-        'Acción Inmediata': t.accion_inmediata || 'Sin registrar',
-        'Estado': t.estado === 'cerrada' ? 'Cerrada / Resuelta' : t.estado === 'en_proceso' ? 'En Proceso' : 'Abierta',
-        'Fecha Reporte': t.fecha_apertura
+        'Técnico Asignado': t.tecnico_asignado || 'Sin asignar',
+        'Acción / Solución': t.accion_inmediata || 'Sin registrar',
+        'Estado': estadoLabelTarjeta(t.estado),
+        'Fecha Reporte': fechaCortaTarjeta(t),
+        'Fecha Cierre': t.fecha_cierre || '',
+        '¿Tiene foto?': (t.fotos && t.fotos.length > 0) ? `Sí (${t.fotos.length})` : 'No'
       }));
 
       const ws = XLSX.utils.json_to_sheet(dataToExport);
@@ -1704,73 +1774,60 @@ export default function TarjetasAnomaliasPage() {
               </div>
             )}
 
+        {/* Barra superior: conteo + descargar Excel */}
+        <div className="flex items-center justify-between gap-2 flex-wrap mb-2 mt-1">
+          <span className="text-[11px] font-bold text-[#7B8E90] uppercase tracking-wider">
+            {filteredTarjetas.length} tarjeta{filteredTarjetas.length === 1 ? '' : 's'}
+            {Object.values(filtros).some(s => s && s.length) ? ' (filtradas)' : ''}
+          </span>
+          <button
+            type="button"
+            onClick={handleExportExcel}
+            title="Descargar la tabla completa en Excel"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#1D6F42] hover:bg-[#15572f] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+          >
+            <Download className="w-4 h-4" />
+            <span>Descargar Excel</span>
+          </button>
+        </div>
+
         {/* Tarjetas Table - Copied from Correctivo layout, TPM Origin Only */}
         <div className="bg-white rounded-3xl border border-[#e2ded5] shadow-xs overflow-hidden w-full">
           <div className="w-full overflow-x-auto scrollbar-none">
             <table className="w-full text-left text-xs border-collapse min-w-full md:min-w-[960px] table-auto">
               <thead className="bg-[#324354] text-white sticky top-0 z-20 shadow-xs">
                 <tr>
-                  <th className="py-3 px-2 font-bold text-center w-[54px] min-w-[54px]">Foto</th>
-                  <th 
-                    onClick={() => handleSort('codigo')}
-                    className="py-3 px-2 font-bold text-center w-[110px] min-w-[100px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por código"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Código</span>
-                      {renderSortIcon('codigo')}
-                    </div>
+                  <th className="py-2 px-2 font-bold text-center w-[54px] min-w-[54px]">Foto</th>
+                  <th className="py-2 px-1 w-[110px] min-w-[100px]">
+                    <FiltroColumnaExcel col="codigo" titulo="Código" valores={valoresCol('codigo')}
+                      seleccion={filtros.codigo || []} onSeleccion={v => setFiltros(f => ({ ...f, codigo: v }))}
+                      orden={ordenActual} onOrden={setOrden} alinear="center" tema="oscuro" compacto />
                   </th>
-                  <th 
-                    onClick={() => handleSort('maquina')}
-                    className="py-3 px-3 font-bold w-[180px] min-w-[150px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por máquina"
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Máquinas / Equipos</span>
-                      {renderSortIcon('maquina')}
-                    </div>
+                  <th className="py-2 px-1 w-[180px] min-w-[150px]">
+                    <FiltroColumnaExcel col="maquina" titulo="Máquinas / Equipos" valores={valoresCol('maquina')}
+                      seleccion={filtros.maquina || []} onSeleccion={v => setFiltros(f => ({ ...f, maquina: v }))}
+                      orden={ordenActual} onOrden={setOrden} tema="oscuro" compacto />
                   </th>
-                  <th 
-                    onClick={() => handleSort('planta')}
-                    className="py-3 px-2 font-bold text-center w-[75px] min-w-[65px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por planta"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Planta</span>
-                      {renderSortIcon('planta')}
-                    </div>
+                  <th className="py-2 px-1 w-[75px] min-w-[65px]">
+                    <FiltroColumnaExcel col="planta" titulo="Planta" valores={valoresCol('planta')}
+                      seleccion={filtros.planta || []} onSeleccion={v => setFiltros(f => ({ ...f, planta: v }))}
+                      orden={ordenActual} onOrden={setOrden} alinear="center" tema="oscuro" compacto />
                   </th>
-                  <th className="py-3 px-2 font-bold text-center w-[85px] min-w-[75px]">Origen</th>
-                  <th 
-                    onClick={() => handleSort('descripcion_que')}
-                    className="py-3 px-3 font-bold min-w-[220px] max-w-[320px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por síntoma / falla"
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Síntoma / Falla</span>
-                      {renderSortIcon('descripcion_que')}
-                    </div>
+                  <th className="py-2 px-2 font-bold text-center w-[85px] min-w-[75px]">Origen</th>
+                  <th className="py-2 px-1 min-w-[220px] max-w-[320px]">
+                    <FiltroColumnaExcel col="descripcion_que" titulo="Síntoma / Falla" valores={valoresCol('descripcion_que')}
+                      seleccion={filtros.descripcion_que || []} onSeleccion={v => setFiltros(f => ({ ...f, descripcion_que: v }))}
+                      orden={ordenActual} onOrden={setOrden} tema="oscuro" compacto />
                   </th>
-                  <th 
-                    onClick={() => handleSort('prioridad')}
-                    className="py-3 px-2 font-bold text-center w-[75px] min-w-[70px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por prioridad"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Prioridad</span>
-                      {renderSortIcon('prioridad')}
-                    </div>
+                  <th className="py-2 px-1 w-[75px] min-w-[70px]">
+                    <FiltroColumnaExcel col="prioridad" titulo="Prioridad" valores={valoresCol('prioridad')}
+                      seleccion={filtros.prioridad || []} onSeleccion={v => setFiltros(f => ({ ...f, prioridad: v }))}
+                      orden={ordenActual} onOrden={setOrden} alinear="center" tema="oscuro" compacto />
                   </th>
-                  <th
-                    onClick={() => handleSort('fecha_apertura')}
-                    className="py-3 px-2 font-bold text-center w-[100px] min-w-[90px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por fecha de reporte"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Fecha reporte</span>
-                      {renderSortIcon('fecha_apertura')}
-                    </div>
+                  <th className="py-2 px-1 w-[100px] min-w-[90px]">
+                    <FiltroColumnaExcel col="fecha_apertura" titulo="Fecha reporte" valores={valoresCol('fecha_apertura')}
+                      seleccion={filtros.fecha_apertura || []} onSeleccion={v => setFiltros(f => ({ ...f, fecha_apertura: v }))}
+                      orden={ordenActual} onOrden={setOrden} alinear="center" tema="oscuro" compacto />
                   </th>
                   <th
                     onClick={() => handleSort('plazo')}
@@ -1782,36 +1839,21 @@ export default function TarjetasAnomaliasPage() {
                       {renderSortIcon('plazo')}
                     </div>
                   </th>
-                  <th 
-                    onClick={() => handleSort('tecnico_asignado')}
-                    className="py-3 px-3 font-bold min-w-[170px] max-w-[240px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por técnico asignado"
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Técnico Asignado</span>
-                      {renderSortIcon('tecnico_asignado')}
-                    </div>
+                  <th className="py-2 px-1 min-w-[170px] max-w-[240px]">
+                    <FiltroColumnaExcel col="tecnico_asignado" titulo="Técnico Asignado" valores={valoresCol('tecnico_asignado')}
+                      seleccion={filtros.tecnico_asignado || []} onSeleccion={v => setFiltros(f => ({ ...f, tecnico_asignado: v }))}
+                      orden={ordenActual} onOrden={setOrden} tema="oscuro" compacto />
                   </th>
-                  <th 
-                    onClick={() => handleSort('estado')}
-                    className="py-3 px-2 font-bold text-center w-[110px] min-w-[100px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por estado"
-                  >
-                    <div className="flex items-center justify-center gap-1">
-                      <span>Estado</span>
-                      {renderSortIcon('estado')}
-                    </div>
+                  <th className="py-2 px-1 w-[110px] min-w-[100px]">
+                    <FiltroColumnaExcel col="estado" titulo="Estado" valores={valoresCol('estado')}
+                      seleccion={filtros.estado || []} onSeleccion={v => setFiltros(f => ({ ...f, estado: v }))}
+                      orden={ordenActual} onOrden={setOrden} alinear="center" tema="oscuro" compacto />
                   </th>
                   <th className="py-3 px-3 font-bold min-w-[150px] max-w-[240px]">Acción / Solución</th>
-                  <th
-                    onClick={() => handleSort('detectada_por')}
-                    className="py-3 px-3 font-bold min-w-[150px] max-w-[200px] cursor-pointer hover:bg-[#253341] select-none transition-colors"
-                    title="Ordenar por quien reportó"
-                  >
-                    <div className="flex items-center gap-1">
-                      <span>Reportado por</span>
-                      {renderSortIcon('detectada_por')}
-                    </div>
+                  <th className="py-2 px-1 min-w-[150px] max-w-[200px]">
+                    <FiltroColumnaExcel col="detectada_por" titulo="Reportado por" valores={valoresCol('detectada_por')}
+                      seleccion={filtros.detectada_por || []} onSeleccion={v => setFiltros(f => ({ ...f, detectada_por: v }))}
+                      orden={ordenActual} onOrden={setOrden} tema="oscuro" compacto />
                   </th>
                 </tr>
               </thead>
