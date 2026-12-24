@@ -3,6 +3,8 @@ import { metaConversion, totalesProceso, aNumero } from '@/lib/informe-turno/fv'
 import type { DiaPlanta, Paro } from './calculo'
 import { crearClasificador } from './clasificarParo'
 import { cargarParametros, catalogoParos, diaRegistrado, guardarDia, ultimoDia } from './datos'
+import { esJornadaCortaMs } from '@/lib/informe-turno/dotacionMs'
+import { TIEMPO_JORNADA_CORTA_FV } from '@/lib/informe-turno/dotacionFv'
 
 // Informe de Turno FV → Productividad (prod_dia_planta y prod_paros), como antes se llenaban BD_FV y BD_PAROS del Excel.
 // BD_FV: T. LABORADO (508 min), mano de obra teórica y OBJ TMP / OBJ FPPM se toman del día ya registrado o del último día de FV;
@@ -33,7 +35,8 @@ export async function registrarProductividadDesdeInformeFv(fecha: string, m: Man
         nivel_servicio: aNumero(m.nivelServicio) == null ? null : aNumero(m.nivelServicio)! / 100,
         nivel_servicio_herrajes: aNumero(m.nivelServicioHerrajes) == null ? null : aNumero(m.nivelServicioHerrajes)! / 100,
     }
-    const tiempo = Number(base?.tiempo_min) > 0 ? Number(base!.tiempo_min) : TIEMPO_LABORADO_FV
+    // Jornada corta (p. ej. 24/12/2026, hasta las 13:20): 400 min; los demás días, el tiempo del día registrado o del último
+    const tiempo = esJornadaCortaMs(fecha) ? TIEMPO_JORNADA_CORTA_FV : reg.dia && Number(reg.dia.tiempo_min) > 0 && !esJornadaCortaMs(reg.dia.fecha) ? Number(reg.dia.tiempo_min) : Number(ult?.tiempo_min) > 0 && !esJornadaCortaMs(ult!.fecha) ? Number(ult!.tiempo_min) : TIEMPO_LABORADO_FV
     detalle.pintura_por_hora = pin.conversion / (tiempo / 60)
     detalle.acabado_por_hora = aca.conversion / (tiempo / 60)
 
