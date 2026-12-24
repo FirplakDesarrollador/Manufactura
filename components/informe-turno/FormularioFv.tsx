@@ -13,7 +13,7 @@ import {
     manualVacioFv, metaConversion, metaConversionPorDefecto, totalesProceso,
     TIEMPO_LABORADO_FV, TOLERANCIA_REFLEJADOS_FV_MIN, tiempoAReportarFv
 } from '@/lib/informe-turno/fv';
-import { cargarDotacionFv } from '@/lib/informe-turno/dotacionFv';
+import { cargarDotacionFv, minutosLaboradosFv } from '@/lib/informe-turno/dotacionFv';
 import InputNumero from '@/components/ui/InputNumero'
 import { registrarProductividadDesdeInformeFv } from '@/lib/productividad/desdeInformeFv'
 
@@ -155,7 +155,7 @@ export default function FormularioFv() {
     // Tiempo a reflejar (Ajuste de tiempo de BD_FV) con la conversión de acabado del día
     const totAcabado = totalesProceso(m.acabado);
     const objPiezas = metaConversion(mFinal);
-    const tiempoReflejar = totAcabado.vacio ? null : tiempoAReportarFv(objPiezas, totAcabado.conversion);
+    const tiempoReflejar = totAcabado.vacio ? null : tiempoAReportarFv(objPiezas, totAcabado.conversion, minutosLaboradosFv(fecha));
     const pctProductividad = totAcabado.vacio || objPiezas <= 0 ? null : Math.round((totAcabado.conversion / objPiezas) * 1000) / 10;
     const sumaReflejados = m.reflejados.reduce((s, p) => s + (aNumero(p.minutos) ?? 0), 0);
     const limiteReflejados = tiempoReflejar == null ? null : tiempoReflejar + TOLERANCIA_REFLEJADOS_FV_MIN;
@@ -352,7 +352,7 @@ export default function FormularioFv() {
                     ) : (
                         <p className="text-[11px] text-slate-600 mb-2">
                             {cargandoDotacion ? 'Leyendo el Esquema de Personal…'
-                                : m.dotacion ? <>Esquema de Personal: <b>{m.dotacion.personas} personas</b> × {m.dotacion.pzPersona.toLocaleString('es-CO')} = <b>{m.dotacion.meta} pz</b>{objPiezas !== m.dotacion.meta && <span className="font-bold text-amber-700"> · meta escrita a mano: {objPiezas}</span>}</>
+                                : m.dotacion ? <>Esquema de Personal: <b>{m.dotacion.personas} personas</b> × {m.dotacion.pzPersona.toLocaleString('es-CO')}{m.dotacion.minutos != null && m.dotacion.minutos !== TIEMPO_LABORADO_FV && <> × {m.dotacion.minutos}/{TIEMPO_LABORADO_FV} min (jornada corta)</>} = <b>{m.dotacion.meta} pz</b>{objPiezas !== m.dotacion.meta && <span className="font-bold text-amber-700"> · meta escrita a mano: {objPiezas}</span>}</>
                                     : 'Meta guardada con el informe. Use el botón de actualizar para traerla del Esquema de Personal.'}
                         </p>
                     )}
@@ -423,7 +423,7 @@ export default function FormularioFv() {
                         <p className="text-[11px] text-slate-600">
                             {totAcabado.vacio
                                 ? 'Escriba las sencillas, hidros y multis de acabado (sección 2) para calcular el tiempo a reflejar.'
-                                : `(${objPiezas} meta de conversión − ${totAcabado.conversion} conversión de acabado) × (${TIEMPO_LABORADO_FV} min ÷ ${objPiezas}) = ${tiempoReflejar ?? '-'} min`}
+                                : `(${objPiezas} meta de conversión − ${totAcabado.conversion} conversión de acabado) × (${minutosLaboradosFv(fecha)} min ÷ ${objPiezas}) = ${tiempoReflejar ?? '-'} min`}
                         </p>
                         {tiempoReflejar != null && (
                             tiempoReflejar === 0 ? (
