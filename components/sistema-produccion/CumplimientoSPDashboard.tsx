@@ -1135,7 +1135,13 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     };
 
     return (
-        <section ref={seccionRef} className={`bg-white shadow-sm border border-[#e2ded5] ${pantallaCompleta ? 'rounded-none p-4 overflow-y-auto' : 'rounded-2xl p-3.5 sm:p-4'}`}>
+        <section ref={seccionRef} className={`relative bg-white shadow-sm border border-[#e2ded5] ${pantallaCompleta ? 'rounded-none p-4 overflow-y-auto' : 'rounded-2xl p-3.5 sm:p-4'}`}>
+            {/* Pantalla completa: solo el ícono, fijo en la esquina superior derecha del recuadro */}
+            <button type="button" onClick={alternarPantallaCompleta}
+                className="absolute top-3 right-3 z-20 p-1.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg shadow-2xs"
+                title={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa (para presentar en TV o reunión)'}>
+                {pantallaCompleta ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
             {/* Alto de cada gráfica: con alto fijo, lo que queda después del encabezado, las tarjetas y los títulos, repartido en 2 filas.
                 En pantalla completa se ignora el alto fijo y se usa toda la pantalla, para que las gráficas se vean grandes en el TV. */}
             <div className="space-y-2" style={{ ['--sp-h' as string]: pantallaCompleta ? 'max(260px, calc((100dvh - 300px) / 2))' : altoPx ? `${Math.max(120, Math.floor((altoPx - 214) / 2))}px` : 'max(220px, calc((100dvh - 346px) / 2))' } as React.CSSProperties}>
@@ -1153,11 +1159,6 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
                             className="px-2 py-0.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap disabled:opacity-40 disabled:cursor-default"
                             title="Quita lo elegido en las gráficas y los filtros Planta, Mes, Semana y Día (el año vuelve al año en curso)">
                             <Eraser className="w-3.5 h-3.5" /> Borrar filtros
-                        </button>
-                        <button type="button" onClick={alternarPantallaCompleta}
-                            className="px-2 py-0.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
-                            title={pantallaCompleta ? 'Salir de pantalla completa' : 'Ver en pantalla completa (para presentar en TV o reunión)'}>
-                            {pantallaCompleta ? <><Minimize2 className="w-3.5 h-3.5" /> Salir</> : <><Maximize2 className="w-3.5 h-3.5" /> Pantalla completa</>}
                         </button>
                         <button type="button" onClick={() => setEjeAjustado(v => !v)}
                             className="px-2 py-0.5 bg-white border border-[#e2ded5] hover:bg-[#F6F3EE] text-[#324354] rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
