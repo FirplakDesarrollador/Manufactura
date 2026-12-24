@@ -16,7 +16,7 @@ const num = (n: number) => Number(n || 0).toLocaleString('es-CO', { maximumFract
 const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const fechaLarga = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString('es-CO', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })
 
-export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl' | 'cefi'; revisiones: RevisionOf[] }) {
+export default function TrasladosDiarios({ planta, revisiones, selectorPlanta }: { planta: 'ms' | 'fv' | 'rtm' | 'mbl' | 'cefi'; revisiones: RevisionOf[]; selectorPlanta?: React.ReactNode }) {
     const hoy = isoLocal(new Date())
     const [desde, setDesde] = useState(() => { const d = new Date(); d.setDate(d.getDate() - 6); return isoLocal(d) })
     const [hasta, setHasta] = useState(hoy)
@@ -104,6 +104,12 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
             {/* Controles */}
             <div className="px-2 sm:px-4 py-2 bg-white border-b border-slate-200 shadow-sm">
                 <div className="max-w-7xl mx-auto flex flex-wrap items-end gap-2 sm:gap-3">
+                    {selectorPlanta && (
+                        <div>
+                            <label className="text-[10px] font-black text-[#324354] uppercase mb-1 block">Planta</label>
+                            {selectorPlanta}
+                        </div>
+                    )}
                     <div className="basis-full md:basis-0 flex-1 min-w-0 md:min-w-[260px]">
                         <label className="text-[10px] font-black text-[#324354] uppercase mb-1 block">Búsqueda</label>
                         <div className="relative">
@@ -139,6 +145,13 @@ export default function TrasladosDiarios({ planta, revisiones }: { planta: 'mbl'
                         title="Consultar los traslados en SAP">
                         <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} /> <span className="hidden sm:inline">Consultar</span>
                     </button>
+                    {/* Bodega de la planta que se está consultando (ej. CEFI → MP-12) */}
+                    {bodega && (
+                        <span className="h-8 px-3 flex items-center gap-1.5 rounded-lg bg-[#324354] text-white text-[11px] font-black uppercase tracking-wider"
+                            title="Bodega de la planta que se está consultando en SAP">
+                            <ArrowRightLeft size={14} /> Bodega {bodega}
+                        </span>
+                    )}
                 </div>
             </div>
 

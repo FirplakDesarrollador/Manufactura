@@ -58,8 +58,9 @@ export default function TrasladosFibraModule({ planta = 'fv' }: { planta?: 'fv' 
     const [abiertas, setAbiertas] = useState<Set<string>>(new Set())
     const [detalleOf, setDetalleOf] = useState<string | null>(null)
     const [verConsumibles, setVerConsumibles] = useState(false)
-    // Muebles / CEFI: pestañas "Traslados vs orden" (revisión por OF) y "Traslados diarios" (por fecha, desde SAP)
-    const [vista, setVista] = useState<'orden' | 'diarios'>('orden')
+    // Muebles / CEFI: pestañas "Traslados diarios" (por fecha, desde SAP) y "Traslados vs orden" (revisión por OF).
+    // Por defecto abre en "Traslados diarios" (solo aplica a Muebles/CEFI; las demás plantas solo tienen la vista por OF).
+    const [vista, setVista] = useState<'orden' | 'diarios'>(esMuebles ? 'diarios' : 'orden')
 
     const cargar = useCallback(async () => {
         const { data, error: e } = await supabase.from(tablaTraslados).select('*')
@@ -112,7 +113,7 @@ export default function TrasladosFibraModule({ planta = 'fv' }: { planta?: 'fv' 
             {/* Pestañas (Muebles / CEFI) */}
             {esMuebles && (
                 <div className="px-2 sm:px-4 h-10 bg-white border-b border-[#e2ded5] flex items-center justify-center gap-2 shrink-0">
-                    {([['orden', 'Traslados vs orden', ArrowRightLeft], ['diarios', 'Traslados diarios', CalendarDays]] as const).map(([id, label, Icono]) => (
+                    {([['diarios', 'Traslados diarios', CalendarDays], ['orden', 'Traslados vs orden', ArrowRightLeft]] as const).map(([id, label, Icono]) => (
                         <button key={id} onClick={() => setVista(id)}
                             className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold text-[11px] sm:text-xs whitespace-nowrap shrink-0 ${vista === id ? 'bg-[#324354] text-white shadow-md' : 'bg-slate-100 hover:bg-slate-200 text-slate-700'}`}>
                             <Icono size={14} /> {label}

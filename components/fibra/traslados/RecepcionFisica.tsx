@@ -8,11 +8,11 @@
 import React, { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import LiveCameraModal from '@/components/mantenimiento/LiveCameraModal'
-import { Camera, CheckCircle2, ImagePlus, Loader2, PackageX, TriangleAlert, X, ZoomIn } from 'lucide-react'
+import { ArrowRightLeft, Camera, CheckCircle2, ExternalLink, ImagePlus, Loader2, PackageX, TriangleAlert, X, ZoomIn } from 'lucide-react'
 import InputNumero from '@/components/ui/InputNumero'
 
 export type EstadoRecibo = 'recibido' | 'diferencias' | 'no_llego'
-export type Diferencia = { item: string; descripcion: string; enviada: number; recibida: number; unidad: string }
+export type Diferencia = { item: string; descripcion: string; enviada: number; recibida: number; unidad: string; novedad?: string | null }
 export type ReciboFisico = {
     doc_num: number; planta: string; estado: EstadoRecibo; recibido_por: string; recibido_email: string | null
     recibido_at: string; foto: string | null; comentario: string | null; diferencias: Diferencia[] | null
@@ -73,6 +73,8 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
         const p = previo?.diferencias?.find(d => d.item === l.item)
         return p ? p.recibida : previo?.estado === 'no_llego' ? 0 : l.cantidad
     }))
+    // Novedad por artículo (obligatoria cuando no se recibe la cantidad completa)
+    const [novedades, setNovedades] = useState<string[]>(() => lineas.map(l => previo?.diferencias?.find(d => d.item === l.item)?.novedad || ''))
     const [foto, setFoto] = useState<string | null>(previo?.foto || null)
     const [comentario, setComentario] = useState(previo?.comentario || '')
     const [camara, setCamara] = useState(false)
@@ -99,15 +101,18 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
         return () => window.removeEventListener('keydown', k)
     }, [camara, zoom, guardando, onClose])
 
-    const difs = lineas.map((l, i) => ({ item: l.item, descripcion: l.descripcion, enviada: l.cantidad, recibida: Number(recibidas[i]) || 0, unidad: l.unidad }))
+    const difs = lineas.map((l, i) => ({ item: l.item, descripcion: l.descripcion, enviada: l.cantidad, recibida: Number(recibidas[i]) || 0, unidad: l.unidad, novedad: (novedades[i] || '').trim() || null }))
     const conDif = difs.filter(d => Math.abs(d.recibida - d.enviada) > 1e-9)
+    // Lo que no llegó (recibida < enviada): hay que montar una solicitud de traslado al almacén para la devolución en SAP
+    const faltantes = difs.filter(d => d.recibida < d.enviada - 1e-9)
     const nada = difs.every(d => d.recibida <= 0)
     const estado: EstadoRecibo = nada ? 'no_llego' : conDif.length ? 'diferencias' : 'recibido'
+    const faltaNovedad = conDif.filter(d => !d.novedad).length
 
     const guardar = async () => {
         setError(null)
-        if (estado !== 'no_llego' && !foto) { setError('Adjunte o tome la foto del documento físico firmado.'); return }
-        if (estado !== 'recibido' && !comentario.trim()) { setError('Escriba qué pasó (qué faltó o por qué no llegó).'); return }
+        // La foto es opcional (adjuntarla toma tiempo en planta). Solo la novedad por artículo con diferencia es obligatoria.
+        if (faltaNovedad) { setError('Escriba la novedad de cada artículo que no llegó completo (qué faltó o por qué no llegó).'); return }
         setGuardando(true)
         try {
             const url = foto && foto.startsWith('data:') ? await subirFoto(foto, docNum) : foto
@@ -121,6 +126,22 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
         } catch (e: any) {
             setError(e?.message || String(e))
         } finally { setGuardando(false) }
+    }
+
+    // Prellenar una Solicitud de traslado en SAP para la devolución de lo que no llegó (no la crea: queda lista para revisar y crear).
+    // Devolución: sale de la bodega de la planta (hacia) y regresa al almacén de origen (desde).
+    const generarTraslado = () => {
+        const algoLlego = difs.some(d => d.recibida > 0)
+        const parcial = algoLlego && faltantes.length > 0 // se recibió una materia y otra no (o parcial)
+        const fechaTxt = fecha.split('-').reverse().join('/')
+        const quien = usuario.nombre || usuario.email || 'Usuario'
+        const comentarioDev = `Devolución traslado ${docNum} (${fechaTxt}). Material no recibido físicamente${parcial ? ' (entrega parcial)' : ''}. Solicita: ${quien}.${comentario.trim() ? ' ' + comentario.trim() : ''}`.slice(0, 180)
+        const prefill = {
+            desde: hacia, hacia: desde, comentario: comentarioDev,
+            lineas: faltantes.map(d => ({ codigo: d.item, descripcion: d.descripcion, unidad: d.unidad, cantidad: Number((d.enviada - d.recibida).toFixed(3)) })),
+        }
+        try { sessionStorage.setItem('solicitudTrasladoPrefill', JSON.stringify(prefill)) } catch { /* sin storage: se abre vacía */ }
+        window.location.assign('/consulta-sap?solicitud=1')
     }
 
     return (
@@ -149,17 +170,18 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
                             <p className="text-xs font-black text-[#324354] uppercase">Cantidad recibida por artículo</p>
                             <div className="flex gap-1.5">
                                 <button type="button" onClick={() => setRecibidas(lineas.map(l => l.cantidad))} className="h-7 px-2.5 rounded-lg border border-[#59a96a]/50 bg-[#59a96a]/10 text-[#2f7a40] text-[11px] font-bold flex items-center gap-1"><CheckCircle2 size={13} /> Todo completo</button>
-                                <button type="button" onClick={() => setRecibidas(lineas.map(() => 0))} className="h-7 px-2.5 rounded-lg border border-[#d14747]/50 bg-[#d14747]/10 text-[#9b2c2c] text-[11px] font-bold flex items-center gap-1"><PackageX size={13} /> No llegó nada</button>
+                                <button type="button" onClick={() => setRecibidas(lineas.map(() => 0))} className="h-7 px-2.5 rounded-lg border border-[#d14747]/50 bg-[#d14747]/10 text-[#9b2c2c] text-[11px] font-bold flex items-center gap-1"><PackageX size={13} /> No se recibió</button>
                             </div>
                         </div>
                         <div className="rounded-xl border border-[#e2ded5] overflow-x-auto">
-                            <table className="w-full text-xs min-w-[560px]">
+                            <table className="w-full text-xs min-w-[720px]">
                                 <thead className="bg-[#F6F3EE] text-[#324354]"><tr className="text-[10px] uppercase">
-                                    <th className="px-2 py-1.5 text-left">Artículo</th><th className="px-2 py-1.5 text-right">Enviado (SAP)</th><th className="px-2 py-1.5 text-right w-[130px]">Recibido</th>
+                                    <th className="px-2 py-1.5 text-left">Artículo</th><th className="px-2 py-1.5 text-right">Enviado (SAP)</th><th className="px-2 py-1.5 text-right w-[130px]">Recibido</th><th className="px-2 py-1.5 text-left w-[240px]">Novedad</th>
                                 </tr></thead>
                                 <tbody className="divide-y divide-slate-100">
                                     {lineas.map((l, i) => {
                                         const dif = Math.abs((Number(recibidas[i]) || 0) - l.cantidad) > 1e-9
+                                        const sinNovedad = dif && !(novedades[i] || '').trim()
                                         return (
                                             <tr key={`${l.item}-${i}`} className={dif ? 'bg-[#deb841]/10' : ''}>
                                                 <td className="px-2 py-1.5"><span className="font-mono font-bold text-[#324354]">{l.item}</span><span className="block text-[11px] text-slate-600">{l.descripcion}</span></td>
@@ -167,6 +189,11 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
                                                 <td className="px-2 py-1.5 text-right">
                                                     <InputNumero type="number" min={0} step="any" value={recibidas[i]} onChange={e => setRecibidas(p => p.map((v, j) => (j === i ? Number(e.target.value) : v)))}
                                                         className={`w-24 h-7 px-2 text-right font-mono font-bold rounded-lg border outline-none focus:ring-2 focus:ring-[#7B8E90] ${dif ? 'border-[#deb841] bg-white' : 'border-slate-200 bg-slate-50'}`} />
+                                                </td>
+                                                <td className="px-2 py-1.5">
+                                                    <input type="text" value={novedades[i] || ''} onChange={e => setNovedades(p => p.map((v, j) => (j === i ? e.target.value : v)))}
+                                                        placeholder={dif ? 'Novedad (obligatoria)' : 'Opcional'} title={dif ? 'Escriba qué faltó o por qué no llegó completo' : 'Novedad del artículo (opcional)'}
+                                                        className={`w-full h-7 px-2 text-[11px] font-semibold rounded-lg border outline-none focus:ring-2 focus:ring-[#7B8E90] ${sinNovedad ? 'border-[#d14747] bg-[#d14747]/5' : dif ? 'border-[#deb841] bg-white' : 'border-slate-200 bg-slate-50'}`} />
                                                 </td>
                                             </tr>
                                         )
@@ -176,9 +203,31 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
                         </div>
                     </div>
 
+                    {/* Devolución: lo que no llegó debe volver al almacén con una solicitud de traslado (ajuste en SAP) */}
+                    {faltantes.length > 0 && (
+                        <div className="rounded-xl bg-[#d14747]/8 border border-[#d14747]/40 px-3 py-2.5">
+                            <div className="flex items-start justify-between gap-3">
+                                <p className="text-xs font-black text-[#9b2c2c] flex items-center gap-1.5">
+                                    <TriangleAlert size={15} /> Monte una solicitud de traslado al almacén para la devolución de esta materia prima que no llegó a la planta (para corregir el inventario en SAP).
+                                </p>
+                                <button type="button" onClick={generarTraslado} title="Abre la Solicitud de traslado en SAP ya prellenada con estos artículos, bodegas y comentario (no la crea; usted la revisa y la crea)"
+                                    className="shrink-0 h-8 px-3 rounded-lg bg-[#324354] hover:bg-[#25323f] text-white text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap">
+                                    <ArrowRightLeft size={14} /> Generar traslado <ExternalLink size={12} />
+                                </button>
+                            </div>
+                            <ul className="mt-1.5 space-y-0.5">
+                                {faltantes.map(d => (
+                                    <li key={d.item} className="text-[11px] font-semibold text-[#324354]">
+                                        <span className="font-mono font-bold">{d.item}</span> · {d.descripcion} — devolver <span className="font-black text-[#9b2c2c]">{num(d.enviada - d.recibida)} {d.unidad}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+
                     {/* Foto del documento firmado */}
                     <div>
-                        <p className="text-xs font-black text-[#324354] uppercase mb-1.5">Foto del documento físico firmado {estado === 'no_llego' && <span className="normal-case font-semibold text-slate-400">(opcional si no llegó)</span>}</p>
+                        <p className="text-xs font-black text-[#324354] uppercase mb-1.5">Foto del documento físico firmado <span className="normal-case font-semibold text-slate-400">(opcional)</span></p>
                         <div className="flex flex-wrap items-start gap-3">
                             {foto ? (
                                 <div className="relative w-40 h-28 rounded-lg overflow-hidden border border-[#e2ded5] bg-[#eceeed]">
@@ -201,9 +250,9 @@ export default function RecepcionFisicaModal({ docNum, planta, desde, hacia, fec
                     {/* Comentario y quién recibe */}
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_220px] gap-3">
                         <div>
-                            <p className="text-xs font-black text-[#324354] uppercase mb-1.5">Observaciones {estado !== 'recibido' && <span className="text-[#d14747]">*</span>}</p>
+                            <p className="text-xs font-black text-[#324354] uppercase mb-1.5">Observaciones generales <span className="normal-case font-semibold text-slate-400">(opcional)</span></p>
                             <textarea value={comentario} onChange={e => setComentario(e.target.value)} rows={2}
-                                placeholder={estado === 'no_llego' ? '¿Por qué no llegó? (quién confirmó, a quién se avisó)' : estado === 'diferencias' ? '¿Qué faltó o llegó de más?' : 'Opcional'}
+                                placeholder={estado === 'no_llego' ? 'A quién se avisó, quién confirmó…' : 'Nota general del recibo (la novedad de cada artículo va en la tabla)'}
                                 className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50 outline-none focus:ring-2 focus:ring-[#7B8E90]" />
                         </div>
                         <div>

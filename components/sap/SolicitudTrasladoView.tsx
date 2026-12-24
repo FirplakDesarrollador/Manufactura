@@ -291,6 +291,27 @@ export default function SolicitudTrasladoView() {
     }, [sugAbierta])
     const elegirSugerencia = (a: Articulo) => { setSugAbierta(false); setSugerencias([]); ponerArticulo(a, null) }
 
+    // Prellenado desde el recibo físico (devolución de material no recibido): se guardó en sessionStorage antes de navegar aquí.
+    // No crea nada: deja la solicitud lista con los artículos, las bodegas y el comentario para que la persona la revise y la cree.
+    useEffect(() => {
+        let raw: string | null = null
+        try { raw = sessionStorage.getItem('solicitudTrasladoPrefill') } catch { raw = null }
+        if (!raw) return
+        try { sessionStorage.removeItem('solicitudTrasladoPrefill') } catch { /* noop */ }
+        try {
+            const p = JSON.parse(raw) as { desde?: string; hacia?: string; comentario?: string; lineas?: { codigo: string; descripcion: string; unidad: string; cantidad: number }[] }
+            if (p.desde) setDesde(p.desde)
+            if (p.hacia) setHacia(p.hacia)
+            if (p.comentario) setComentario(p.comentario)
+            if (p.lineas?.length) {
+                const nuevas: Linea[] = p.lineas.map(l => ({ codigo: l.codigo, descripcion: l.descripcion, unidad: l.unidad || '', id: idRef.current++, cantidad: String(l.cantidad), desde: p.desde || '', hacia: p.hacia || '' }))
+                setLineas(nuevas)
+                nuevas.forEach(l => traerStock(l.codigo))
+            }
+        } catch { /* prefill inválido: se ignora */ }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
+
     const editar = (id: number, c: 'cantidad' | 'desde' | 'hacia', v: string) => setLineas(ls => ls.map(l => (l.id === id ? { ...l, [c]: v } : l)))
     const quitar = (id: number) => setLineas(ls => ls.filter(l => l.id !== id))
 
