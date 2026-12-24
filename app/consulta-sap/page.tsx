@@ -12,6 +12,7 @@ import { imprimirOrdenes } from '@/lib/imprimirOrdenes'
 import { Boxes, FileSpreadsheet, Download, RefreshCw, Copy, Check, PackageSearch, Search, Loader2, Printer, Calendar, AlertTriangle, Camera, ArrowLeftRight, ClipboardList, ChevronDown, ChevronUp } from 'lucide-react'
 import LiberacionMueblesView from '@/components/liberacion-muebles/LiberacionMueblesView'
 import SolicitudTrasladoView from '@/components/sap/SolicitudTrasladoView'
+import TrasladosDiariosSap from '@/components/sap/TrasladosDiariosSap'
 import InventariosCiclicosPage from '@/app/inventarios-ciclicos/page'
 import CarruselPestanas from '@/components/ui/CarruselPestanas'
 
@@ -467,7 +468,10 @@ export default function ConsultaSAPPage() {
     const [loading, setLoading] = useState(true)
 
     // SubHeader Tabs: Consulta Ordenes vs Consulta por Producto vs Query - Semáforo vs Query - Ordenes Liberadas vs Query - Entregas Producción vs Liberación Muebles
-    const [subHeaderTab, setSubHeaderTab] = useState<'consulta-ordenes' | 'consulta-producto' | 'query-semaforo' | 'query-ordenes-liberadas' | 'query-entregas-produccion' | 'liberacion-muebles' | 'solicitud-traslados-pedidos' | 'informe-auditoria-stocks'>('consulta-ordenes')
+    const [subHeaderTab, setSubHeaderTab] = useState<'consulta-ordenes' | 'consulta-producto' | 'query-semaforo' | 'query-ordenes-liberadas' | 'query-entregas-produccion' | 'liberacion-muebles' | 'solicitud-traslados-pedidos' | 'traslados-diarios' | 'informe-auditoria-stocks'>(
+        // Al llegar desde el recibo físico con ?solicitud=1, abre directo la Solicitud de traslado (prellenada)
+        typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('solicitud') === '1' ? 'solicitud-traslados-pedidos' : 'consulta-ordenes'
+    )
     // La flecha de la pestaña "Inventarios Cíclicos" oculta/muestra su barra de sub-pestañas
     const [invSubnavAbierta, setInvSubnavAbierta] = useState(true)
 
@@ -1386,7 +1390,20 @@ export default function ConsultaSAPPage() {
                         <span>Solicitud de traslado</span>
                     </button>
 
-                    {/* 8. Informe Auditoría Stocks (Inventarios Cíclicos embebido) */}
+                    {/* 8. Traslados diarios (vista de control de piso, con filtro de planta) */}
+                    <button
+                        onClick={() => setSubHeaderTab('traslados-diarios')}
+                        className={`flex items-center gap-1.5 h-7 px-3 rounded-lg font-bold transition-all text-[11px] sm:text-xs cursor-pointer whitespace-nowrap ${
+                            subHeaderTab === 'traslados-diarios'
+                                ? 'bg-[#324354] text-white shadow-md'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                        }`}
+                    >
+                        <Calendar size={16} />
+                        <span>Traslados diarios</span>
+                    </button>
+
+                    {/* 9. Informe Auditoría Stocks (Inventarios Cíclicos embebido) */}
                     <button
                         onClick={() => {
                             // Si ya está activa, el clic alterna el subnivel; si no, la activa (y lo muestra)
@@ -3118,6 +3135,10 @@ export default function ConsultaSAPPage() {
             ) : subHeaderTab === 'solicitud-traslados-pedidos' ? (
                 <main className="flex-1 max-w-[1700px] w-full mx-auto p-2 md:p-3 font-sans">
                     <SolicitudTrasladoView />
+                </main>
+            ) : subHeaderTab === 'traslados-diarios' ? (
+                <main className="flex-1 w-full mx-auto font-sans min-h-0">
+                    <TrasladosDiariosSap />
                 </main>
             ) : subHeaderTab === 'informe-auditoria-stocks' ? (
                 <main className="flex-1 w-full mx-auto font-sans">

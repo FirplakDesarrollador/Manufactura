@@ -9,7 +9,7 @@ import { sapBaseUrl } from '@/lib/sapTraslados';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-const BODEGAS: Record<string, string> = { mbl: 'MP-04', cefi: 'MP-12' };
+const BODEGAS: Record<string, string> = { ms: 'MP-10', fv: 'MP-03', rtm: 'MP-05', mbl: 'MP-04', cefi: 'MP-12' };
 const ESTADOS: Record<string, string> = { bost_Open: 'Abierto', bost_Close: 'Cerrado' };
 const esFecha = (s: string | null) => !!s && /^\d{4}-\d{2}-\d{2}$/.test(s);
 
