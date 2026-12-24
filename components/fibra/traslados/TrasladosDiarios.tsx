@@ -34,13 +34,17 @@ export default function TrasladosDiarios({ planta, revisiones, selectorPlanta }:
     const [validando, setValidando] = useState<Doc | null>(null)
     const [soloPendientes, setSoloPendientes] = useState(false)
 
-    // Guard contra respuestas viejas: al cambiar de planta, la consulta anterior (más lenta) no debe sobrescribir la nueva
+    // Guard + cancelación: al cambiar de planta/fecha se cancela la consulta anterior (que seguía ocupando SAP y lo bloqueaba)
     const peticionRef = useRef(0)
+    const abortRef = useRef<AbortController | null>(null)
     const consultar = useCallback(async () => {
+        abortRef.current?.abort() // corta la consulta anterior en curso (cliente y, con la señal, también en el servidor)
+        const ctrl = new AbortController()
+        abortRef.current = ctrl
         const id = ++peticionRef.current
         setCargando(true); setError(null)
         try {
-            const r = await fetch(`/api/sap/traslados-diarios?planta=${planta}&desde=${desde}&hasta=${hasta}`, { cache: 'no-store' })
+            const r = await fetch(`/api/sap/traslados-diarios?planta=${planta}&desde=${desde}&hasta=${hasta}`, { cache: 'no-store', signal: ctrl.signal })
             const d = await r.json().catch(() => ({}))
             if (id !== peticionRef.current) return // llegó una respuesta de una planta/fecha anterior: se ignora
             if (!r.ok) throw new Error(d.error || `Error ${r.status}`)
@@ -50,7 +54,7 @@ export default function TrasladosDiarios({ planta, revisiones, selectorPlanta }:
             if (id !== peticionRef.current) return
             setRecibos(rr.recibos); setErrRecibos(rr.error)
         } catch (e) {
-            if (id !== peticionRef.current) return
+            if (ctrl.signal.aborted || id !== peticionRef.current) return // cancelada por una consulta nueva: no es error
             setError(e instanceof Error ? e.message : 'No se pudieron consultar los traslados'); setDocs([])
         } finally { if (id === peticionRef.current) setCargando(false) }
     }, [planta, desde, hasta])
