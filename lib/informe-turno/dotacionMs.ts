@@ -14,7 +14,7 @@ export interface JornadaMs { inicio: string; fin: string; alimentacion: number; 
 export const JORNADA_MS_SEMANA: JornadaMs = { inicio: '06:00', fin: '16:27', alimentacion: 48, noProduccion: 20, minutosTurno: [484, 484, 400] };
 export const JORNADA_MS_SABADO: JornadaMs = { inicio: '06:00', fin: '13:20', alimentacion: 20, noProduccion: 20, minutosTurno: [0, 0, 400] };
 // Días de jornada corta (entre semana): la planta trabaja de 6:00 a 13:20 con toda la gente, 400 min por turno
-// (6:00 a 13:20 − 20 de alimentación − 20 de no producción). La alerta de kilos usa las 2 entregas del sábado.
+// (6:00 a 13:20 − 20 de alimentación − 20 de no producción). La alerta de kilos usa 3 entregas (8:00, 10:30 y 12:30).
 export const JORNADA_MS_CORTA: JornadaMs = { inicio: '06:00', fin: '13:20', alimentacion: 20, noProduccion: 20, minutosTurno: [400, 400, 400] };
 export const DIAS_JORNADA_CORTA_MS = ['2026-12-24'];
 export const esJornadaCortaMs = (fecha: string) => DIAS_JORNADA_CORTA_MS.includes(fecha);

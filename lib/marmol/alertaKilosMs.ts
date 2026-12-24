@@ -12,9 +12,13 @@ export const LIMITE_CAIDA_KG = 300
 export interface CorteEntrega { hora: string; parte: number }
 const SEMANA: CorteEntrega[] = [{ hora: '08:45', parte: 0.31 }, { hora: '11:00', parte: 0.55 }, { hora: '13:10', parte: 0.79 }, { hora: '14:50', parte: 1 }]
 const SABADO: CorteEntrega[] = [{ hora: '08:50', parte: 0.6 }, { hora: '11:25', parte: 1 }]
+// Jornada corta (24/12/2026, hasta las 13:20): 3 entregas, las mismas 3 primeras de entre semana (8:00, 10:30 y 12:30,
+// digitadas hacia las 08:45, 11:00 y 13:10), con su reparto normal (31 %, 55 % y 79 %) llevado a que la tercera sea el 100 %.
+const CORTA: CorteEntrega[] = [{ hora: '08:45', parte: 0.39 }, { hora: '11:00', parte: 0.7 }, { hora: '13:10', parte: 1 }]
+export const DIA_JORNADA_CORTA = 7
 
-/** Entregas del día de la semana (0 = domingo: no hay entregas) */
-export const entregasDelDia = (dia: number): CorteEntrega[] => (dia === 0 ? [] : dia === 6 ? SABADO : SEMANA)
+/** Entregas del día de la semana (0 = domingo: no hay entregas; DIA_JORNADA_CORTA = día de jornada corta) */
+export const entregasDelDia = (dia: number): CorteEntrega[] => (dia === 0 ? [] : dia === DIA_JORNADA_CORTA ? CORTA : dia === 6 ? SABADO : SEMANA)
 
 export interface EstadoKilosMs {
     numero: number        // última entrega que ya debió salir
@@ -53,7 +57,7 @@ export function ahoraColombia(d = new Date()) {
 
 export async function leerEstadoKilosMs(): Promise<EstadoKilosMs | null> {
     const { fecha, dia: hoy, hora } = ahoraColombia()
-    const dia = esJornadaCortaMs(fecha) ? 6 : hoy   // jornada corta: mismas 2 entregas del sábado
+    const dia = esJornadaCortaMs(fecha) ? DIA_JORNADA_CORTA : hoy   // jornada corta: 3 entregas
     if (!entregasDelDia(dia).some(c => c.hora <= hora)) return null
     const [dotacion, entregado, anterior] = await Promise.all([
         cargarDotacionMs(fecha), cargarEntregadoMs(supabase, fecha),
