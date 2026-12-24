@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowDownToLine, ArrowRightLeft, ArrowUpFromLine, ChevronDown, ChevronUp, ClipboardCheck, Clock, Loader2, RefreshCw, Search } from 'lucide-react'
 import RecepcionFisicaModal, { cargarRecibos, ETIQUETA_RECIBO, type ReciboFisico } from './RecepcionFisica'
 
@@ -34,21 +34,28 @@ export default function TrasladosDiarios({ planta, revisiones, selectorPlanta }:
     const [validando, setValidando] = useState<Doc | null>(null)
     const [soloPendientes, setSoloPendientes] = useState(false)
 
+    // Guard contra respuestas viejas: al cambiar de planta, la consulta anterior (más lenta) no debe sobrescribir la nueva
+    const peticionRef = useRef(0)
     const consultar = useCallback(async () => {
+        const id = ++peticionRef.current
         setCargando(true); setError(null)
         try {
             const r = await fetch(`/api/sap/traslados-diarios?planta=${planta}&desde=${desde}&hasta=${hasta}`, { cache: 'no-store' })
             const d = await r.json().catch(() => ({}))
+            if (id !== peticionRef.current) return // llegó una respuesta de una planta/fecha anterior: se ignora
             if (!r.ok) throw new Error(d.error || `Error ${r.status}`)
             setDocs(d.documentos || []); setBodega(d.bodega || '')
             const ent = ((d.documentos || []) as Doc[]).filter(x => x.sentido === 'entrada').map(x => x.docNum)
             const rr = await cargarRecibos(ent)
+            if (id !== peticionRef.current) return
             setRecibos(rr.recibos); setErrRecibos(rr.error)
         } catch (e) {
+            if (id !== peticionRef.current) return
             setError(e instanceof Error ? e.message : 'No se pudieron consultar los traslados'); setDocs([])
-        } finally { setCargando(false) }
+        } finally { if (id === peticionRef.current) setCargando(false) }
     }, [planta, desde, hasta])
-    useEffect(() => { consultar() }, [planta]) // eslint-disable-line react-hooks/exhaustive-deps
+    // Al cambiar de planta se limpia la lista para no mostrar los traslados de la planta anterior mientras carga la nueva
+    useEffect(() => { setDocs(null); setBodega(''); setRecibos(new Map()); consultar() }, [planta]) // eslint-disable-line react-hooks/exhaustive-deps
 
     // OF abiertas que piden cada artículo (de la revisión Traslados vs orden), con lo que les falta trasladar
     const ofsPorArticulo = useMemo(() => {
@@ -142,8 +149,8 @@ export default function TrasladosDiarios({ planta, revisiones, selectorPlanta }:
                     </button>
                     <button onClick={consultar} disabled={cargando}
                         className="flex items-center gap-1.5 px-3 bg-[#324354] text-white rounded-lg hover:bg-[#254153] shadow-sm disabled:opacity-50 text-[11px] font-bold uppercase tracking-wider h-8"
-                        title="Consultar los traslados en SAP">
-                        <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} /> <span className="hidden sm:inline">Consultar</span>
+                        title="Actualiza los traslados leyéndolos de nuevo desde SAP">
+                        <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} /> <span className="hidden sm:inline">{cargando ? 'Actualizando…' : 'Actualizar SAP'}</span>
                     </button>
                     {/* Bodega de la planta que se está consultando (ej. CEFI → MP-12) */}
                     {bodega && (
