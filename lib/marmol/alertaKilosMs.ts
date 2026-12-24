@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase'
-import { cargarDotacionMs } from '@/lib/informe-turno/dotacionMs'
+import { cargarDotacionMs, esJornadaCortaMs } from '@/lib/informe-turno/dotacionMs'
 import { cargarEntregadoMs, cargarInformeAnteriorMs, totalEmpaque } from '@/lib/informe-turno/ms'
 
 // Alerta de kilos de MS (16/12/2026): avisa cuando lo entregado va más de 300 kg por debajo de lo que debería ir.
@@ -52,7 +52,8 @@ export function ahoraColombia(d = new Date()) {
 }
 
 export async function leerEstadoKilosMs(): Promise<EstadoKilosMs | null> {
-    const { fecha, dia, hora } = ahoraColombia()
+    const { fecha, dia: hoy, hora } = ahoraColombia()
+    const dia = esJornadaCortaMs(fecha) ? 6 : hoy   // jornada corta: mismas 2 entregas del sábado
     if (!entregasDelDia(dia).some(c => c.hora <= hora)) return null
     const [dotacion, entregado, anterior] = await Promise.all([
         cargarDotacionMs(fecha), cargarEntregadoMs(supabase, fecha),
