@@ -364,6 +364,10 @@ export async function cargarDatosAutoMs(client: SupabaseClient, fecha: string): 
 
 const num = (s: string) => (s.trim() === '' || Number.isNaN(Number(s.replace(',', '.'))) ? null : Number(s.replace(',', '.')));
 
+/** Piezas vaciadas en Ultracaster si no se escriben: total de vaciado de Control de Piso − las vaciadas con ADM */
+export const ultracasterPorDefecto = (m: Pick<ManualMs, 'adm'>, a: DatosAutoMs | null): number | undefined =>
+    a ? Math.max(0, a.vaciado.total - (num(m.adm) ?? 0)) : undefined;
+
 // Mesones fabricados en el día, con la misma cuenta de las piezas: entregados + empacados hoy − empacados el día anterior.
 // Desde esta fecha se llenan solos; los informes anteriores conservan los mesones tal como se escribieron.
 export const INICIO_CUENTA_MESONES = '2026-12-16';
@@ -414,7 +418,7 @@ export function construirTextoMs(fecha: string, m: ManualMs, a: DatosAutoMs | nu
     if (sinTamano) l.push(`*Sin tamaño: ${sinTamano}`);
     l.push('');
 
-    l.push(`*Piezas ruteadas CNC: ${valor(m.cnc)}`, `*Piezas vaciadas ADM: ${valor(m.adm)}`, `*Piezas vaciadas Ultracaster: ${m.ultracaster.trim() === '' && a ? miles(a.vaciado.total) : valor(m.ultracaster)}`, '');
+    l.push(`*Piezas ruteadas CNC: ${valor(m.cnc)}`, `*Piezas vaciadas ADM: ${valor(m.adm)}`, `*Piezas vaciadas Ultracaster: ${m.ultracaster.trim() === '' && a ? miles(ultracasterPorDefecto(m, a)!) : valor(m.ultracaster)}`, '');
 
     l.push(`*Acabado: ${deProgramado(piezasDelDia(m), prog)}`);
     l.push(`*Calidad: ${a?.calidad == null ? '-' : `${Math.round(a.calidad)}%`}`);
@@ -458,7 +462,7 @@ export function construirTextoExcelMs(fecha: string, m: ManualMs, a: DatosAutoMs
     const [y, mes, d] = fecha.split('-').map(Number);
     const dia = `${mes}/${d}/${y}`; // mismo formato de la columna Dia / FECHA del Excel
     const n = (s: string) => (num(s) == null ? '' : String(num(s)));
-    const ultracaster = m.ultracaster.trim() === '' && a ? String(a.vaciado.total) : n(m.ultracaster);
+    const ultracaster = m.ultracaster.trim() === '' && a ? String(ultracasterPorDefecto(m, a)) : n(m.ultracaster);
     const desgelcadas = m.desgelcadas.trim() === '' && a ? String(a.desgelcadas ?? 0) : n(m.desgelcadas);
     const aus = m.ausentismos.filter(x => x.nombre.trim());
     const limpio = (s: string) => s.replace(/[\t\n]+/g, ' ').trim().toUpperCase();

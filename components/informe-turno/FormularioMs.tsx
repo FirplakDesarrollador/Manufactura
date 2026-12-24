@@ -10,7 +10,7 @@ import { sincronizarAusentismosTH } from '@/lib/informe-turno/ausentismosTH';
 import {
     CAUSAS_PARO_MS, PROCESOS_PARO_REAL, totalMesones, sinParosNoReportados, type ListaParoReal, DatosAutoMs, FilaAusentismo, FilaParo, InformeMsGuardado, ManualMs, MOTIVOS_AUSENTISMO,
     TIPOS_EMPAQUE, TOLERANCIA_REFLEJADOS_MIN, informeAnteriorMs, INICIO_CUENTA_MESONES, kilosDelDia, mesonesFabricados, piezasDelDia, totalEmpaque, causasReflejadoMs, cargarPersonasMs, minutosParoAusentismo, personasAusentes, cargarDatosAutoMs, cargarEntregadoMs, cargarInformeAnteriorMs, cargarInformesMs, construirTextoExcelMs, construirTextoMs, guardarInformeMs,
-    manualVacio, tiempoAReportarMs
+    manualVacio, tiempoAReportarMs, ultracasterPorDefecto
 } from '@/lib/informe-turno/ms';
 import { catalogoParos } from '@/lib/productividad/datos';
 import { registrarProductividadDesdeInformeMs } from '@/lib/productividad/desdeInformeMs';
@@ -529,7 +529,7 @@ export default function FormularioMs() {
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mb-2.5">
                         {numero('cnc', 'Piezas ruteadas CNC')}
                         {numero('adm', 'Piezas vaciadas ADM')}
-                        {conDefecto('ultracaster', 'Piezas vaciadas Ultracaster', a?.vaciado.total, 'total de vaciado')}
+                        {conDefecto('ultracaster', 'Piezas vaciadas Ultracaster', ultracasterPorDefecto(m, a), Number(m.adm.replace(',', '.')) > 0 ? 'total de vaciado − ADM' : 'total de vaciado')}
                     </div>
                     {/* Piezas empacadas: van antes de Acabado y Kilos, para ver el total del día antes de ajustar paros */}
                     <span className="block mt-4 text-[11px] font-black uppercase text-slate-600">Piezas empacadas</span>
