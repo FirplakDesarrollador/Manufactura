@@ -18,10 +18,10 @@ export const semaforo = (v: number | null | undefined, meta: number) =>
 export const pct = (v: number | null | undefined, dec = 1) => (v == null ? '—' : `${(v * 100).toLocaleString('es-CO', { maximumFractionDigits: dec, minimumFractionDigits: dec })} %`)
 export const numero = (v: number | null | undefined, dec = 0) => (v == null ? '—' : v.toLocaleString('es-CO', { maximumFractionDigits: dec, minimumFractionDigits: dec }))
 
-const EJE = { fontSize: 11, fill: SAGE }
+const EJE = { fontSize: 13, fill: SAGE }
 const tooltipCaja = 'bg-white border border-slate-200 rounded-xl shadow-md p-2.5 text-[11px] min-w-[150px]'
 
-export function Recuadro({ titulo, children, alto = 300, derecha }: { titulo: string; children: React.ReactNode; alto?: number; derecha?: React.ReactNode }) {
+export function Recuadro({ titulo, children, alto = 300, derecha, subtitulo }: { titulo: string; children: React.ReactNode; alto?: number | string; derecha?: React.ReactNode; subtitulo?: React.ReactNode }) {
     const [full, setFull] = useState(false)
     useEffect(() => {
         if (!full) return
@@ -38,16 +38,22 @@ export function Recuadro({ titulo, children, alto = 300, derecha }: { titulo: st
     )
     return (
         <div className="bg-white rounded-xl p-3 shadow-xs border border-slate-200 min-w-0">
-            <div className="flex items-center justify-between gap-2 mb-1">
-                <h3 className="text-xs sm:text-sm font-black text-[#324354] min-w-0 truncate">{titulo}</h3>
+            <div className="flex items-start justify-between gap-2 mb-1">
+                <div className="min-w-0">
+                    <h3 className="text-xs sm:text-sm font-black text-[#324354] leading-tight">{titulo}</h3>
+                    {subtitulo && <div className="mt-0.5">{subtitulo}</div>}
+                </div>
                 <div className="flex items-center gap-1 shrink-0">{derecha}{botonFull}</div>
             </div>
             <div style={{ height: alto }}>{children}</div>
             {full && createPortal(
                 <div className="fixed inset-0 z-[150] bg-black/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5" onMouseDown={e => { if (e.target === e.currentTarget) setFull(false) }}>
                     <div className="bg-white rounded-2xl border-2 border-[#324354] shadow-2xl w-full max-w-[1600px] h-[94vh] flex flex-col p-3 sm:p-4">
-                        <div className="flex items-center justify-between gap-2 mb-2 shrink-0">
-                            <h3 className="text-base sm:text-lg font-black text-[#324354] min-w-0 truncate">{titulo}</h3>
+                        <div className="flex items-start justify-between gap-2 mb-2 shrink-0">
+                            <div className="min-w-0">
+                                <h3 className="text-base sm:text-lg font-black text-[#324354] leading-tight">{titulo}</h3>
+                                {subtitulo && <div className="mt-0.5">{subtitulo}</div>}
+                            </div>
                             <div className="flex items-center gap-2 shrink-0">
                                 {derecha}
                                 <button type="button" onClick={() => setFull(false)} title="Cerrar (Esc)" aria-label="Cerrar"
@@ -58,7 +64,7 @@ export function Recuadro({ titulo, children, alto = 300, derecha }: { titulo: st
                         </div>
                         <div className="flex-1 min-h-0">{children}</div>
                     </div>
-                </div>, document.body)}
+                </div>, (typeof document !== 'undefined' && (document.fullscreenElement as HTMLElement)) || document.body)}
         </div>
     )
 }
@@ -68,6 +74,12 @@ export function SinDatos({ texto = 'Sin datos para los filtros elegidos' }: { te
 }
 
 /** Barras de porcentaje (por mes, planta…) coloreadas con el semáforo y línea de meta. */
+// Tick del eje Y de productividad: solo 0 %, 60 %, 80 % y 90 %, todos en gris y sin negrilla.
+function TickMeta({ x, y, payload }: { x?: number; y?: number; payload?: { value: number } }) {
+    const v = payload?.value ?? 0
+    return <text x={x} y={y} dy={4} textAnchor="end" fill="#64748b" style={{ fontSize: 13, fontWeight: 400 }}>{`${Math.round(v * 100)}%`}</text>
+}
+
 export function BarrasPct({ datos, meta, onClick, seleccion }: { datos: { key: string; label: string; valor: number | null; titulo?: string }[]; meta: number; onClick?: (k: string) => void; seleccion?: string | null }) {
     if (!datos.length) return <SinDatos />
     const max = Math.max(1, ...datos.map(d => d.valor ?? 0)) * 1.12
@@ -76,14 +88,21 @@ export function BarrasPct({ datos, meta, onClick, seleccion }: { datos: { key: s
             <BarChart data={datos} margin={{ top: 18, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
                 <XAxis dataKey="label" tick={EJE} interval={0} angle={datos.length > 16 ? -25 : 0} textAnchor={datos.length > 16 ? "end" : "middle"} height={datos.length > 16 ? 46 : 24} />
-                <YAxis tick={EJE} domain={[0, max]} tickFormatter={v => `${Math.round(v * 100)}%`} width={40} />
+                {/* Eje Y solo con 0 %, 80 % (ámbar) y 90 % (verde = objetivo) */}
+                <YAxis ticks={[0, 0.6, 0.8, meta]} domain={[0, max]} axisLine={{ stroke: '#CBD5E1' }} tickLine={false} width={48} tick={<TickMeta />} />
                 <Tooltip cursor={{ fill: '#F6F3EE' }} content={({ active, payload }) => active && payload?.length ? (
-                    <div className={tooltipCaja}><p className="font-black text-slate-800 capitalize">{(payload[0].payload as { titulo?: string; label: string }).titulo || (payload[0].payload as { label: string }).label}</p><p className="font-black" style={{ color: semaforo(payload[0].value as number, meta) }}>{pct(payload[0].value as number)}</p><p className="text-slate-500">Meta {pct(meta, 0)}</p></div>
+                    <div className={tooltipCaja}><p className="font-black text-slate-800 capitalize">{(payload[0].payload as { titulo?: string; label: string }).titulo || (payload[0].payload as { label: string }).label}</p><p className="font-black" style={{ color: semaforo(payload[0].value as number, meta) }}>{pct(payload[0].value as number)}</p><p className="text-slate-500">Objetivo {pct(meta, 0)}</p></div>
                 ) : null} />
-                <ReferenceLine y={meta} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} label={{ value: `Meta ${Math.round(meta * 100)}%`, position: 'insideTopLeft', fill: COLOR_META, fontSize: 10, fontWeight: 700 }} />
+                <ReferenceLine y={meta} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} />
                 <Bar dataKey="valor" radius={[4, 4, 0, 0]} onClick={(d: unknown) => { const k = (d as { key?: string })?.key ?? (d as { payload?: { key?: string } })?.payload?.key; if (k) onClick?.(k) }} cursor={onClick ? 'pointer' : undefined}>
                     {datos.map(d => <Cell key={d.key} fill={semaforo(d.valor, meta)} fillOpacity={seleccion && seleccion !== d.key ? 0.3 : 1} />)}
-                    <LabelList dataKey="valor" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${(v * 100).toFixed(1)}` : '')} style={{ fontSize: 10, fontWeight: 700, fill: '#1f2a35' }} />
+                    {/* Etiqueta siempre dentro del tope de la barra, en oscuro (hace más contraste sobre el dorado). */}
+                    <LabelList dataKey="valor" content={(p => {
+                        const { x, y, width = 0, value } = p as { x?: number; y?: number; width?: number; value?: number | string }
+                        const v = typeof value === 'number' ? value : NaN
+                        if (!Number.isFinite(v) || x == null || y == null) return null
+                        return <text x={x + width / 2} y={y + 16} textAnchor="middle" style={{ fontSize: 13, fontWeight: 800 }} fill="#324354">{(v * 100).toFixed(1)}</text>
+                    })} />
                 </Bar>
             </BarChart>
         </ResponsiveContainer>
@@ -91,21 +110,27 @@ export function BarrasPct({ datos, meta, onClick, seleccion }: { datos: { key: s
 }
 
 /** Línea de porcentaje (seguimiento diario o semanal) con meta. */
-export function LineaPct({ datos, meta }: { datos: { key: string; label: string; valor: number | null }[]; meta: number }) {
+export function LineaPct({ datos, meta, onClick, seleccion }: { datos: { key: string; label: string; valor: number | null }[]; meta: number; onClick?: (k: string) => void; seleccion?: string | null }) {
     if (!datos.length) return <SinDatos />
     const muchos = datos.length > 20
     return (
         <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={datos} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}>
+            <LineChart data={datos} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}
+                onClick={s => { const k = (s as unknown as { activePayload?: { payload?: { key?: string } }[] })?.activePayload?.[0]?.payload?.key; if (k) onClick?.(k) }}
+                style={onClick ? { cursor: 'pointer' } : undefined}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
                 <XAxis dataKey="label" tick={EJE} interval={muchos ? 'preserveStartEnd' : 0} minTickGap={8} />
-                <YAxis tick={EJE} domain={[0, (max: number) => Math.max(1.1, max * 1.08)]} tickFormatter={v => `${Math.round(v * 100)}%`} width={40} />
+                <YAxis ticks={[0, 0.6, 0.8, meta]} domain={[0, (max: number) => Math.max(1.1, max * 1.08)]} axisLine={{ stroke: '#CBD5E1' }} tickLine={false} width={48} tick={<TickMeta />} />
                 <Tooltip content={({ active, payload }) => active && payload?.length ? (
                     <div className={tooltipCaja}><p className="font-black text-slate-800">{(payload[0].payload as { titulo?: string; label: string }).titulo || (payload[0].payload as { label: string }).label}</p><p className="font-black" style={{ color: semaforo(payload[0].value as number, meta) }}>{pct(payload[0].value as number)}</p></div>
                 ) : null} />
                 <ReferenceLine y={meta} stroke={COLOR_META} strokeDasharray="4 4" strokeWidth={1.5} />
-                <Line type="monotone" dataKey="valor" stroke={NAVY} strokeWidth={2.5} connectNulls dot={({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { valor: number | null; key: string } }) => (cx == null || cy == null || payload?.valor == null ? <g key={payload?.key} /> : <circle key={payload.key} cx={cx} cy={cy} r={3.5} fill={semaforo(payload.valor, meta)} stroke="#fff" strokeWidth={1} />)}>
-                    {!muchos && <LabelList dataKey="valor" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${Math.round(v * 100)}` : '')} style={{ fontSize: 10, fontWeight: 700, fill: '#1f2a35' }} />}
+                <Line type="monotone" dataKey="valor" stroke={NAVY} strokeWidth={2.5} connectNulls dot={({ cx, cy, payload }: { cx?: number; cy?: number; payload?: { valor: number | null; key: string } }) => {
+                    if (cx == null || cy == null || payload?.valor == null) return <g key={payload?.key} />
+                    const sel = seleccion != null && payload.key === seleccion
+                    return <circle key={payload.key} cx={cx} cy={cy} r={sel ? 6 : 3.5} fill={semaforo(payload.valor, meta)} stroke={sel ? '#324354' : '#fff'} strokeWidth={sel ? 2 : 1} />
+                }}>
+                    {!muchos && <LabelList dataKey="valor" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${Math.round(v * 100)}` : '')} style={{ fontSize: 13, fontWeight: 800, fill: '#1f2a35' }} />}
                 </Line>
             </LineChart>
         </ResponsiveContainer>
@@ -134,11 +159,11 @@ export function PerdidasApiladas({ datos, objetivo, onClick, seleccion }: { dato
                     <Bar key={f} dataKey={f} name={NOMBRE_FAMILIA[f]} stackId="p" fill={COLOR_FAMILIA[f]} cursor={onClick ? "pointer" : undefined}
                         onClick={(d: unknown) => { const k = (d as { key?: string })?.key ?? (d as { payload?: { key?: string } })?.payload?.key; if (k) onClick?.(k) }}>
                         {datos.map(d => <Cell key={d.key} fill={COLOR_FAMILIA[f]} fillOpacity={seleccion && seleccion !== d.key ? 0.3 : 1} />)}
-                        <LabelList dataKey={f} position="center" formatter={(v: unknown) => (typeof v === 'number' && v >= 0.02 ? `${Math.round(v * 100)}%` : '')} style={{ fontSize: 9, fontWeight: 700, fill: '#1f2a35' }} />
+                        <LabelList dataKey={f} position="center" formatter={(v: unknown) => (typeof v === 'number' && v >= 0.02 ? `${Math.round(v * 100)}%` : '')} style={{ fontSize: 11, fontWeight: 700, fill: '#1f2a35' }} />
                     </Bar>
                 ))}
                 <Line type="linear" dataKey="total" name="Total pérdidas" stroke="#1f2a35" strokeWidth={2} dot={{ r: 3, fill: '#1f2a35' }}>
-                    <LabelList dataKey="total" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '')} style={{ fontSize: 10, fontWeight: 700, fill: '#1f2a35' }} />
+                    <LabelList dataKey="total" position="top" formatter={(v: unknown) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '')} style={{ fontSize: 13, fontWeight: 800, fill: '#1f2a35' }} />
                 </Line>
             </ComposedChart>
         </ResponsiveContainer>
@@ -205,12 +230,12 @@ export function Columnas({ datos, unidad, color = NAVY, onClick, seleccion }: { 
     )
 }
 
-export function Tarjeta({ titulo, valor, detalle, color, destacada }: { titulo: string; valor: string; detalle?: string; color?: string; destacada?: boolean }) {
+export function Tarjeta({ titulo, valor, detalle, color, destacada, grande }: { titulo: string; valor: string; detalle?: string; color?: string; destacada?: boolean; grande?: boolean }) {
     return (
-        <div className={`px-2.5 py-1.5 rounded-xl border shadow-2xs min-w-0 ${destacada ? 'bg-[#324354] border-[#324354]' : 'bg-white border-slate-200'}`}>
+        <div className={`rounded-xl border shadow-2xs min-w-0 ${grande ? 'px-4 py-9' : 'px-2.5 py-1.5'} ${destacada ? 'bg-[#324354] border-[#324354]' : 'bg-white border-slate-200'}`}>
             <div className={`text-[10px] font-black uppercase truncate ${destacada ? 'text-white/70' : 'text-slate-500'}`} title={titulo}>{titulo}</div>
-            <div className="flex items-baseline justify-between gap-2">
-                <span className="text-lg sm:text-2xl font-black leading-tight" style={{ color: destacada ? '#FBFBF8' : color || NAVY }}>{valor}</span>
+            <div className={`flex items-baseline justify-between gap-2 ${grande ? 'mt-2.5' : ''}`}>
+                <span className={`font-black leading-tight ${grande ? 'text-3xl sm:text-4xl' : 'text-lg sm:text-2xl'}`} style={{ color: destacada ? '#FBFBF8' : color || NAVY }}>{valor}</span>
                 {detalle && <span className={`text-[9px] font-bold whitespace-nowrap ${destacada ? 'text-white/70' : 'text-slate-400'}`}>{detalle}</span>}
             </div>
         </div>
