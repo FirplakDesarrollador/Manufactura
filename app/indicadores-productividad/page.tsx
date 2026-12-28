@@ -15,6 +15,7 @@ import TablaParos from "@/components/productividad/TablaParos";
 import VariacionDashboard from "@/components/indicadores/VariacionDashboard";
 import SupervisoresDashboard from "@/components/indicadores/SupervisoresDashboard";
 import { puedeVerSupervisores } from "@/lib/supervisores/datos";
+import { puedeEditarTablasProductividad } from "@/lib/productividad/permisos";
 import NsPlantasView from "@/components/indicadores/ns-plantas/NsPlantasView";
 import { indicadoresRmoldDia, type IndicadoresRmoldDia } from "@/lib/informe-turno/rmoldTablero";
 import InputNumero from '@/components/ui/InputNumero'
@@ -177,7 +178,6 @@ const PESTANAS_TABLERO: { id: VistaTablero; label: string; icon: React.ReactNode
     { id: "bi", label: "Control de Piso", icon: <LayoutGrid size={14} /> },
     { id: "nivel-servicio", label: "Nivel de Servicio", icon: <BarChart3 size={14} /> },
     { id: "productividad", label: "Productividad", icon: <TrendingUp size={14} /> },
-    { id: "paros", label: "Paros", icon: <OctagonPause size={14} /> },
     { id: "calidad", label: "Calidad", icon: <ShieldCheck size={14} /> },
     { id: "sistema-produccion", label: "Sistema de Producción", icon: <Building2 size={14} /> },
     { id: "mantenimiento", label: "Mantenimiento", icon: <Wrench size={14} /> },
@@ -186,6 +186,13 @@ const PESTANAS_TABLERO: { id: VistaTablero; label: string; icon: React.ReactNode
     { id: "supervisores", label: "Indicadores Supervisores", icon: <Users size={14} /> },
     { id: "ausentismo", label: "Ausentismo", icon: <UserX size={14} /> }
 ];
+
+// Sub-pestañas (tercer nivel) de Productividad: su flecha despliega "Gráficas" y "Paros"
+const SUBTABS_PRODUCTIVIDAD = [
+    { id: "graficas", label: "Gráficas", icon: <TrendingUp size={14} /> },
+    { id: "paros", label: "Editar Tablas", icon: <OctagonPause size={14} /> },
+] as const;
+type ProductividadTab = typeof SUBTABS_PRODUCTIVIDAD[number]["id"];
 
 // Pestañas nuevas que aún no tienen tablero
 const VISTAS_EN_CONSTRUCCION: Partial<Record<VistaTablero, string>> = {
@@ -198,21 +205,32 @@ export default function IndicadoresProductividadPage() {
     // Tercer nivel (pestañas de Calidad): se despliega u oculta con la flecha del botón Calidad
     const [calidadMenuAbierto, setCalidadMenuAbierto] = useState(true);
     const [calidadTab, setCalidadTab] = useState<MainTabKey>("CALIDAD_IFI");
+    // Tercer nivel de Productividad: Gráficas (vista actual) o Paros
+    const [productividadMenuAbierto, setProductividadMenuAbierto] = useState(true);
+    const [productividadTab, setProductividadTab] = useState<ProductividadTab>("graficas");
 
     // La pestaña queda en la dirección (?vista=calidad&sub=CALIDAD_IFI) para que al refrescar o compartir
     // el enlace se abra la misma vista
     const [urlLeida, setUrlLeida] = useState(false);
     // Indicadores Supervisores es reservado: el botón solo le sale a quien puede entrar (la base de datos también lo bloquea)
     const [verSupervisores, setVerSupervisores] = useState(false);
+    // "Editar Tablas" (editar paros y valores de productividad): solo autorizados
+    const [verEditarTablas, setVerEditarTablas] = useState(false);
     useEffect(() => {
-        supabase.auth.getUser().then(({ data }) => setVerSupervisores(puedeVerSupervisores(data.user?.email)));
+        supabase.auth.getUser().then(({ data }) => {
+            setVerSupervisores(puedeVerSupervisores(data.user?.email));
+            setVerEditarTablas(puedeEditarTablasProductividad(data.user?.email));
+        });
     }, []);
     useEffect(() => {
         const params = new URLSearchParams(window.location.search);
         const vista = params.get("vista");
         const sub = params.get("sub");
-        if (vista && PESTANAS_TABLERO.some(p => p.id === vista)) setViewMode(vista as VistaTablero);
+        // Compatibilidad: ?vista=paros ahora es Productividad → sub-pestaña Paros
+        if (vista === "paros") { setViewMode("productividad"); setProductividadTab("paros"); }
+        else if (vista && PESTANAS_TABLERO.some(p => p.id === vista)) setViewMode(vista as VistaTablero);
         if (sub && MAIN_SUBHEADER_TABS.some(t => t.id === sub)) setCalidadTab(sub as MainTabKey);
+        if (vista === "productividad" && SUBTABS_PRODUCTIVIDAD.some(t => t.id === sub)) setProductividadTab(sub as ProductividadTab);
         setUrlLeida(true);
     }, []);
     useEffect(() => {
@@ -220,9 +238,10 @@ export default function IndicadoresProductividadPage() {
         const url = new URL(window.location.href);
         url.searchParams.set("vista", viewMode);
         if (viewMode === "calidad") url.searchParams.set("sub", calidadTab);
+        else if (viewMode === "productividad") url.searchParams.set("sub", productividadTab);
         else url.searchParams.delete("sub");
         window.history.replaceState(null, "", url.toString());
-    }, [urlLeida, viewMode, calidadTab]);
+    }, [urlLeida, viewMode, calidadTab, productividadTab]);
 
     // Plant selector state
     const [selectedPlant, setSelectedPlant] = useState<PlantKey>("MS");
@@ -411,25 +430,29 @@ export default function IndicadoresProductividadPage() {
                         // Hasta leer ?vista= de la dirección no se marca ninguna (si no, se veía un instante "Tablero de Control")
                         const activa = urlLeida && viewMode === p.id;
                         const esCalidad = p.id === "calidad";
+                        const esProductividad = p.id === "productividad";
+                        const conSubnivel = esCalidad || esProductividad;
+                        const menuAbierto = esCalidad ? calidadMenuAbierto : productividadMenuAbierto;
+                        const setMenu = esCalidad ? setCalidadMenuAbierto : setProductividadMenuAbierto;
                         return (
                             <button
                                 key={p.id}
                                 onClick={() => {
-                                    // Calidad: su flecha despliega u oculta el tercer nivel (pestañas de Calidad)
-                                    if (esCalidad && activa) setCalidadMenuAbierto(v => !v);
+                                    // Calidad y Productividad: su flecha despliega u oculta el tercer nivel
+                                    if (conSubnivel && activa) setMenu(v => !v);
                                     else {
                                         setViewMode(p.id);
-                                        if (esCalidad) setCalidadMenuAbierto(true);
+                                        if (conSubnivel) setMenu(true);
                                     }
                                 }}
-                                title={esCalidad && activa ? (calidadMenuAbierto ? "Ocultar pestañas de Calidad" : "Mostrar pestañas de Calidad") : p.label}
+                                title={conSubnivel && activa ? (menuAbierto ? `Ocultar pestañas de ${p.label}` : `Mostrar pestañas de ${p.label}`) : p.label}
                                 className={`flex items-center gap-1.5 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg transition duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
                                     activa ? "bg-[#324354] text-white shadow-md" : "bg-slate-100 hover:bg-slate-200 text-slate-700"
                                 }`}
                             >
                                 {p.icon}
                                 <span>{p.label}</span>
-                                {esCalidad && (activa && calidadMenuAbierto ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
+                                {conSubnivel && (activa && menuAbierto ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
                             </button>
                         );
                     })}
@@ -446,6 +469,28 @@ export default function IndicadoresProductividadPage() {
                                 onClick={() => setCalidadTab(t.id)}
                                 className={`flex items-center gap-1.5 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg transition duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
                                     calidadTab === t.id
+                                        ? "bg-[#324354] text-white shadow-md"
+                                        : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                }`}
+                            >
+                                {t.icon}
+                                <span>{t.label}</span>
+                            </button>
+                        ))}
+                    </CarruselPestanas>
+                </div>
+            )}
+
+            {/* Tercer nivel: sub-pestañas de Productividad (Gráficas / Paros) */}
+            {urlLeida && viewMode === "productividad" && productividadMenuAbierto && (
+                <div className="w-full bg-white border-b border-[#e2ded5] px-4 shadow-2xs h-10 flex items-center sticky top-[88px] z-30">
+                    <CarruselPestanas className="max-w-[1800px] mx-auto">
+                        {SUBTABS_PRODUCTIVIDAD.filter(t => t.id !== "paros" || verEditarTablas).map(t => (
+                            <button
+                                key={t.id}
+                                onClick={() => setProductividadTab(t.id)}
+                                className={`flex items-center gap-1.5 h-7 px-3 font-bold text-[11px] sm:text-xs rounded-lg transition duration-200 cursor-pointer whitespace-nowrap shrink-0 ${
+                                    productividadTab === t.id
                                         ? "bg-[#324354] text-white shadow-md"
                                         : "bg-slate-100 hover:bg-slate-200 text-slate-700"
                                 }`}
@@ -484,14 +529,10 @@ export default function IndicadoresProductividadPage() {
                         <NsPlantasView />
                     </div>
                 ) : viewMode === "productividad" ? (
-                    // Productividad de las plantas desde Supabase (reemplaza el Power BI "Nivel de Productividad")
+                    // Productividad de las plantas desde Supabase (reemplaza el Power BI "Nivel de Productividad").
+                    // Sub-pestañas: Gráficas (vista actual) y Paros (tabla BD_PAROS).
                     <div className="w-full animate-in fade-in duration-300">
-                        <ProductividadView />
-                    </div>
-                ) : viewMode === "paros" ? (
-                    // Tabla de paros (BD_PAROS) para revisar y corregir lo que registran los supervisores
-                    <div className="w-full animate-in fade-in duration-300">
-                        <TablaParos />
+                        {productividadTab === "paros" && verEditarTablas ? <TablaParos /> : <ProductividadView />}
                     </div>
                 ) : viewMode === "variacion" ? (
                     // Variación: ajuste de inventario, destrucción e indirectos (reemplaza el Excel "Variación 2026")
