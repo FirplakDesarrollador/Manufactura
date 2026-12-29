@@ -8,7 +8,7 @@
 // de planta del Sistema de Producción (MS, FV…). Si varias plantas de las HDT caen en el mismo código, se suman.
 // Es una foto del momento (las HDT no guardan historia): cada semana se guarda la foto en sp_te_semanal.
 
-import { evaluateQuality, matchesLabor, normalizeString, type HdtItem, type HdtStep } from '@/lib/hdt/indicadores'
+import { cargoDeLaPlanta, cargoRequiereHdt, evaluateQuality, matchesLabor, normalizeString, type HdtItem, type HdtStep } from '@/lib/hdt/indicadores'
 import { plantaSP } from './ejecuciones'
 import { cargarPlantasSP, codigoPlantaSP, hoyIso, semanaDe } from './cumplimiento'
 import { supabase } from '@/lib/supabase'
@@ -41,7 +41,7 @@ export function trabajoEstandarizadoPorPlanta(hdts: HdtItem[], pasos: HdtStep[],
     plantasEmp.forEach((nombre, norm) => {
         const sp = plantaSP(nombre)
         if (!sp) return
-        const cargos = [...new Set(empleados.filter(e => e.activo !== false && e.planta && normalizeString(e.planta) === norm).map(e => e.cargo).filter((c): c is string => !!c))]
+        const cargos = [...new Set(empleados.filter(e => e.activo !== false && e.planta && normalizeString(e.planta) === norm).map(e => e.cargo).filter((c): c is string => !!c && cargoRequiereHdt(c) && cargoDeLaPlanta(c, nombre)))]
         const hdtsPlanta = vigentes.filter(h => h.planta && normalizeString(h.planta) === norm)
         const x = de(sp)
         x.cargos += cargos.length
