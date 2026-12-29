@@ -81,7 +81,31 @@ export default function FormularioFv() {
             setCargandoCalidad(false);
         }
     }, []);
-    useEffect(() => { leerCalidad(fecha); }, [fecha, leerCalidad]);
+    // Nivel de servicio FV automático (29/12/2026): el mismo indicador de Tablero de Control → Nivel de Servicio
+    // (API de informes, planta FIBRA, órdenes con fecha ideal ese día). Si se escribe otro valor, queda el escrito.
+    const [nsAuto, setNsAuto] = useState<{ valor: number; aTiempo: number; medidas: number } | null>(null);
+    const [estadoNs, setEstadoNs] = useState<'cargando' | 'sin-datos' | 'error' | 'ok'>('cargando');
+    const lecturaNs = useRef(0);
+    const leerNs = useCallback(async (f: string) => {
+        const n = ++lecturaNs.current;
+        setEstadoNs('cargando');
+        setNsAuto(null);
+        try {
+            const [anio, mes, dia] = f.split('-');
+            const r = await fetch(`/api/indicadores/ns-plantas?anio=${anio}&mes=${Number(mes)}&dia=${Number(dia)}&page=1&pageSize=1`, { cache: 'no-store' });
+            const j = await r.json();
+            if (n !== lecturaNs.current) return;
+            if (!r.ok) throw new Error(j?.error || 'Error');
+            const p = (j?.summary?.plants || []).find((x: { name: string }) => /FIBRA/i.test(x.name));
+            if (p && p.measured > 0 && typeof p.serviceLevel === 'number') {
+                setNsAuto({ valor: Math.round(p.serviceLevel * 1000) / 10, aTiempo: p.onTime, medidas: p.measured });
+                setEstadoNs('ok');
+            } else setEstadoNs('sin-datos');
+        } catch {
+            if (n === lecturaNs.current) setEstadoNs('error');
+        }
+    }, []);
+    useEffect(() => { leerCalidad(fecha); leerNs(fecha); }, [fecha, leerCalidad, leerNs]);
 
     const existente = useMemo(() => informes.find(i => i.fecha === fecha) || null, [informes, fecha]);
 
@@ -119,7 +143,11 @@ export default function FormularioFv() {
 
     // Meta de conversión: la del Esquema de Personal; si no se pudo leer, la del último informe guardado
     const metaDefecto = useMemo(() => m.dotacion?.meta ?? metaConversionPorDefecto(informes, fecha), [m.dotacion, informes, fecha]);
-    const mFinal = useMemo<ManualFv>(() => ({ ...m, metaConversion: m.metaConversion.trim() !== '' ? m.metaConversion : String(metaDefecto) }), [m, metaDefecto]);
+    const mFinal = useMemo<ManualFv>(() => ({
+        ...m,
+        metaConversion: m.metaConversion.trim() !== '' ? m.metaConversion : String(metaDefecto),
+        nivelServicio: m.nivelServicio.trim() !== '' ? m.nivelServicio : nsAuto ? String(nsAuto.valor) : '',
+    }), [m, metaDefecto, nsAuto]);
     const texto = useMemo(() => construirTextoFv(fecha, mFinal, calidad), [fecha, mFinal, calidad]);
 
     const setProceso = (proceso: 'pintura' | 'acabado', k: CampoProceso, v: string) => setM(p => ({ ...p, [proceso]: { ...p[proceso], [k]: v } }));
@@ -296,7 +324,7 @@ export default function FormularioFv() {
                                 Modo edición
                             </span>
                         )}
-                        <button type="button" onClick={() => leerCalidad(fecha)} disabled={cargandoCalidad} className="h-[34px] px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1 disabled:opacity-50" title="Volver a leer Calidad FV">
+                        <button type="button" onClick={() => { leerCalidad(fecha); leerNs(fecha); }} disabled={cargandoCalidad} className="h-[34px] px-2.5 rounded-lg border border-slate-300 text-xs font-bold text-slate-600 hover:bg-slate-100 flex items-center gap-1 disabled:opacity-50" title="Volver a leer Calidad FV">
                             <RefreshCw className={`w-3.5 h-3.5 ${cargandoCalidad ? 'animate-spin' : ''}`} /> Actualizar
                         </button>
                         <div>
@@ -447,7 +475,18 @@ export default function FormularioFv() {
                 <div>
                     <h3 className="text-sm font-black text-[#324354] mb-2">6. Nivel de servicio</h3>
                     <div className="grid grid-cols-2 gap-2.5 max-w-md">
-                        {porcentaje('nivelServicio', 'Nivel de servicio')}
+                        <div>
+                            <label className={`${etiqueta} flex items-center gap-1.5 flex-wrap`}>Nivel de servicio (%) <Auto fuente="Indicador NS FV" /></label>
+                            <InputNumero type="number" inputMode="decimal" min={0} max={100} step="any" value={mFinal.nivelServicio} onChange={e => setM(p => ({ ...p, nivelServicio: e.target.value }))} placeholder="0" className={campo} />
+                            <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                {m.nivelServicio.trim() !== '' && nsAuto && Number(m.nivelServicio) !== nsAuto.valor
+                                    ? <>Escrito a mano · el indicador dice {nsAuto.valor}% <button type="button" className="underline font-bold" onClick={() => setM(p => ({ ...p, nivelServicio: '' }))}>usar el del indicador</button></>
+                                    : estadoNs === 'cargando' ? 'Leyendo el indicador de nivel de servicio…'
+                                    : estadoNs === 'ok' && nsAuto ? `${nsAuto.aTiempo} de ${nsAuto.medidas} órdenes a tiempo`
+                                    : estadoNs === 'sin-datos' ? 'El indicador aún no tiene órdenes medidas de FV para este día: escríbelo a mano.'
+                                    : 'No se pudo leer el indicador: escríbelo a mano.'}
+                            </p>
+                        </div>
                         {porcentaje('nivelServicioHerrajes', 'Nivel de servicio herrajes')}
                     </div>
                 </div>
