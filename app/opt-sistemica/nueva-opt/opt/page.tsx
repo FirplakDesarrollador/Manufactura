@@ -9,13 +9,18 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
+// OPT operativa sistémica (28/12/2026): evalúa a quien hace la OPT y si la ejecuta de acuerdo a la tarjeta guía.
+// Cada respuesta se guarda con el texto de su pregunta (los registros anteriores tenían otras preguntas).
 const questions = [
-  { id: '1.1', text: "¿El colaborador utiliza los EPP de acuerdo con el estándar y el análisis de riesgos?" },
-  { id: '1.2', text: "¿El puesto de trabajo se encuentra libre de riesgos, condiciones inseguras y obstáculos?" },
-  { id: '1.3', text: "¿Se realiza la tarea siguiendo el procedimiento seguro y el estándar operativo?" },
-  { id: '1.4', text: "¿El colaborador demuestra conocimiento sobre los riesgos críticos asociados a su labor?" },
-  { id: '1.5', text: "Observe la ejecución de la herramienta con la tarjeta. ¿Lo hace correctamente?" },
+  { id: '1.1', text: "¿El puesto o la tarea a observar se eligió por los resultados (seguridad, calidad, productividad, bajas estadísticas)?" },
+  { id: '1.2', text: "¿Se preparó antes de la observación con la HDT del puesto (pasos importantes, puntos clave y razones)?" },
+  { id: '1.3', text: "¿Hizo la observación lejana, viendo el puesto completo sin interrumpir el trabajo?" },
+  { id: '1.4', text: "¿Hizo la observación cercana revisando las 6M (mano de obra, método, máquina, material, medio ambiente y medición) y los 8 desperdicios?" },
+  { id: '1.5', text: "¿Obtuvo los hechos hablando con el colaborador, sin culparlo, y reconoció lo que hace bien?" },
+  { id: '1.6', text: "¿Registró los hallazgos con plan de acción, responsable y fecha?" },
 ];
 
 export default function OPTModulePage() {
@@ -36,6 +41,7 @@ export default function OPTModulePage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -104,6 +110,14 @@ export default function OPTModulePage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -118,11 +132,18 @@ export default function OPTModulePage() {
           persona_evaluada: personaEvaluada,
           planta,
           percentage: parseFloat(percentage),
-          responses: responses,
-          action_plans: actionPlans
+          responses: Object.fromEntries(questions.map(q => [q.id, { ...responses[q.id], text: q.text }])),
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -138,7 +159,7 @@ export default function OPTModulePage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -276,8 +297,9 @@ export default function OPTModulePage() {
       <main className="container" style={{ paddingTop: '40px', paddingBottom: '80px' }}>
         <div className="animate-fade-in">
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
-            🔍 OPT (Obs. Puesto de Trabajo)
+            🔍 OPT (OPT operativa)
           </h1>
+          <ObjetivoOpt modulo="opt" />
 
           <div className="card" style={{ marginBottom: '32px', background: 'rgba(118, 149, 152, 0.05)', border: '1px solid var(--primary)' }}>
             <h3 style={{ color: 'var(--primary)', marginBottom: '8px' }}>Observación del Puesto de Trabajo</h3>
@@ -373,6 +395,13 @@ export default function OPTModulePage() {
                   onChange={(val) => setActionPlans(val)}
                 />
               </div>
+
+              <div style={{ marginBottom: '32px' }}>
+
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
+
+              </div>
+
 
               <button 
                 onClick={handleSave}

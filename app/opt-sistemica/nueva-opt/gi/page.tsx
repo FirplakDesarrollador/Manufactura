@@ -10,17 +10,19 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
+// Preguntas de Gestión de Indicadores (28/12/2026). Cada respuesta se guarda con el texto de su pregunta,
+// para que el historial muestre lo que se preguntó (los registros anteriores usan las preguntas viejas del historial).
 const questions = [
-  { id: '1.1', text: "¿Tiene el tablero actualizado con la información del día anterior?" },
-  { id: '1.2', text: "¿Cuando los índices de seguridad no son adecuados, tiene planes de acción acordes?" },
-  { id: '1.3', text: "¿Cuando los índices de presentismo no son adecuados, tiene planes de acción acordes?" },
-  { id: '1.4', text: "¿Cuando los índices de calidad no son adecuados, tiene planes de acción acordes?" },
-  { id: '1.5', text: "¿Cuando los índices de producción no son adecuados, tiene planes de acción acordes?" },
-  { id: '1.6', text: "¿Cuando los índices de costo no son adecuados, tiene planes de acción acordes?" },
-  { id: '1.7', text: "¿El tablero cumple con lo acordado? (Ciclo PHVA, paretos, gráficas, frecuencia, planes, etc)" },
-  { id: '1.8', text: "¿Se está realizando según la bitácora del supervisor la reunión de comunicación?" },
-  { id: '1.9', text: "Observe la ejecución de la reunión de comunicación con la tarjeta. ¿Lo hace correctamente?" },
+  { id: '1.1', text: "¿Usa y tiene el tablero actualizado con la información del día anterior?" },
+  { id: '1.2', text: "¿Menciona los indicadores de productividad y tiene planes de acción acordes?" },
+  { id: '1.3', text: "¿Menciona el indicador de seguridad y tiene planes de acción acordes?" },
+  { id: '1.4', text: "¿Menciona el indicador de presentismo y tiene planes de acción acordes?" },
+  { id: '1.5', text: "¿Menciona el indicador de calidad y tiene planes de acción acordes?" },
+  { id: '1.6', text: "¿Menciona los datos de piezas en saldos y destrucciones y tiene planes de acción?" },
+  { id: '1.7', text: "¿Ejecuta la reunión de acuerdo a la tarjeta guía? (¿Tiene metas claras y define planes de acción acordes?)" },
 ];
 
 export default function GIPage() {
@@ -42,6 +44,7 @@ export default function GIPage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -111,6 +114,10 @@ export default function GIPage() {
       setError(`Por favor responde todas las preguntas (${unanswered.length} por contestar).`);
       return;
     }
+    if (!firma) {
+      setError('Falta la firma de la persona evaluada.');
+      return;
+    }
 
     setSaving(true);
     setError(null);
@@ -126,11 +133,15 @@ export default function GIPage() {
           persona_evaluada: personaEvaluada,
           planta,
           percentage: parseFloat(percentage),
-          responses: responses,
-          action_plans: actionPlans
+          responses: Object.fromEntries(questions.map(q => [q.id, { ...responses[q.id], text: q.text }])),
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+        throw insertError;
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -147,7 +158,7 @@ export default function GIPage() {
       // Reset after a few seconds or allow user to see success
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -288,6 +299,7 @@ export default function GIPage() {
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
             📊 Gestión de Indicadores (GI)
           </h1>
+          <ObjetivoOpt modulo="gi" />
 
           {success && (
             <div style={{ 
@@ -428,6 +440,10 @@ export default function GIPage() {
                   value={actionPlans}
                   onChange={(val) => setActionPlans(val)}
                 />
+              </div>
+
+              <div style={{ marginBottom: '32px' }}>
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
               </div>
 
               <button 

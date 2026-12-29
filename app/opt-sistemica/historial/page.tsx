@@ -20,11 +20,13 @@ interface OPTRecord {
   percentage: number;
   responses: any;
   action_plans: string;
+  firma_evaluado?: string | null;
 }
 
 const AUTHORIZED_ADMINS = ['coordinacioncalidad@firplak.com', 'estiven.londono@firplak.com', 'jakeline.chaverra@firplak.com'];
 
 const QUESTION_MAPPING: Record<string, Record<string, string>> = {
+  // GI: preguntas hasta el 28/12/2026. Desde entonces cada respuesta trae el texto de su pregunta (res.text) y ese manda.
   'GI': {
     '1.1': "¿Tiene el tablero actualizado con la información del día anterior?",
     '1.2': "¿Cuando los índices de seguridad no son adecuados, tiene planes de acción acordes?",
@@ -38,7 +40,7 @@ const QUESTION_MAPPING: Record<string, Record<string, string>> = {
   },
   'EE': {
     '2.1': "Revise el plan de entrenamiento. ¿Están incluídos todos los procesos y operarios?, ¿Está al día?, ¿El líder lo utiliza para gestionar las competencias de su equipo?",
-    '2.2': "Pídale la hoja individual de progreso de la persona. Revise si esta actualizada y completamente diligenciada.",
+    '2.2': "Revise la HILU de la persona. ¿Está actualizada y completamente diligenciada?",
     '2.3': "Verifique la implementación del desglose y el entrenamiento en el puesto de trabajo (Pregunte por pasos importantes, puntos claves y razones a un colaborador).",
     '2.4': "Observe la ejecución de la herramienta con la tarjeta. ¿Lo hace correctamente?"
   },
@@ -537,7 +539,7 @@ export default function HistorialPage() {
                         Pregunta {id}
                       </span>
                       <span style={{ fontWeight: 500, color: 'var(--accent)', fontSize: '1.05rem', lineHeight: 1.4 }}>
-                        {QUESTION_MAPPING[selectedRecord.modulo_tipo]?.[id] || res.text || 'Pregunta no identificada'}
+                        {res.text || QUESTION_MAPPING[selectedRecord.modulo_tipo]?.[id] || 'Pregunta no identificada'}
                       </span>
                     </div>
                     <div style={{
@@ -577,6 +579,15 @@ export default function HistorialPage() {
                 <p style={{ opacity: 0.9, lineHeight: 1.5, fontSize: '1rem' }}>{selectedRecord.action_plans || 'Sin planes de acción registrados.'}</p>
               </div>
             </div>
+
+            {selectedRecord.firma_evaluado && (
+              <div style={{ marginTop: '24px', background: '#F6F3EE', padding: '20px 24px', borderRadius: '20px', border: '1px solid #e2ded5' }}>
+                <h4 style={{ color: 'var(--accent)', marginBottom: '8px', fontSize: '1.1rem' }}>Firma del evaluado</h4>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={selectedRecord.firma_evaluado} alt={`Firma de ${selectedRecord.persona_evaluada}`} style={{ maxHeight: '140px', maxWidth: '100%' }} />
+                <div style={{ color: '#666', fontSize: '0.85rem', marginTop: '4px' }}>{selectedRecord.persona_evaluada}</div>
+              </div>
+            )}
 
             <div style={{ marginTop: '48px', textAlign: 'center' }}>
               <button
@@ -663,7 +674,7 @@ export default function HistorialPage() {
                 </h3>
 
                 {Object.entries(editResponses).sort().map(([qId, res]: [string, any]) => {
-                  const qText = QUESTION_MAPPING[editingRecord.modulo_tipo]?.[qId] || res.text || `Pregunta ${qId}`;
+                  const qText = res.text || QUESTION_MAPPING[editingRecord.modulo_tipo]?.[qId] || `Pregunta ${qId}`;
                   const isSi = res.value === 'SI';
                   const isNo = res.value === 'NO';
 

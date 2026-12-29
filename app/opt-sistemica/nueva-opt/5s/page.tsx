@@ -9,6 +9,8 @@ import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
 const questions = [
   { id: '6.1', text: "Elija una zona del puesto de trabajo, ¿Puede observarse que en la primera S que no hay elementos innecesarios? ¿en la segunda S todos los elementos estan ordenados?" },
@@ -35,6 +37,7 @@ export default function CincoSPage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -103,6 +106,14 @@ export default function CincoSPage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -118,10 +129,17 @@ export default function CincoSPage() {
           planta,
           percentage: parseFloat(percentage),
           responses: responses,
-          action_plans: actionPlans
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -137,7 +155,7 @@ export default function CincoSPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -160,6 +178,7 @@ export default function CincoSPage() {
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
             🧹 Rejilla de Observación 5'S
           </h1>
+          <ObjetivoOpt modulo="5s" />
 
           {success && (
             <div style={{ background: '#ecfdf5', color: '#065f46', padding: '16px', borderRadius: '12px', marginBottom: '24px', border: '1px solid #10b981', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -250,6 +269,13 @@ export default function CincoSPage() {
                   onChange={(val) => setActionPlans(val)}
                 />
               </div>
+
+              <div style={{ marginBottom: '32px' }}>
+
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
+
+              </div>
+
 
               <button 
                 onClick={handleSave}

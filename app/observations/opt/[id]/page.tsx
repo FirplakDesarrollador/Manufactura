@@ -102,6 +102,12 @@ export default async function OPTDetailPage({ params }: PageProps) {
         ? empleados?.find(e => e.nombreCompleto === observation.Operario)?.foto 
         : null
 
+    // Tarjetas TPM que se crearon desde esta OPT (llevan "Generada desde OPT #N ·" en observaciones)
+    const { data: tarjetasTpm } = await supabase
+        .from('tarjetas_falla_anomalia')
+        .select('codigo, tipo_tarjeta, maquina, descripcion_que, estado')
+        .ilike('observaciones', `Generada desde OPT #${observation.ID || observation.id} ·%`)
+
     return (
         <div className="flex min-h-screen flex-col bg-background">
             {/* Banner estándar FIRPLAK (mismo menú lateral de toda la app) */}
@@ -270,6 +276,25 @@ export default async function OPTDetailPage({ params }: PageProps) {
                         </table>
                     </div>
                 </section>
+
+                {(tarjetasTpm?.length ?? 0) > 0 && (
+                    <section className="mb-10 w-full border-2 border-[#324354] rounded-xl bg-white p-4 sm:p-5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                            <h2 className="text-lg font-black text-[#324354]">Tarjetas TPM creadas desde esta OPT ({tarjetasTpm!.length})</h2>
+                            <Link href="/mantenimiento/tarjetas-falla" className="text-xs font-bold text-[#324354] underline">Ir a Tarjetas TPM</Link>
+                        </div>
+                        {tarjetasTpm!.map(c => (
+                            <div key={c.codigo} className="border border-[#e2ded5] rounded-lg p-3 flex flex-wrap items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-[10px] font-black uppercase tracking-wider text-[#7B8E90]">{c.codigo} · tarjeta {c.tipo_tarjeta} · {c.maquina}</p>
+                                    <p className="text-sm text-[#324354]">{c.descripcion_que}</p>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-md border text-[11px] font-bold bg-slate-50 text-slate-700 border-slate-300 capitalize">{c.estado}</span>
+                            </div>
+                        ))}
+                    </section>
+                )}
+
             </main>
         </div>
     )

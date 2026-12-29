@@ -9,11 +9,18 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
+// Acompañamiento Frecuente (Hora-Hora) (28/12/2026): evalúa a quien hace el acompañamiento y si lo ejecuta de acuerdo a la tarjeta.
+// Cada respuesta se guarda con el texto de su pregunta (los registros anteriores tenían otras preguntas).
 const questions = [
-  { id: '3.1', text: "Revise si el líder está haciendo el acompañamiento frecuente según la bitácora." },
-  { id: '3.2', text: "Pregunte al colaborador cuando fue el ultimo acompañamiento y si recibio correcciones. (Evalué la frecuencia de acompañamiento según los resultados del colaborador y el grupo)" },
-  { id: '3.3', text: "Observe la ejecución de la herramienta con la tarjeta. ¿Lo hace correctamente?" },
+  { id: '3.1', text: "¿Eligió al colaborador por sus resultados de desempeño (rendimiento y calidad, evaluación de HILU) y preparó el formato hora a hora?" },
+  { id: '3.2', text: "¿Observó al colaborador para encontrar desviaciones (6M y 8 desperdicios)?" },
+  { id: '3.3', text: "¿Tomó los tiempos de ciclo correctamente, desde que inició hasta que finalizó la tarea?" },
+  { id: '3.4', text: "¿Hizo sentir cómodo al colaborador, le dio sus resultados y reconoció su trabajo cuando lo ameritaba?" },
+  { id: '3.5', text: "¿Le hizo caer en cuenta de los puntos a mejorar preguntándole, sin dárselos de una vez, y lo ayudó hasta que hizo la labor correctamente?" },
+  { id: '3.6', text: "¿Generó planes de acción con el colaborador para mejorar el proceso?" },
 ];
 
 export default function AFPage() {
@@ -34,6 +41,7 @@ export default function AFPage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -102,6 +110,14 @@ export default function AFPage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -116,11 +132,18 @@ export default function AFPage() {
           persona_evaluada: personaEvaluada,
           planta,
           percentage: parseFloat(percentage),
-          responses: responses,
-          action_plans: actionPlans
+          responses: Object.fromEntries(questions.map(q => [q.id, { ...responses[q.id], text: q.text }])),
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -136,7 +159,7 @@ export default function AFPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -285,8 +308,9 @@ export default function AFPage() {
       <main className="container" style={{ paddingTop: '40px', paddingBottom: '80px' }}>
         <div className="animate-fade-in">
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
-            🤝 Acompañamiento Frecuente (A/F)
+            🤝 Acompañamiento Frecuente (Hora-Hora)
           </h1>
+          <ObjetivoOpt modulo="af" />
 
           <div className="card" style={{ marginBottom: '32px', background: 'rgba(118, 149, 152, 0.05)', border: '1px solid var(--primary)' }}>
             <h3 style={{ color: 'var(--primary)', marginBottom: '8px' }}>Módulo de Acompañamiento Frecuente</h3>
@@ -382,6 +406,13 @@ export default function AFPage() {
                   onChange={(val) => setActionPlans(val)}
                 />
               </div>
+
+              <div style={{ marginBottom: '32px' }}>
+
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
+
+              </div>
+
 
               <button 
                 onClick={handleSave}
