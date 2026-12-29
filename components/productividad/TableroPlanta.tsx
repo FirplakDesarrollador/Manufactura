@@ -239,7 +239,7 @@ export default function TableroPlanta({ params, periodo, variosAnios, version, p
     const [modoSel, setModoSel] = useState<string | null>(null)
     const [agrupacion, setAgrupacion] = useState<'modo' | 'proceso' | 'equipo'>('modo')
     // Tipo de semana (como el filtro del Power BI): L-V sin sábados, L-S todos los días laborados
-    const [semana, setSemana] = useState<'LV' | 'LS'>('LV')
+    const [semana, setSemana] = useState<'LV' | 'LS'>('LS')
     const diaValido = (f: string) => semana === 'LS' || new Date(`${f}T12:00:00`).getDay() !== 6
     // Columna elegida (día o mes): vale solo para la planta y los filtros con que se eligió
     const contexto = `${planta}|${semana}|${JSON.stringify(periodo)}`
@@ -332,8 +332,8 @@ export default function TableroPlanta({ params, periodo, variosAnios, version, p
 
     return (
         <div className="space-y-2.5">
-            {/* Encabezado fijo al bajar: planta, lo que se está viendo e indicadores (debajo del banner y las pestañas) */}
-            <div className="sticky top-[88px] z-20 bg-white -mx-1 px-1 pt-1 pb-2 border-b border-slate-100 space-y-1.5">
+            {/* Planta, lo que se está viendo e indicadores. Se desplaza con el contenido: solo el encabezado de filtros (componente padre) queda fijo. */}
+            <div className="bg-white -mx-1 px-1 pt-1 pb-2 border-b border-slate-100 space-y-1.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
                 {/* Pastillas de planta: solo cuando NO está controlada por el filtro "Por planta" del encabezado */}
                 <div className="flex flex-wrap gap-1">
