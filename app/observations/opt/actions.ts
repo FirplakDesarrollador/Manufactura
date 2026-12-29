@@ -192,6 +192,7 @@ export async function createOPTObservation(formData: FormData) {
     return { 
         success: true, 
         columnMissing,
+        optId: nextId,
         scoreData: {
             total: score,
             basicData: scoreBasicData,
