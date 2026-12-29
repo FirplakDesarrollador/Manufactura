@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
     BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
     Cell, PieChart, Pie
@@ -10,7 +10,7 @@ import {
     ArrowLeft, Home, BarChart3, Search, Layers, BookOpen, ChevronRight, X, Eye, Sparkles
 } from 'lucide-react'
 import Link from 'next/link'
-import { evaluateQuality, matchesLabor, normalizeString, type EvaluatedHdt, type HdtItem, type HdtStep } from '@/lib/hdt/indicadores'
+import { cargoDeLaPlanta, cargoRequiereHdt, evaluateQuality, matchesLabor, normalizeString, type EvaluatedHdt, type HdtItem, type HdtStep } from '@/lib/hdt/indicadores'
 
 interface Empleado {
     nombreCompleto: string
@@ -33,6 +33,37 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
     const [selectedPlantForCoverage, setSelectedPlantForCoverage] = useState<string | null>(null)
     const [selectedPlantForQuality, setSelectedPlantForQuality] = useState<string | null>(null)
     const [selectedHdtForDetail, setSelectedHdtForDetail] = useState<EvaluatedHdt | null>(null)
+
+    // Pestaña y planta en la dirección (?vista=calidad&planta=...) (29/12/2026): el botón Regresar del navegador
+    // vuelve de la planta a la lista de plantas (y entre pestañas) en lugar de salir de Estadísticas.
+    useEffect(() => {
+        const leer = () => {
+            const q = new URLSearchParams(window.location.search)
+            const vista = q.get('vista') === 'calidad' ? 'calidad' : 'cobertura'
+            const planta = q.get('planta')
+            setActiveTab(vista)
+            setSelectedPlantForCoverage(vista === 'cobertura' ? planta : null)
+            setSelectedPlantForQuality(vista === 'calidad' ? planta : null)
+        }
+        leer()
+        window.addEventListener('popstate', leer)
+        return () => window.removeEventListener('popstate', leer)
+    }, [])
+    const ir = (vista: 'cobertura' | 'calidad', planta: string | null) => {
+        setActiveTab(vista)
+        setSelectedPlantForCoverage(vista === 'cobertura' ? planta : null)
+        setSelectedPlantForQuality(vista === 'calidad' ? planta : null)
+        const q = new URLSearchParams(window.location.search)
+        if (vista === 'calidad') q.set('vista', 'calidad'); else q.delete('vista')
+        if (planta) q.set('planta', planta); else q.delete('planta')
+        const url = `${window.location.pathname}${q.toString() ? `?${q}` : ''}`
+        if (url !== `${window.location.pathname}${window.location.search}`) window.history.pushState({ hdtStats: true }, '', url)
+    }
+    // "Volver" dentro de la página: si se llegó a la planta desde la lista, es lo mismo que Regresar del navegador
+    const volver = (vista: 'cobertura' | 'calidad') => {
+        if (window.history.state?.hdtStats) window.history.back()
+        else ir(vista, null)
+    }
 
     const [plantSearchQuery, setPlantSearchQuery] = useState('')
     const [searchQuery, setSearchQuery] = useState('')
@@ -115,16 +146,20 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
 
         const normSelected = normalizeString(selectedPlantForCoverage)
         const activeEmps = empleados.filter(e => e.activo && e.planta && normalizeString(e.planta) === normSelected)
-        const plantCargos = Array.from(new Set(activeEmps.map(e => e.cargo).filter((c): c is string => !!c)))
+        const todosCargos = Array.from(new Set(activeEmps.map(e => e.cargo).filter((c): c is string => !!c && cargoDeLaPlanta(c, selectedPlantForCoverage))))
+        const plantCargos = todosCargos.filter(cargoRequiereHdt)
+        const sinHdt = todosCargos.filter(c => !cargoRequiereHdt(c)).sort()
         const plantHdts = activeHdts.filter(h => h.planta && normalizeString(h.planta) === normSelected)
 
         let coveredCount = 0
         const missingList: string[] = []
+        const coveredList: string[] = []
 
         plantCargos.forEach(cargo => {
             const isCovered = plantHdts.some(h => matchesLabor(h.labor, cargo, h.proceso))
             if (isCovered) {
                 coveredCount++
+                coveredList.push(cargo)
             } else {
                 missingList.push(cargo)
             }
@@ -138,6 +173,8 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
             totalCargos: plantCargos.length,
             coveredCargos: coveredCount,
             missingCargos: missingList.sort(),
+            coveredList: coveredList.sort(),
+            sinHdt,
             empsCount: activeEmps.length
         }
     }, [selectedPlantForCoverage, empleados, activeHdts])
@@ -339,8 +376,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                 <div className="bg-white p-1.5 rounded-2xl border border-zinc-200/80 shadow-sm inline-flex items-center gap-2">
                     <button
                         onClick={() => {
-                            setActiveTab('cobertura')
-                            setSelectedPlantForCoverage(null)
+                            ir('cobertura', null)
                         }}
                         className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs transition-all ${
                             activeTab === 'cobertura'
@@ -354,8 +390,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
 
                     <button
                         onClick={() => {
-                            setActiveTab('calidad')
-                            setSelectedPlantForQuality(null)
+                            ir('calidad', null)
                         }}
                         className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-black text-xs transition-all ${
                             activeTab === 'calidad'
@@ -407,7 +442,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                                     filteredPlantBreakdownList.map((plant) => (
                                         <div
                                             key={plant.key}
-                                            onClick={() => setSelectedPlantForCoverage(plant.display)}
+                                            onClick={() => ir('cobertura', plant.display)}
                                             className="group cursor-pointer space-y-2 p-3 rounded-2xl hover:bg-zinc-50/80 transition-all border border-transparent hover:border-zinc-200/60"
                                         >
                                             <div className="flex justify-between items-center text-sm">
@@ -439,7 +474,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                         <div className="space-y-6 animate-in slide-in-from-left-4 duration-200">
                             <div className="flex items-center justify-between">
                                 <button
-                                    onClick={() => setSelectedPlantForCoverage(null)}
+                                    onClick={() => volver('cobertura')}
                                     className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-zinc-200 text-[#1b4154] font-bold text-xs hover:bg-zinc-50 transition-all"
                                 >
                                     <ArrowLeft className="h-4 w-4" /> Volver a HDTs por Planta
@@ -487,13 +522,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                                                 {plantCoverageDetail.totalCargos - plantCoverageDetail.missingCargos.length === 0 ? (
                                                     <div className="text-zinc-400 text-center py-6">Ningún cargo cubierto actualmente.</div>
                                                 ) : (
-                                                    Array.from(new Set(empleados
-                                                        .filter(e => e.activo && e.planta && normalizeString(e.planta) === normalizeString(selectedPlantForCoverage))
-                                                        .map(e => e.cargo)
-                                                        .filter((c): c is string => !!c && !plantCoverageDetail.missingCargos.includes(c))
-                                                    ))
-                                                    .sort()
-                                                    .map((c, i) => {
+                                                    plantCoverageDetail.coveredList.map((c, i) => {
                                                         const h = activeHdts.find(h => h.planta && normalizeString(h.planta) === normalizeString(selectedPlantForCoverage) && matchesLabor(h.labor, c, h.proceso))
                                                         return (
                                                             <div key={i} className="flex justify-between items-center py-2 px-3 bg-white rounded-xl border border-zinc-150 shadow-sm">
@@ -533,6 +562,9 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                                                     </div>
                                                 )}
                                             </div>
+                                            {plantCoverageDetail.sinHdt.length > 0 && (
+                                                <p className="text-[11px] text-zinc-500">No llevan HDT y no cuentan en la cobertura: {plantCoverageDetail.sinHdt.join(', ')}.</p>
+                                            )}
                                         </div>
                                     </div>
                                 </div>
@@ -579,7 +611,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                                         {filteredPlantQualitySummaryList.map((p) => (
                                             <div
                                                 key={p.key}
-                                                onClick={() => setSelectedPlantForQuality(p.display)}
+                                                onClick={() => ir('calidad', p.display)}
                                                 className="group cursor-pointer bg-white p-5 rounded-2xl border border-zinc-200/80 hover:border-blue-500 shadow-sm hover:shadow-md transition-all space-y-3 flex flex-col justify-between"
                                             >
                                                 <div className="flex justify-between items-start">
@@ -632,7 +664,7 @@ export function HdtStatisticsDashboard({ hdts, hdtSteps, empleados }: Props) {
                         <div className="space-y-6 animate-in slide-in-from-right-4 duration-200">
                             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                                 <button
-                                    onClick={() => setSelectedPlantForQuality(null)}
+                                    onClick={() => volver('calidad')}
                                     className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-zinc-200 text-[#1b4154] font-bold text-xs hover:bg-zinc-50 transition-all"
                                 >
                                     <ArrowLeft className="h-4 w-4" /> Volver a Resumen de Plantas

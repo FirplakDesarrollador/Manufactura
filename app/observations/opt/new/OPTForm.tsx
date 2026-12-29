@@ -86,7 +86,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
     }
     type PrioridadTarea = 'Alta' | 'Media' | 'Baja'
     const ORDEN_PRIORIDAD: Record<PrioridadTarea, number> = { Alta: 0, Media: 1, Baja: 2 }
-    type TareaForm = { descripcion: string; editada?: boolean; prioridad: PrioridadTarea; orden: number; color: ColorTpm; maquina: string }
+    type TareaForm = { descripcion: string; editada?: boolean; prioridad: PrioridadTarea; orden: number; color: ColorTpm; conMaquina: boolean; maquina: string }
     // Tipo de tarjeta sugerido por observación (se puede cambiar); lo demás arranca como "otros" (verde)
     const DEFECTO_TPM: Record<string, ColorTpm> = { seguridad: 'amarilla', '5s': 'amarilla', herramientas: 'roja', plan_control: 'azul', ergonomia: 'amarilla' }
     const [maquinas, setMaquinas] = useState<string[]>([])
@@ -108,7 +108,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
         const n = { ...prev }
         if (n[campo]) delete n[campo]
         else n[campo] = { descripcion: texto || '', prioridad: campo === 'seguridad' ? 'Alta' : 'Media', orden: Date.now(),
-            color: DEFECTO_TPM[campo] || 'verde', maquina: 'Equipo General' }
+            color: DEFECTO_TPM[campo] || 'verde', conMaquina: false, maquina: '' }
         return n
     })
     const editarTarea = (campo: string, cambios: Partial<TareaForm>) => setTareas(prev => prev[campo] ? { ...prev, [campo]: { ...prev[campo], ...cambios } } : prev)
@@ -116,16 +116,32 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
         seguridad: obsSeguridad, ergonomia: obsErgonomia, hdt: obsHdt, '5s': obs5s, plan_control: obsPlanControl,
         herramientas: obsHerramientas, defectos: obsDefectos, indicadores: obsIndicadores, producto_conforme: obsProductoConforme, va_nva: obsVaNva,
     }
+    // Sin observación no hay tarea (29/12/2026): si se borra el texto de la observación, la tarea se quita
+    useEffect(() => {
+        setTareas(prev => {
+            const vacias = Object.keys(prev).filter(c => !(obsPorCampo[c] || '').trim())
+            if (!vacias.length) return prev
+            const n = { ...prev }
+            vacias.forEach(c => delete n[c])
+            return n
+        })
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [obsSeguridad, obsErgonomia, obsHdt, obs5s, obsPlanControl, obsHerramientas, obsDefectos, obsIndicadores, obsProductoConforme, obsVaNva])
     // Mientras no se edite en el resumen, la tarea toma el texto de su observación
     const textoTarea = (campo: string, t: TareaForm) => t.editada ? t.descripcion : (obsPorCampo[campo] || '')
     const listaTareas = Object.entries(tareas).sort((a, b) => ORDEN_PRIORIDAD[a[1].prioridad] - ORDEN_PRIORIDAD[b[1].prioridad] || a[1].orden - b[1].orden)
-    const casillaTarea = (campo: string, texto: string) => (
-        <label className="flex items-center gap-2 text-sm font-semibold text-[#254153] cursor-pointer select-none -mt-1">
-            <input type="checkbox" className="w-4 h-4 accent-[#254153]" checked={!!tareas[campo]} onChange={() => alternarTarea(campo, texto)} />
+    const casillaTarea = (campo: string, texto: string) => {
+        const vacia = !texto.trim()
+        return (
+        <label className={`flex items-center gap-2 text-sm font-semibold select-none -mt-1 ${vacia ? 'text-gray-400 cursor-not-allowed' : 'text-[#254153] cursor-pointer'}`}
+            title={vacia ? 'Escribe primero la observación para poder marcarla como tarea' : undefined}>
+            <input type="checkbox" className="w-4 h-4 accent-[#254153] disabled:cursor-not-allowed" disabled={vacia} checked={!vacia && !!tareas[campo]} onChange={() => alternarTarea(campo, texto)} />
             <ListChecks size={16} /> Es tarea pendiente
-            {tareas[campo] && <span className="text-xs font-normal text-gray-500 italic">(se crea como tarjeta TPM; complétala en "Tarjetas TPM que deja esta OPT", al final)</span>}
+            {vacia && <span className="text-xs font-normal italic">(escribe primero la observación)</span>}
+            {!vacia && tareas[campo] && <span className="text-xs font-normal text-gray-500 italic">(se crea como tarjeta TPM; complétala en "Tarjetas TPM que deja esta OPT", al final)</span>}
         </label>
-    )
+        )
+    }
     const [selectedFile, setSelectedFile] = useState<File | null>(null)
 
     const [selectedOperatorPhoto, setSelectedOperatorPhoto] = useState<string | null>(
@@ -331,6 +347,11 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                 window.scrollTo({ top: 0, behavior: 'smooth' })
                 return
             }
+            if (t.conMaquina && !t.maquina.trim()) {
+                setErrorMessage(`En la tarjeta TPM de ${ETIQUETAS_TAREA[campo] || campo} falta escoger la máquina (o marca "No" en "¿Asociada a una máquina?").`)
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+                return
+            }
         }
 
         setIsSubmitting(true)
@@ -362,7 +383,8 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                         try {
                             codigos.push(await crearTarjetaTpm({
                                 planta: plantaValue,
-                                maquina: t.maquina,
+                                // Sin máquina: "Equipo General", igual que en Tarjetas de Anomalías TPM
+                                maquina: t.conMaquina && t.maquina ? t.maquina : 'Equipo General',
                                 color: t.color,
                                 prioridad: t.prioridad,
                                 descripcion: textoTarea(campo, t).trim(),
@@ -556,30 +578,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                         </div>
                     </div>
 
-                    {/* Etiquetas Selection */}
-                    <div className="space-y-1">
-                        <label className="text-lg font-medium">Etiquetas</label>
-                        <div className="relative">
-                            <select
-                                name="etiquetas"
-                                className={`w-full h-12 border-2 border-[#254153] rounded-sm px-4 bg-white text-lg appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#749094] ${isReadOnly ? 'bg-gray-100 cursor-not-allowed' : ''}`}
-                                defaultValue={initialData?.['Etiquetas'] ?? ''}
-                                disabled={isReadOnly}
-                            >
-                                <option value="" disabled>Buscar elementos</option>
-                                <option value="Ergonomía">Ergonomía</option>
-                                <option value="Limpieza">Limpieza</option>
-                                <option value="Estandarización">Estandarización</option>
-                                <option value="Herramientas">Herramientas</option>
-                                <option value="Actitudes">Actitudes</option>
-                                <option value="Productividad">Productividad</option>
-                                <option value="Calidad">Calidad</option>
-                            </select>
-                            <div className="absolute right-0 top-0 h-full w-12 bg-[#749094] flex items-center justify-center text-white border-l-2 border-[#254153] pointer-events-none">
-                                <ChevronDown size={32} strokeWidth={2.5} />
-                            </div>
-                        </div>
-                    </div>
+                    {/* Etiquetas: se quitan del formulario el 29/12/2026 (innecesarias); las OPT viejas conservan las suyas */}
 
                     {/* Toggles: Security */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 py-2 border-b border-gray-100">
@@ -1137,7 +1136,7 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                                         placeholder="¿Qué hay que hacer?"
                                         className="w-full h-20 border-2 border-[#254153] rounded-sm p-3 focus:outline-none focus:ring-2 focus:ring-[#749094] text-base resize-none"
                                     />
-                                    <div className="grid grid-cols-1 sm:grid-cols-[220px_1fr_140px] gap-3 items-end">
+                                    <div className="grid grid-cols-1 sm:grid-cols-[1fr_220px_140px] gap-3 items-end">
                                         <div className="space-y-1">
                                             <label className="text-lg font-medium">Tipo de tarjeta</label>
                                             <select value={t.color} onChange={e => editarTarea(campo, { color: e.target.value as ColorTpm })}
@@ -1145,14 +1144,15 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                                                 {(Object.keys(NOMBRE_COLOR_TPM) as ColorTpm[]).map(c => <option key={c} value={c}>{NOMBRE_COLOR_TPM[c]}</option>)}
                                             </select>
                                         </div>
-                                        <SearchableSelect
-                                            name={`tarea_maquina_${campo}`}
-                                            label="Máquina / equipo"
-                                            options={maquinas}
-                                            placeholder="Equipo General"
-                                            defaultValue={t.maquina}
-                                            onValueChange={v => editarTarea(campo, { maquina: v || 'Equipo General' })}
-                                        />
+                                        <div className="space-y-1">
+                                            <label className="text-lg font-medium">¿Asociada a una máquina?</label>
+                                            <div className="flex gap-2 h-12">
+                                                {([[true, 'Sí'], [false, 'No']] as const).map(([v, l]) => (
+                                                    <button key={l} type="button" onClick={() => editarTarea(campo, { conMaquina: v, maquina: v ? t.maquina : '' })}
+                                                        className={`flex-1 rounded-sm text-base font-bold border-2 ${t.conMaquina === v ? 'bg-[#254153] text-white border-[#254153]' : 'bg-white text-[#254153] border-[#254153]'}`}>{l}</button>
+                                                ))}
+                                            </div>
+                                        </div>
                                         <div className="space-y-1">
                                             <label className="text-lg font-medium">Prioridad</label>
                                             <select value={t.prioridad} onChange={e => editarTarea(campo, { prioridad: e.target.value as PrioridadTarea })}
@@ -1161,6 +1161,16 @@ export default function OPTForm({ empleados, cargos, realizadoPorList, initialDa
                                             </select>
                                         </div>
                                     </div>
+                                    {t.conMaquina && (
+                                        <SearchableSelect
+                                            name={`tarea_maquina_${campo}`}
+                                            label="Máquina / equipo"
+                                            options={maquinas.filter(x => x !== 'Equipo General')}
+                                            placeholder="Busca la máquina"
+                                            defaultValue={t.maquina}
+                                            onValueChange={v => editarTarea(campo, { maquina: v || '' })}
+                                        />
+                                    )}
                                 </div>
                             ))}
                         </div>

@@ -188,3 +188,18 @@ export function matchesLabor(labor: string | null, cargo: string | null, proceso
     return false
 }
 
+
+// Cargos que no llevan HDT (29/12/2026): no cuentan en la cobertura del puesto (Estadísticas HDT y
+// Trabajo Estandarizado del Sistema de Producción) ni salen como faltantes.
+export const CARGOS_SIN_HDT = ['Lider MS', 'Operario Quartzone', 'Operario de entregas e inventarios', 'Supervisor']
+const cargosSinHdtNorm = CARGOS_SIN_HDT.map(c => normalizeString(c))
+export const cargoRequiereHdt = (cargo: string) => !cargosSinHdtNorm.includes(normalizeString(cargo))
+
+// Cargo con sigla de otra planta (29/12/2026): "… MS" solo cuenta en Mármol Sintético y "… FV" solo en Fibra de Vidrio.
+// Ej.: una persona de Cefi con cargo "Encerador de CM MS" en Talento Humano no suma ese cargo a la cobertura de Cefi.
+const SIGLA_PLANTA: Record<string, RegExp> = { ms: /marmol/, fv: /fibra/ }
+export function cargoDeLaPlanta(cargo: string, planta: string): boolean {
+    const sigla = normalizeString(cargo).trim().split(/\s+/).pop() || ''
+    const patron = SIGLA_PLANTA[sigla]
+    return !patron || patron.test(normalizeString(planta))
+}
