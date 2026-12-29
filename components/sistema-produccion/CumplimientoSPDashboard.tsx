@@ -173,7 +173,15 @@ function resumen(obs: Obs[]) {
     };
 }
 
-const claveGran = (o: Obs, g: Gran) => (g === 'dia' ? o.fecha : g === 'semana' ? o.semana : g === 'mes' ? o.viernes.slice(0, 7) : o.viernes.slice(0, 4));
+// Ancla de mes/año de una observación, igual que pasaPeriodo y las tarjetas: el histórico usa el viernes de su
+// semana (como el Excel) y la app su día. La semana ISO 53 tiene su viernes en enero del año siguiente, pero su
+// año ISO es diciembre: se ancla a ese diciembre para no crear un mes del año siguiente que todavía no existe.
+const anclaPeriodo = (o: Obs) => {
+    const base = o.hist ? o.viernes : o.fecha;
+    const anioSem = o.semana.slice(0, 4);
+    return base.slice(0, 4) === anioSem ? base : `${anioSem}-12-${base.slice(8, 10)}`;
+};
+const claveGran = (o: Obs, g: Gran) => (g === 'dia' ? o.fecha : g === 'semana' ? o.semana : g === 'mes' ? anclaPeriodo(o).slice(0, 7) : anclaPeriodo(o).slice(0, 4));
 const etiquetaGran = (k: string, g: Gran, variosAnios: boolean) =>
     g === 'dia' ? `${Number(k.slice(8, 10))}/${Number(k.slice(5, 7))}`
         : g === 'semana' ? `S${Number(k.slice(6))}${variosAnios ? ` ${k.slice(2, 4)}` : ''}`
@@ -660,7 +668,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
 
     // Filtros de periodo (Año → Mes → Semana → Día)
     const pasaPeriodo = (o: Obs) => {
-        const f = o.hist ? o.viernes : o.fecha;
+        const f = anclaPeriodo(o);
         if (anios.length && !anios.includes(Number(f.slice(0, 4)))) return false;
         if (meses.length && !meses.includes(Number(f.slice(5, 7)))) return false;
         if (semanasSel.length && !semanasSel.includes(o.semana)) return false;
@@ -679,7 +687,7 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     // Opciones de los filtros con datos
     const fechasConDato = useMemo(() => {
         const s = new Set<string>();
-        historico.forEach(h => s.add(semanaDe(h.fecha).viernes));
+        historico.forEach(h => { const w = semanaDe(h.fecha); s.add(w.viernes.slice(0, 4) === String(w.anio) ? w.viernes : `${w.anio}-12-${w.viernes.slice(8, 10)}`); });
         cuposApp.forEach(c => s.add(c.fecha));
         rrcApp.forEach(x => s.add(x.fecha));
         teApp.forEach(x => s.add(x.fecha));
@@ -790,8 +798,8 @@ export default function CumplimientoSPDashboard({ altoPx }: { altoPx?: number } 
     const kpis = [
         { titulo: 'Hoy', ...kpiDe(o => !o.hist && o.fecha === hoy) },
         { titulo: `Semana ${Number(semHoy.slice(6))}`, ...kpiDe(o => o.semana === semHoy) },
-        { titulo: MESES[Number(hoy.slice(5, 7)) - 1], ...kpiDe(o => (o.hist ? o.viernes : o.fecha).slice(0, 7) === hoy.slice(0, 7)) },
-        { titulo: `Acumulado ${anioActual}`, ...kpiDe(o => (o.hist ? o.viernes : o.fecha).slice(0, 4) === String(anioActual)) }
+        { titulo: MESES[Number(hoy.slice(5, 7)) - 1], ...kpiDe(o => anclaPeriodo(o).slice(0, 7) === hoy.slice(0, 7)) },
+        { titulo: `Acumulado ${anioActual}`, ...kpiDe(o => anclaPeriodo(o).slice(0, 4) === String(anioActual)) }
     ];
 
     const chips = [
