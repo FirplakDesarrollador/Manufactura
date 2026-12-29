@@ -9,10 +9,12 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
 const questions = [
   { id: '3.1', text: "¿El operario conoce el estándar de trabajo y los puntos clave?" },
-  { id: '3.2', text: "¿Se cumple con el desglose de proceso definido en la hoja de división?" },
+  { id: '3.2', text: "¿Se cumple con el desglose de proceso definido en la Hoja de división de trabajo (HDT)?" },
   { id: '3.3', text: "¿Las herramientas y materiales están ubicados según el estándar?" },
   { id: '3.4', text: "¿El tiempo de ejecución está dentro de los límites del estándar?" },
   { id: '3.5', text: "Observe la ejecución de la herramienta con la tarjeta. ¿Lo hace correctamente?" },
@@ -37,6 +39,7 @@ export default function TEPage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -105,6 +108,14 @@ export default function TEPage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -119,11 +130,18 @@ export default function TEPage() {
           persona_evaluada: personaEvaluada,
           planta,
           percentage: parseFloat(percentage),
-          responses: responses,
-          action_plans: actionPlans
+          responses: Object.fromEntries(questions.map(q => [q.id, { ...responses[q.id], text: q.text }])),
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -139,7 +157,7 @@ export default function TEPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -363,6 +381,7 @@ export default function TEPage() {
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
             📋 Trabajo estandarizado (TE)
           </h1>
+          <ObjetivoOpt modulo="te" />
 
           <div className="card" style={{ marginBottom: '32px', background: 'rgba(118, 149, 152, 0.05)', border: '1px solid var(--primary)' }}>
             <h3 style={{ color: 'var(--primary)', marginBottom: '8px' }}>Monitoreo de Estándares Operativos</h3>
@@ -458,6 +477,13 @@ export default function TEPage() {
                   onChange={(val) => setActionPlans(val)}
                 />
               </div>
+
+              <div style={{ marginBottom: '32px' }}>
+
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
+
+              </div>
+
 
               <button 
                 onClick={handleSave}

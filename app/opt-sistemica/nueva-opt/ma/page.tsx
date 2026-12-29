@@ -9,6 +9,8 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 import { Wrench, Search, Upload, Info, CheckCircle2, AlertTriangle, XCircle, Eye } from 'lucide-react';
 
 interface Machine {
@@ -85,6 +87,7 @@ export default function MantenimientoAutonomoPage() {
   });
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   const router = useRouter();
 
@@ -363,6 +366,14 @@ export default function MantenimientoAutonomoPage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -407,10 +418,17 @@ export default function MantenimientoAutonomoPage() {
           planta,
           percentage: parseFloat(percentage),
           responses: responses,
-          action_plans: actionPlans
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically update status in scheduled planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -426,7 +444,7 @@ export default function MantenimientoAutonomoPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro de Mantenimiento Autónomo. Inténtalo nuevamente.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro de Mantenimiento Autónomo. Inténtalo nuevamente.');
     } finally {
       setSaving(false);
     }
@@ -467,6 +485,8 @@ export default function MantenimientoAutonomoPage() {
             <span className="text-3xl md:text-4xl font-extrabold text-[#324354]">{percentage}%</span>
           </div>
         </div>
+
+        <ObjetivoOpt modulo="ma" />
 
         {/* Notificaciones */}
         {error && (
@@ -926,6 +946,11 @@ export default function MantenimientoAutonomoPage() {
             placeholder="Escribe aquí los planes de acción detallados para las desviaciones detectadas..."
             className="w-full bg-[#fcfbfa] border border-[#d8d3c5] rounded-2xl p-4 text-sm font-medium outline-none focus:border-[#324354]"
           />
+        </div>
+
+        {/* Firma de la persona evaluada */}
+        <div className="mb-6">
+          <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
         </div>
 
         {/* Save Button */}

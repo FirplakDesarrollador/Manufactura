@@ -9,12 +9,18 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
+// Preguntas de Entrenamiento Estandarizado (28/12/2026: se agregan la 2.3 y la 2.4 del desglose). Cada respuesta se guarda con el texto
+// de su pregunta, para que el historial muestre lo que se preguntó (los registros anteriores usan las preguntas viejas del historial).
 const questions = [
   { id: '2.1', text: "Revise el plan de entrenamiento. ¿Están incluídos todos los procesos y operarios?, ¿Está al día?, ¿El líder lo utiliza para gestionar las competencias de su equipo?" },
-  { id: '2.2', text: "Pídale la hoja individual de progreso de la persona. Revise si esta actualizada y completamente diligenciada." },
-  { id: '2.3', text: "Verifique la implementación del desglose y el entrenamiento en el puesto de trabajo (Pregunte por pasos importantes, puntos claves y razones a un colaborador)." },
-  { id: '2.4', text: "Observe la ejecución de la herramienta con la tarjeta. ¿Lo hace correctamente?" },
+  { id: '2.2', text: "Revise la HILU de la persona. ¿Está actualizada y completamente diligenciada?" },
+  { id: '2.3', text: "¿El entrenador tiene el desglose (HDT) a la mano y lo hace de acuerdo a la tarjeta?" },
+  { id: '2.4', text: "¿El entrenamiento se ejecuta en el orden del desglose (HDT) y se mencionan todos los pasos importantes, puntos clave y razones?" },
+  { id: '2.5', text: "Verifique la implementación del desglose (HDT) y el entrenamiento en el puesto de trabajo (Pregunte por pasos importantes, puntos claves y razones a un colaborador)." },
+  { id: '2.6', text: "¿El espacio donde se realiza el entrenamiento es acorde y se escucha bien?" },
 ];
 
 export default function EEPage() {
@@ -35,6 +41,7 @@ export default function EEPage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -103,6 +110,14 @@ export default function EEPage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -117,11 +132,18 @@ export default function EEPage() {
           persona_evaluada: personaEvaluada,
           planta,
           percentage: parseFloat(percentage),
-          responses: responses,
-          action_plans: actionPlans
+          responses: Object.fromEntries(questions.map(q => [q.id, { ...responses[q.id], text: q.text }])),
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -137,7 +159,7 @@ export default function EEPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -331,6 +353,7 @@ export default function EEPage() {
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
             🎓 Entrenamiento estandarizado (EE)
           </h1>
+          <ObjetivoOpt modulo="ee" />
 
           {success && (
             <div style={{ background: '#ecfdf5', color: '#065f46', padding: '16px', borderRadius: '12px', marginBottom: '24px', border: '1px solid #10b981', display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -421,6 +444,13 @@ export default function EEPage() {
                   onChange={(val) => setActionPlans(val)}
                 />
               </div>
+
+              <div style={{ marginBottom: '32px' }}>
+
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
+
+              </div>
+
 
               <button 
                 onClick={handleSave}

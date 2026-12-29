@@ -15,7 +15,7 @@ const subModules = [
   { id: 'ee', name: 'Entrenamiento estandarizado (EE)', icon: '🎓', description: 'Registro y control de capacitaciones bajo estándares.' },
   { id: 'gi', name: 'Gestión de indicadores (GI)', icon: '📊', description: 'Monitoreo de KPI y métricas de desempeño.' },
   { id: 'opt', name: 'OPT', icon: '🔍', description: 'Observación Preventiva del Trabajo y seguridad.' },
-  { id: 'te', name: 'Trabajo estandarizado (TE)', icon: '📋', description: 'Verificación de cumplimiento de estándares operativos.' },
+  // TE se quita del menú el 28/12/2026: repetía Entrenamiento estandarizado (EE). Sus registros siguen en el historial.
   { id: 'ma', name: 'Mantenimiento Autónomo (MA)', icon: '🔧', description: 'Inspección de máquinas, checklist autónomo, estado de tablero, entrenamiento e HILU.' }
 ];
 

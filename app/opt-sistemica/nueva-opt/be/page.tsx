@@ -9,6 +9,8 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import SelectorPlantaSP from '@/components/opt-sistemica/SelectorPlantaSP';
 import { createExternalClient } from '@/lib/supabase/external';
 import AutoResizeTextarea from '@/components/opt-sistemica/AutoResizeTextarea';
+import FirmaEvaluado from '@/components/opt-sistemica/FirmaEvaluado';
+import ObjetivoOpt from '@/components/opt-sistemica/ObjetivoOpt';
 
 const questions = [
   { id: '4.1', text: "¿El líder conoce el ciclo para implementar la gestión de bajas estadísticas? (Evalué la frecuencia según los resultados de los colaboradores y/o el grupo según el tablero)" },
@@ -35,6 +37,7 @@ export default function BEPage() {
   );
 
   const [actionPlans, setActionPlans] = useState('');
+  const [firma, setFirma] = useState<string | null>(null);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -103,6 +106,14 @@ export default function BEPage() {
       return;
     }
 
+    if (!firma) {
+
+      setError('Falta la firma de la persona evaluada.');
+
+      return;
+
+    }
+
     setSaving(true);
     setError(null);
     setSuccess(false);
@@ -118,10 +129,17 @@ export default function BEPage() {
           planta,
           percentage: parseFloat(percentage),
           responses: responses,
-          action_plans: actionPlans
+          action_plans: actionPlans,
+          firma_evaluado: firma
         });
 
-      if (insertError) throw insertError;
+      if (insertError) {
+
+        if (/firma_evaluado/.test(insertError.message)) throw new Error('Falta crear la columna de la firma: ejecuta opt_registros_firma.sql en Supabase.');
+
+        throw insertError;
+
+      }
 
       // Automatically mark as executed in planning if matches
       const todayStr = new Date().toISOString().split('T')[0];
@@ -137,7 +155,7 @@ export default function BEPage() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       console.error(err);
-      setError('Error al guardar el registro. Verifica tu conexión o permisos.');
+      setError(String(err?.message || '').includes('opt_registros_firma') ? err.message : 'Error al guardar el registro. Verifica tu conexión o permisos.');
     } finally {
       setSaving(false);
     }
@@ -288,6 +306,7 @@ export default function BEPage() {
           <h1 style={{ color: 'var(--accent)', fontSize: '2.2rem', fontWeight: 700, marginBottom: '24px' }}>
             📉 Gestión de Bajas Estadísticas
           </h1>
+          <ObjetivoOpt modulo="be" />
 
           <div className="card" style={{ marginBottom: '32px', background: 'rgba(118, 149, 152, 0.05)', border: '1px solid var(--primary)' }}>
             <h3 style={{ color: 'var(--primary)', marginBottom: '8px' }}>Gestión de Bajas Estadísticas</h3>
@@ -383,6 +402,13 @@ export default function BEPage() {
                   onChange={(val) => setActionPlans(val)}
                 />
               </div>
+
+              <div style={{ marginBottom: '32px' }}>
+
+                <FirmaEvaluado nombre={personaEvaluada || undefined} onChange={setFirma} />
+
+              </div>
+
 
               <button 
                 onClick={handleSave}
