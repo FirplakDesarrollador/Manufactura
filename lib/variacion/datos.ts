@@ -81,16 +81,31 @@ export async function traerDeSap(mes: string, hoy: string, correo: string | null
         while (sig < tareas.length && !falla) {
             const t = tareas[sig++]
             try {
-                const { data } = await supabase.auth.getSession()
-                const r = await fetch(`/api/sap/variacion?desde=${t.desde}&hasta=${t.hasta}&tipo=${t.tipo}`, { headers: { Authorization: `Bearer ${data.session?.access_token || ''}` }, cache: 'no-store' })
-                const j = await r.json().catch(() => null)
-                if (!r.ok || !Array.isArray(j?.agregados)) throw new Error(j?.error || `No se pudo consultar SAP (${r.status})`)
-                partes.push(j.agregados)
+                const pedir = async () => {
+                    const { data } = await supabase.auth.getSession()
+                    const r = await fetch(`/api/sap/variacion?desde=${t.desde}&hasta=${t.hasta}&tipo=${t.tipo}`, { headers: { Authorization: `Bearer ${data.session?.access_token || ''}` }, cache: 'no-store' })
+                    const j = await r.json().catch(() => null)
+                    if (!r.ok || !Array.isArray(j?.agregados)) throw new Error(j?.error || `No se pudo consultar SAP (${r.status})`)
+                    return j.agregados as Agregado[]
+                }
+                // Si SAP no responde a tiempo se reintenta una vez
+                let agregados: Agregado[]
+                try { agregados = await pedir() }
+                catch (e) {
+                    if (!/timeout|aborted|tiempo|50[24]/i.test((e as Error).message)) throw e
+                    agregados = await pedir()
+                }
+                partes.push(agregados)
                 avance(++hecho, tareas.length)
-            } catch (e) { falla = e as Error }
+            } catch (e) {
+                const m = (e as Error).message
+                falla = /timeout|aborted/i.test(m) ? new Error('SAP no respondió a tiempo. Intenta de nuevo en unos minutos.') : e as Error
+            }
         }
     }
-    await Promise.all([trabajar(), trabajar(), trabajar()])
+    // Un tramo a la vez (30/12/2026): en paralelo, cada petición podía caer en un servidor distinto de Vercel que iniciaba
+    // su propia sesión en SAP al mismo tiempo, y SAP se traba con varios inicios de sesión simultáneos («operation aborted due to timeout»)
+    await trabajar()
     if (falla) throw falla
 
     const agregados = unir(partes)
