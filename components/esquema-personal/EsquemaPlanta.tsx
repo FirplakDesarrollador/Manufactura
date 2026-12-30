@@ -11,7 +11,7 @@ import PegarExcelModal from './PegarExcelModal';
 import PegarWhatsappModal from './PegarWhatsappModal';
 import EditarEstructuraModal, { type ValoresEstructura } from './EditarEstructuraModal';
 import { descargarEsquemaExcel } from './descargarExcel';
-import { type Vigencia, fechaVigencia, fijarVigencia, hoyEsquema, mananaEsquema } from '@/lib/esquema-vigencia';
+import { type Vigencia, fechaVigencia, fijarVigencia, hoyEsquema, mananaEsquema, rotaHoy, vigenciaPorDefecto } from '@/lib/esquema-vigencia';
 import { dotacionDeEsquema, FACTOR_KG_MS, JORNADA_MS_SEMANA, jornadaMs, OBJ_PHH_MS } from '@/lib/informe-turno/dotacionMs';
 import { metaPiezasFv, minutosLaboradosFv, PZ_PERSONA_FV } from '@/lib/informe-turno/dotacionFv';
 import { cargarParametros, ultimoDia } from '@/lib/productividad/datos';
@@ -99,8 +99,9 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
     const [error, setError] = useState<string | null>(null);
     const [cargando, setCargando] = useState(true);
     const [recarga, setRecarga] = useState(0);
-    // Desde qué día rigen los cambios (por defecto mañana, para no mover la meta de hoy) y el esquema que cuenta hoy
-    const [vigencia, setVigencia] = useState<Vigencia>('manana');
+    // Desde qué día rigen los cambios (por defecto mañana, para no mover la meta de hoy; los lunes en MS, hoy, porque
+    // rota el personal) y el esquema que cuenta hoy
+    const [vigencia, setVigencia] = useState<Vigencia>(() => vigenciaPorDefecto(planta.codigo));
     const [esqHoy, setEsqHoy] = useState<Esquema | null>(null);
     useEffect(() => { fijarVigencia(vigencia); return () => fijarVigencia('hoy'); }, [vigencia]);
     const [estructura, setEstructura] = useState(false);
@@ -722,6 +723,7 @@ export default function EsquemaPlanta({ planta, editor, email, empleados, errorE
                             onChange={e => { const f = e.target.value; if (f) setVigencia(f <= hoyEsquema() ? 'hoy' : f === mananaEsquema() ? 'manana' : f); }}
                             className="border border-slate-300 rounded-lg px-2 py-1 font-bold outline-none focus:border-[#324354]" />
                         <span className="text-slate-500 font-semibold">{vigencia === 'hoy' ? 'Cambian la meta y el personal de hoy.' : 'La meta y el personal de hoy quedan como están.'}</span>
+                        {rotaHoy(planta.codigo) && <span className="font-black text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-0.5">Lunes: rota el personal; la meta de hoy y el informe de turno se actualizan con estos cambios.</span>}
                     </div>
                 )}
                 {aviso && (

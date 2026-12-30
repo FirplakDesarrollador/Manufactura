@@ -15,6 +15,7 @@ import {
 import { catalogoParos } from '@/lib/productividad/datos';
 import { registrarProductividadDesdeInformeMs } from '@/lib/productividad/desdeInformeMs';
 import InputNumero from '@/components/ui/InputNumero'
+import { esLunes } from '@/lib/esquema-vigencia'
 import { cargarDotacionMs, conPersonalSabado, esSabadoDotacion, jornadaMs, personasSabado, tiempoRealProduccionMs } from '@/lib/informe-turno/dotacionMs'
 
 type CampoNumero = Exclude<keyof ManualMs, 'ausentismos' | ListaParoReal | 'reflejados' | 'dotacion'>;
@@ -148,10 +149,24 @@ export default function FormularioMs() {
         }
         setM(base);
         setMensaje(null);
-        // Personal del Esquema de Personal y meta: un informe guardado conserva los de ese día; si no los tiene, se leen
-        if (!base.dotacion) void leerDotacion();
+        // Personal del Esquema de Personal y meta: un informe guardado conserva los de ese día; si no los tiene, se leen.
+        // Los lunes rota el personal y el esquema se actualiza ese mismo día: se vuelven a leer siempre (solo cuentan
+        // los cambios hasta las 23:59 del lunes, así que reabrirlo después no mueve la meta de ese día).
+        if (!base.dotacion || esLunes(fecha)) void leerDotacion();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [fecha, existente?.id]);
+
+    // Lunes de hoy: al volver a la pestaña (p. ej. después de actualizar el esquema en otra) se relee la meta
+    useEffect(() => {
+        if (!esLunes(fecha) || fecha !== hoyBogota()) return;
+        const leer = () => { if (!document.hidden) void leerDotacion(); };
+        document.addEventListener('visibilitychange', leer);
+        window.addEventListener('focus', leer);
+        return () => { document.removeEventListener('visibilitychange', leer); window.removeEventListener('focus', leer); };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [fecha]);
+    const metaGuardada = existente?.datos?.manual?.dotacion?.metaKilos ?? null;
+    const metaCambio = esLunes(fecha) && metaGuardada != null && m.dotacion?.metaKilos != null && metaGuardada !== m.dotacion.metaKilos;
 
     // Informe anterior: se vuelve a leer al cambiar de fecha, al guardar y al volver a la pestaña, por si otra persona lo corrigió
     const [anteriorLeido, setAnteriorLeido] = useState<{ fecha: string; informe: InformeMsGuardado | null } | null>(null);
@@ -435,6 +450,11 @@ export default function FormularioMs() {
                         </button>
                     </div>
                     {errorDotacion && <p className="text-xs font-bold text-rose-800 flex items-center gap-1.5 mb-2"><AlertTriangle className="w-4 h-4 shrink-0" /> {errorDotacion}</p>}
+                    {metaCambio && (
+                        <p className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 mb-2 flex items-center gap-2">
+                            <AlertTriangle className="w-4 h-4 shrink-0" /> Lunes: la meta cambió con el Esquema de Personal (estaba guardada en {metaGuardada!.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg). Guarde el informe para que quede la nueva.
+                        </p>
+                    )}
                     {m.dotacion ? (
                         <>
                             <div className="grid grid-cols-2 gap-3 items-stretch">

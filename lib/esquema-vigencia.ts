@@ -10,6 +10,12 @@ export const hoyEsquema = () => enColombia(Date.now());
 export const mananaEsquema = () => enColombia(Date.now() + 86_400_000);
 export const fechaVigencia = (v: Vigencia) => (v === 'hoy' ? hoyEsquema() : v === 'manana' ? mananaEsquema() : v);
 
+// Los lunes rota el personal de MS (30/12/2026): ese día los cambios del esquema rigen desde hoy y la meta
+// del informe de turno se actualiza con ellos. Los demás días y plantas, por defecto desde mañana.
+export const esLunes = (fecha: string) => new Date(`${fecha}T12:00:00`).getDay() === 1;
+export const rotaHoy = (codigoPlanta: string) => codigoPlanta.trim().toUpperCase() === 'MS' && esLunes(hoyEsquema());
+export const vigenciaPorDefecto = (codigoPlanta: string): Vigencia => (rotaHoy(codigoPlanta) ? 'hoy' : 'manana');
+
 let vigente: Vigencia = 'hoy';
 export const fijarVigencia = (v: Vigencia) => { vigente = v; };
 
